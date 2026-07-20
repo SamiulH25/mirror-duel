@@ -1,5 +1,6 @@
 #include "fight/combat.h"
 #include "fight/aim.h"
+#include "fight/input.h"
 
 #include "audio/audio.h"
 #include "weapons/weapons.h"
@@ -527,12 +528,10 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
     md_combat_push_vfx(fight, MD_VFX_SPARK, contact, dir,
                        shake > 0.25f ? 1.2f : 0.8f, attacker->ember_team);
 
-    {
-        bool heavy = (attacker->attack.kind == MD_ATK_HEAVY ||
-                      attacker->attack.kind == MD_ATK_FINISHER ||
-                      (from_projectile && knockback > 5.0f));
-        md_audio_play_hit(heavy, blocked, attacker->ember_team);
-    }
+    bool heavy = (attacker->attack.kind == MD_ATK_HEAVY ||
+                  attacker->attack.kind == MD_ATK_FINISHER ||
+                  (from_projectile && knockback > 5.0f));
+    md_audio_play_hit(heavy, blocked, attacker->ember_team);
 
     fight->hitstop_timer = hitstop;
     if (blocked) {
@@ -543,12 +542,20 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
         fight->camera_shake = shake;
     }
 
+    {
+        float lo = blocked ? 0.12f : (heavy ? 0.35f : 0.22f);
+        float hi = blocked ? 0.20f : (heavy ? 0.55f : 0.40f);
+        float dur = blocked ? 0.05f : (heavy ? 0.12f : 0.08f);
+        md_input_rumble(fight->rumble_enabled, lo, hi, dur);
+    }
+
     if (defender->hp <= 0.0f && !fight->round_over) {
         fight->ko_fighter = (int)defender->id;
         fight->round_winner = (int)attacker->id;
         fight->round_over = true;
         fight->round_end_timer = MD_ROUND_END_DELAY;
         md_audio_play(MD_SFX_KO);
+        md_input_rumble(fight->rumble_enabled, 0.55f, 0.85f, 0.28f);
     }
 }
 

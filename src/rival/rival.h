@@ -2,6 +2,7 @@
 #define MIRROR_DUEL_RIVAL_H
 
 #include "core/types.h"
+#include "nn/mlp.h"
 
 /* Persistent learning rival: records player demos, imitates between rounds. */
 
@@ -20,6 +21,12 @@ void md_rival_capture_snapshot(void); /* copy live weights → snapshot file */
 bool md_rival_has_snapshot(void);
 void md_rival_set_frozen(bool frozen); /* decide/train gate; true = past-self mode */
 bool md_rival_is_frozen(void);
+
+/* P10: facet duel uses a separate policy slot — does not clobber Past Self snapshot. */
+bool md_rival_begin_facet(const MdMlp *facet_net);
+void md_rival_end_facet(void);
+bool md_rival_is_facet(void);
+const MdMlp *md_rival_live_net(void); /* for crystallize copy */
 
 /* Blend scripted fallback with learned policy. */
 MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted);

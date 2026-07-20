@@ -10,6 +10,7 @@ void md_present_begin_staredown(MdFightState *fight);
 void md_present_begin_ko(MdFightState *fight, int focus_fighter);
 void md_present_begin_ringout(MdFightState *fight, int fallen_fighter);
 void md_present_begin_reform(MdFightState *fight);
+void md_present_begin_timeup(MdFightState *fight); /* round timer expired → banner */
 
 /* Returns scaled dt for sim (slow-mo). Updates timers / phase transitions. */
 float md_present_update(MdFightState *fight, float real_dt);

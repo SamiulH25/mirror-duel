@@ -2,9 +2,15 @@
 
 #include "audio/audio.h"
 #include "core/profile.h"
+#include "core/settings.h"
+#include "facet/facet.h"
 #include "fight/fight.h"
 #include "fight/input.h"
+#include "nn/mlp.h"
 #include "render/controls.h"
+#include "render/settings_ui.h"
+#include "render/stats.h"
+#include "render/trials_ui.h"
 #include "render/weapon_select.h"
 #include "rival/rival.h"
 #include "weapons/weapons.h"
@@ -105,6 +111,189 @@ static void md_menu_draw_soft_veil(int sw, int sh, unsigned char alpha)
     DrawRectangle(0, sh - strip_h, sw, strip_h, (Color){6, 7, 10, (unsigned char)(alpha / 2 + 20)});
 }
 
+/* Tiny mercury diamond under the brand — mute-test memory when facets exist. */
+static void md_menu_draw_memory_glyph(int cx, int cy, float alpha, float t)
+{
+    if (alpha <= 0.02f) {
+        return;
+    }
+    float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.6f));
+    float a = alpha * (0.40f + 0.35f * breath);
+    float s = 1.0f;
+    Vector2 top = {(float)cx, (float)cy - 8.0f * s};
+    Vector2 right = {(float)cx + 6.0f * s, (float)cy};
+    Vector2 bot = {(float)cx, (float)cy + 8.0f * s};
+    Vector2 left = {(float)cx - 6.0f * s, (float)cy};
+    Color merc = Fade(kMercury, a);
+    Color soft = Fade(kMercurySoft, a * 0.55f);
+    DrawLineEx(top, right, 1.6f, merc);
+    DrawLineEx(right, bot, 1.6f, merc);
+    DrawLineEx(bot, left, 1.6f, merc);
+    DrawLineEx(left, top, 1.6f, merc);
+    DrawLineEx((Vector2){cx, cy - 3.0f}, (Vector2){cx, cy + 3.0f}, 1.0f, soft);
+}
+
+/* Soft mercury mask for Portrait Wall — defeated = cracked / dimmer. Shatter scars, never erases. */
+static void md_menu_draw_mercury_mask(float cx, float cy, float scale, bool defeated, bool invited,
+                                      bool scarred, float t)
+{
+    float a = defeated ? 0.42f : 0.82f;
+    if (scarred) {
+        a *= 0.88f;
+    }
+    Color plate = Fade(kMercurySoft, a);
+    Color rim = Fade(kMercury, a * (invited ? 0.95f : 0.70f));
+    Color void_c = Fade((Color){12, 16, 22, 255}, a * 0.90f);
+
+    float rx = 11.0f * scale;
+    float ry = 14.0f * scale;
+
+    if (invited && !defeated) {
+        float breath = 0.35f + 0.25f * (0.5f + 0.5f * sinf(t * 2.1f));
+        DrawEllipse((int)cx, (int)cy, rx + 4.0f * scale, ry + 4.0f * scale, Fade(kEmber, breath));
+    }
+
+    DrawEllipse((int)cx, (int)cy, rx + 1.5f * scale, ry + 1.5f * scale, rim);
+    DrawEllipse((int)cx, (int)cy, rx, ry, plate);
+    /* Eye voids — simple mercury mask silhouette */
+    float eye_y = cy - 2.0f * scale;
+    float eye_dx = 4.0f * scale;
+    float eye_rx = 2.2f * scale;
+    float eye_ry = 2.8f * scale;
+    DrawEllipse((int)(cx - eye_dx), (int)eye_y, eye_rx, eye_ry, void_c);
+    DrawEllipse((int)(cx + eye_dx), (int)eye_y, eye_rx, eye_ry, void_c);
+    /* Soft mouth slit */
+    DrawRectangle((int)(cx - 3.0f * scale), (int)(cy + 4.5f * scale), (int)(6.0f * scale),
+                  (int)(1.4f * scale), void_c);
+
+    if (defeated || scarred) {
+        Color crack = Fade((Color){40, 48, 58, 255}, defeated ? 0.85f : 0.45f);
+        DrawLineEx((Vector2){cx - rx * 0.55f, cy - ry * 0.35f},
+                   (Vector2){cx + rx * 0.15f, cy + ry * 0.55f}, 1.2f * scale, crack);
+        DrawLineEx((Vector2){cx + rx * 0.10f, cy - ry * 0.50f},
+                   (Vector2){cx + rx * 0.45f, cy + ry * 0.10f}, 1.0f * scale, crack);
+        if (defeated) {
+            DrawLineEx((Vector2){cx - rx * 0.20f, cy + ry * 0.15f},
+                       (Vector2){cx - rx * 0.55f, cy + ry * 0.60f}, 1.0f * scale, crack);
+        }
+    }
+}
+
+static void md_menu_draw_portrait_wall(const MdGame *game, int sw, int sh, float t)
+{
+    if (game == NULL || !md_facet_any_owned(&game->facets)) {
+        return;
+    }
+
+    int owned[MD_FACET_MAX];
+    int n = 0;
+    for (int i = 0; i < MD_FACET_MAX; ++i) {
+        if (game->facets.slots[i].occupied) {
+            owned[n++] = i;
+        }
+    }
+    if (n <= 0) {
+        return;
+    }
+
+    float scale = (sw > 1400) ? 1.35f : 1.10f;
+    float gap = 36.0f * scale;
+    float wall_x = (float)sw * 0.055f;
+    if (wall_x < 36.0f) {
+        wall_x = 36.0f;
+    }
+    float mid_y = (float)sh * 0.42f;
+    float start_y = mid_y - 0.5f * (float)(n - 1) * gap;
+
+    bool scarred = game->profile.shatter_scar;
+    for (int i = 0; i < n; ++i) {
+        int slot = owned[i];
+        const MdFacetSlot *s = &game->facets.slots[slot];
+        bool invited = (slot == game->facets.invite_slot);
+        float cy = start_y + (float)i * gap;
+        md_menu_draw_mercury_mask(wall_x, cy, scale, s->defeated, invited, scarred, t);
+    }
+}
+
+static bool md_menu_face_facet_lr_pressed(int *out_dir)
+{
+    int dir = 0;
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) {
+        dir = -1;
+    }
+    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) {
+        dir = 1;
+    }
+    if (md_input_gamepad_connected()) {
+        if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_LEFT)) {
+            dir = -1;
+        }
+        if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) {
+            dir = 1;
+        }
+        float lx = GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_X);
+        float ly = GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_Y);
+        static int s_stick_lr_cd = 0;
+        if (s_stick_lr_cd > 0) {
+            s_stick_lr_cd -= 1;
+        } else if (fabsf(lx) > 0.55f && fabsf(lx) >= fabsf(ly)) {
+            dir = (lx > 0.0f) ? 1 : -1;
+            s_stick_lr_cd = 12;
+        }
+    }
+    if (out_dir != NULL) {
+        *out_dir = dir;
+    }
+    return dir != 0;
+}
+
+static bool md_menu_nav_vertical(int *cursor, int count)
+{
+    if (cursor == NULL || count <= 0) {
+        return false;
+    }
+    int c = *cursor;
+    bool moved = false;
+    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) {
+        c -= 1;
+        moved = true;
+    }
+    if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) {
+        c += 1;
+        moved = true;
+    }
+    if (md_input_gamepad_connected()) {
+        if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_UP)) {
+            c -= 1;
+            moved = true;
+        }
+        if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_DOWN)) {
+            c += 1;
+            moved = true;
+        }
+        float ly = GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_Y);
+        static int s_stick_cd = 0;
+        if (s_stick_cd > 0) {
+            s_stick_cd -= 1;
+        } else if (fabsf(ly) > 0.55f) {
+            c += (ly > 0.0f) ? 1 : -1;
+            moved = true;
+            s_stick_cd = 12;
+        }
+    }
+    if (!moved) {
+        return false;
+    }
+    while (c < 0) {
+        c += count;
+    }
+    while (c >= count) {
+        c -= count;
+    }
+    *cursor = c;
+    return true;
+}
+
 void md_menu_init(MdGame *game)
 {
     if (game == NULL) {
@@ -152,7 +341,21 @@ void md_menu_update(MdGame *game)
     }
 
     int cursor = game->menu.cursor;
-    if (md_input_menu_navigate(&cursor, MD_MENU_ENTRY_COUNT, 1)) {
+    /* Choice: Left/Right on Face Facet cycles invite_slot among owned facets.
+     * Crystallize still sets invite to the latest born; cycling is optional. */
+    if (cursor == MD_MENU_FACE_FACET && md_facet_owned_count(&game->facets) > 1) {
+        int lr = 0;
+        if (md_menu_face_facet_lr_pressed(&lr)) {
+            if (md_facet_cycle_invite(&game->facets, lr)) {
+                md_audio_play(MD_SFX_UI_MOVE);
+            }
+        }
+        if (md_menu_nav_vertical(&cursor, MD_MENU_ENTRY_COUNT)) {
+            game->menu.cursor = cursor;
+            game->menu.shatter_confirm = false;
+            md_audio_play(MD_SFX_UI_MOVE);
+        }
+    } else if (md_input_menu_navigate(&cursor, MD_MENU_ENTRY_COUNT, 1)) {
         game->menu.cursor = cursor;
         game->menu.shatter_confirm = false;
         md_audio_play(MD_SFX_UI_MOVE);
@@ -165,8 +368,25 @@ void md_menu_update(MdGame *game)
     switch ((MdMenuEntry)game->menu.cursor) {
     case MD_MENU_DUEL:
         md_audio_play(MD_SFX_UI_CONFIRM);
+        md_rival_end_facet();
         md_rival_set_frozen(false);
         game->fight.frozen_rival = false;
+        game->fight.facet_duel = false;
+        game->fight.facet_slot = -1;
+        game->fight.facet_arch = (int)MD_FACET_NONE;
+        game->fight.practice_mode = false;
+        game->fight.practice_infinite_hp = false;
+        /* First bout teaches the rift until skipped or finished. */
+        if (!game->profile.tutorial_done) {
+            game->fight.tutorial_active = true;
+            game->fight.tutorial_step = 0;
+            game->fight.tutorial_tip_timer = 0.0f;
+        } else {
+            game->fight.tutorial_active = false;
+            game->fight.tutorial_step = 0;
+            game->fight.tutorial_tip_timer = 0.0f;
+        }
+        md_settings_apply_to_fight(&game->settings, &game->fight);
         md_weapon_select_init(game);
         game->scene = MD_SCENE_WEAPON_SELECT;
         break;
@@ -175,8 +395,12 @@ void md_menu_update(MdGame *game)
             break; /* greyed — no confirm SFX */
         }
         md_audio_play(MD_SFX_UI_CONFIRM);
+        md_rival_end_facet();
         md_rival_set_frozen(true);
         game->fight.frozen_rival = true;
+        game->fight.facet_duel = false;
+        game->fight.facet_slot = -1;
+        game->fight.facet_arch = (int)MD_FACET_NONE;
         {
             MdWeaponId w = (MdWeaponId)game->profile.last_weapon;
             if (w < 0 || w >= MD_WEAPON_COUNT) {
@@ -185,6 +409,10 @@ void md_menu_update(MdGame *game)
             game->fight.selected_weapon = w;
             game->fight.rival_weapon = w;
             game->fight.asymmetric_weapons = false;
+            game->fight.practice_mode = false;
+            game->fight.practice_infinite_hp = false;
+            game->fight.tutorial_active = false;
+            md_settings_apply_to_fight(&game->settings, &game->fight);
             md_fight_reset_match(&game->fight);
             game->fight.selected_weapon = w;
             game->fight.rival_weapon = w;
@@ -193,9 +421,84 @@ void md_menu_update(MdGame *game)
         }
         game->scene = MD_SCENE_FIGHT;
         break;
+    case MD_MENU_FACE_FACET: {
+        int slot = game->facets.invite_slot;
+        if (slot < 0 || slot >= MD_FACET_MAX || !game->facets.slots[slot].occupied) {
+            break;
+        }
+        MdMlp facet_net;
+        if (!md_facet_load_weights(&game->facets.slots[slot], &facet_net)) {
+            break;
+        }
+        if (!md_rival_begin_facet(&facet_net)) {
+            break;
+        }
+        md_audio_play(MD_SFX_UI_CONFIRM);
+        game->fight.frozen_rival = true;
+        game->fight.facet_duel = true;
+        game->fight.facet_slot = slot;
+        game->fight.facet_arch = (int)game->facets.slots[slot].arch;
+        game->facets.active_slot = slot;
+        game->facets.pending_arch = (int)MD_FACET_NONE;
+        {
+            MdWeaponId w = (MdWeaponId)game->facets.slots[slot].weapon;
+            if (w < 0 || w >= MD_WEAPON_COUNT) {
+                w = (MdWeaponId)game->profile.last_weapon;
+            }
+            if (w < 0 || w >= MD_WEAPON_COUNT) {
+                w = MD_WEAPON_EMBER_BLADES;
+            }
+            game->fight.selected_weapon = w;
+            game->fight.rival_weapon = w;
+            game->fight.asymmetric_weapons = false;
+            game->fight.practice_mode = false;
+            game->fight.practice_infinite_hp = false;
+            game->fight.tutorial_active = false;
+            if (game->facets.slots[slot].arena_id >= 0) {
+                game->fight.arena_id = game->facets.slots[slot].arena_id;
+            }
+            md_settings_apply_to_fight(&game->settings, &game->fight);
+            md_fight_reset_match(&game->fight);
+            game->fight.facet_duel = true;
+            game->fight.facet_slot = slot;
+            game->fight.facet_arch = (int)game->facets.slots[slot].arch;
+            game->fight.frozen_rival = true;
+            game->fight.selected_weapon = w;
+            game->fight.rival_weapon = w;
+            md_weapon_apply_to_fighter(&game->fight.fighters[MD_FIGHTER_PLAYER], w);
+            md_weapon_apply_to_fighter(&game->fight.fighters[MD_FIGHTER_RIVAL], w);
+        }
+        game->scene = MD_SCENE_FIGHT;
+        break;
+    }
+    case MD_MENU_TRIALS:
+        md_audio_play(MD_SFX_UI_CONFIRM);
+        md_trials_ui_open(game);
+        break;
+    case MD_MENU_PRACTICE:
+        md_audio_play(MD_SFX_UI_CONFIRM);
+        md_rival_set_frozen(false);
+        game->fight.frozen_rival = false;
+        game->fight.practice_mode = true;
+        game->fight.practice_infinite_hp = false;
+        game->fight.tutorial_active = false;
+        game->fight.tutorial_step = 0;
+        game->fight.tutorial_tip_timer = 0.0f;
+        md_settings_apply_to_fight(&game->settings, &game->fight);
+        md_weapon_select_init(game);
+        game->scene = MD_SCENE_WEAPON_SELECT;
+        break;
+    case MD_MENU_SETTINGS:
+        md_audio_play(MD_SFX_UI_CONFIRM);
+        md_settings_ui_open(game);
+        break;
     case MD_MENU_CONTROLS:
         md_audio_play(MD_SFX_UI_CONFIRM);
         md_controls_open(game);
+        break;
+    case MD_MENU_STATS:
+        md_audio_play(MD_SFX_UI_CONFIRM);
+        md_stats_open(game);
         break;
     case MD_MENU_SHATTER:
         md_audio_play(MD_SFX_UI_CONFIRM);
@@ -205,7 +508,17 @@ void md_menu_update(MdGame *game)
         }
         md_rival_shatter();
         game->fight.rival_awakening = 0;
-        /* Ember Legend stays — profile is untouched. */
+        md_rival_end_facet();
+        game->fight.facet_duel = false;
+        /* Facets remain as scars; Hub goes darker. */
+        if (md_facet_any_owned(&game->facets)) {
+            game->profile.shatter_scar = true;
+            md_profile_save(&game->profile);
+            snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                     "The live mirror breaks. Memory stays.");
+            game->menu.whisper_timer = 4.5f;
+        }
+        /* Ember Legend stays — profile chronicle is untouched. */
         game->menu.shatter_confirm = false;
         break;
     case MD_MENU_QUIT:
@@ -242,7 +555,12 @@ void md_menu_draw(const MdGame *game)
         return;
     }
 
-    md_menu_draw_soft_veil(sw, sh, 55);
+    /* Shatter scar: darker hub veil (obsidian, not purple). */
+    unsigned char veil = game->profile.shatter_scar ? (unsigned char)92 : (unsigned char)55;
+    md_menu_draw_soft_veil(sw, sh, veil);
+    if (game->profile.shatter_scar) {
+        DrawRectangle(0, sh / 5, sw, (sh * 3) / 5, (Color){3, 4, 7, 38});
+    }
 
     /* Brand — hero signal, nothing louder */
     int brand_size = (sw > 1400) ? 64 : 52;
@@ -252,12 +570,23 @@ void md_menu_draw(const MdGame *game)
     }
     md_menu_draw_brand_split(cx, brand_y, brand_size, 1.0f);
 
+    /* Facets owned: mercury glyph under the brand rule (not a text wall). */
+    if (md_facet_any_owned(&game->facets)) {
+        md_menu_draw_memory_glyph(cx, brand_y + brand_size + 18, 1.0f, t);
+    }
+
     /* Chronicle under brand */
     char chronicle[128];
     md_profile_chronicle(&game->profile, game->fight.rival_awakening, chronicle, (int)sizeof(chronicle));
     int chron_y = brand_y + brand_size + 22;
+    if (md_facet_any_owned(&game->facets)) {
+        chron_y += 16;
+    }
     int cw = MeasureText(chronicle, 18);
     DrawText(chronicle, (sw - cw) / 2, chron_y, 18, Fade(kStone, 0.88f));
+
+    /* Portrait Wall — owned facets as mercury masks along the left edge (no stats grid). */
+    md_menu_draw_portrait_wall(game, sw, sh, t);
 
     /* Whisper — soft mercury breath when earned */
     if (game->menu.whisper_timer > 0.0f && game->menu.whisper[0] != '\0') {
@@ -277,38 +606,80 @@ void md_menu_draw(const MdGame *game)
                  Fade(kMercurySoft, fade * breath));
     }
 
-    /* Menu stack — DUEL is the only loud CTA; rest quieter */
+    /* Soft first-boot tutorial invite — gone once tutorial_done. */
+    if (!game->profile.tutorial_done) {
+        float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.7f));
+        const char *tip = "New to the rift?  DUEL starts a short tutorial  ·  wait for tips, or skip in stare";
+        int tip_w = MeasureText(tip, 16);
+        int tip_y = chron_y + ((game->menu.whisper_timer > 0.0f) ? 56 : 30);
+        DrawText(tip, (sw - tip_w) / 2, tip_y, 16, Fade(kEmber, 0.55f + 0.35f * breath));
+    }
+
+    /* Menu stack — bottom-anchored so rows clear the mid-frame twins. */
     static const char *labels[MD_MENU_ENTRY_COUNT] = {
-        "DUEL", "Past Self", "Controls", "Shatter Rival", "Quit"
+        "DUEL", "Past Self", "Face Facet", "Trials", "Practice", "Settings", "Controls",
+        "Chronicle", "Shatter Rival", "Quit"
     };
 
     float cta_pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 2.4f));
-    int stack_y = (int)(sh * 0.62f);
-    if (stack_y < chron_y + 80) {
-        stack_y = chron_y + 80;
+    const int row_h = 28;
+    const int duel_gap = 40;
+    int stack_bottom = sh - 36;
+    int stack_y = stack_bottom - (MD_MENU_ENTRY_COUNT - 1) * row_h - duel_gap;
+    int chron_clear = chron_y + (!game->profile.tutorial_done ? 78 : 56);
+    if (stack_y < chron_clear) {
+        /* Prefer compressing toward the bottom over covering twins. */
+        stack_y = chron_clear;
     }
+
+    bool facet_invite = md_facet_any_owned(&game->facets) && game->facets.invite_slot >= 0 &&
+                        game->facets.invite_slot < MD_FACET_MAX &&
+                        game->facets.slots[game->facets.invite_slot].occupied;
+    bool facet_fresh = game->facets.pending_arch != (int)MD_FACET_NONE;
 
     for (int i = 0; i < MD_MENU_ENTRY_COUNT; ++i) {
         bool sel = (i == game->menu.cursor);
-        bool disabled = (i == MD_MENU_PAST_SELF && !md_rival_has_snapshot());
+        bool disabled = (i == MD_MENU_PAST_SELF && !md_rival_has_snapshot()) ||
+                        (i == MD_MENU_FACE_FACET && !md_facet_any_owned(&game->facets));
         bool primary = (i == MD_MENU_DUEL);
 
         const char *label = labels[i];
-        char buf[64];
-        if (i == MD_MENU_SHATTER && game->menu.shatter_confirm) {
+        char buf[72];
+        if (i == MD_MENU_FACE_FACET && facet_invite) {
+            snprintf(buf, sizeof(buf), "Face %s",
+                     game->facets.slots[game->facets.invite_slot].title);
+            label = buf;
+        } else if (i == MD_MENU_SHATTER && game->menu.shatter_confirm) {
             snprintf(buf, sizeof(buf), "Confirm Shatter");
             label = buf;
         }
 
-        int size = primary ? (sel ? 36 : 32) : (sel ? 24 : 20);
+        int size = primary ? (sel ? 34 : 30) : (sel ? 22 : 18);
         int lw = MeasureText(label, size);
         int x = (sw - lw) / 2;
-        /* DUEL at stack top; secondary rows step under it. */
-        int y = primary ? stack_y : (stack_y + 48 + (i - 1) * 34);
+        /* DUEL at stack top; secondary rows step tightly under it. */
+        int y = primary ? stack_y : (stack_y + duel_gap + (i - 1) * row_h);
 
         Color c;
         if (disabled) {
             c = (Color){70, 72, 76, 160};
+        } else if (i == MD_MENU_FACE_FACET && facet_invite) {
+            /* Subtle ember glow on invite row only — never auto-starts a fight. */
+            float glow = facet_fresh ? (0.40f + 0.30f * cta_pulse) : (0.22f + 0.14f * cta_pulse);
+            if (sel) {
+                glow = facet_fresh ? (0.55f + 0.35f * cta_pulse) : (0.38f + 0.22f * cta_pulse);
+            }
+            DrawText(label, x - 1, y + 1, size, Fade(kEmber, glow * 0.55f));
+            if (sel) {
+                DrawRectangle(x - 14, y + size / 2 - 1, 6, 3, Fade(kEmber, 0.55f + 0.25f * cta_pulse));
+            }
+            c = Fade(facet_fresh ? kEmberHot : kEmber, 0.72f + glow * 0.35f);
+            if (sel && md_facet_owned_count(&game->facets) > 1) {
+                const char *hint = "< >";
+                int hw = MeasureText(hint, 14);
+                DrawText(hint, x + lw + 10, y + (size - 14) / 2, 14, Fade(kStoneDim, 0.65f));
+                (void)hw;
+            }
         } else if (i == MD_MENU_SHATTER && game->menu.shatter_confirm) {
             c = (Color){255, 120, 95, 255};
         } else if (primary) {

@@ -1,5 +1,7 @@
 #include "core/profile.h"
 
+#include "core/mastery.h"
+#include "facet/facet.h"
 #include "rival/rival.h"
 
 #include <stdio.h>
@@ -26,9 +28,25 @@ bool md_profile_load(MdProfile *p)
         return false;
     }
     unsigned matches = 0, wins = 0, losses = 0, apex = 0, wi = 0, wa = 0;
+    unsigned ring = 0, tut = 0;
+    unsigned vw[MD_WEAPON_COUNT] = {0};
     int last_w = 0;
-    int n = fscanf(f, "matches %u\nwins %u\nlosses %u\napex_beaten %u\nwhisper_inferno %u\nwhisper_apex %u\nlast_weapon %d\n",
+    int n = fscanf(f,
+                   "matches %u\nwins %u\nlosses %u\napex_beaten %u\nwhisper_inferno %u\nwhisper_apex %u\nlast_weapon %d\n",
                    &matches, &wins, &losses, &apex, &wi, &wa, &last_w);
+    if (n >= 3) {
+        /* Optional P8 trailer fields — ignore if absent. */
+        fscanf(f, "ring_outs %u\ntutorial_done %u\nweapon_wins %u %u %u %u\n",
+               &ring, &tut, &vw[0], &vw[1], &vw[2], &vw[3]);
+        unsigned fc = 0, tr = 0, ss = 0;
+        fscanf(f, "remembers_crack %u\nremembers_regard %u\nshatter_scar %u\n", &fc, &tr, &ss);
+        unsigned nicks = 0;
+        fscanf(f, "apex_nicks %u\n", &nicks);
+        p->remembers_first_crack = fc != 0;
+        p->remembers_twin_regard = tr != 0;
+        p->shatter_scar = ss != 0;
+        p->apex_nicks = nicks;
+    }
     fclose(f);
     if (n < 3) {
         return false;
@@ -39,6 +57,11 @@ bool md_profile_load(MdProfile *p)
     p->apex_beaten = apex != 0;
     p->whisper_inferno_seen = wi != 0;
     p->whisper_apex_seen = wa != 0;
+    p->ring_outs_caused = ring;
+    p->tutorial_done = tut != 0;
+    for (int i = 0; i < MD_WEAPON_COUNT; ++i) {
+        p->weapon_wins[i] = vw[i];
+    }
     if (last_w >= 0 && last_w < MD_WEAPON_COUNT) {
         p->last_weapon = last_w;
     }
@@ -56,10 +79,17 @@ bool md_profile_save(const MdProfile *p)
         return false;
     }
     fprintf(f,
-            "matches %u\nwins %u\nlosses %u\napex_beaten %u\nwhisper_inferno %u\nwhisper_apex %u\nlast_weapon %d\n",
+            "matches %u\nwins %u\nlosses %u\napex_beaten %u\nwhisper_inferno %u\nwhisper_apex %u\nlast_weapon %d\n"
+            "ring_outs %u\ntutorial_done %u\nweapon_wins %u %u %u %u\n"
+            "remembers_crack %u\nremembers_regard %u\nshatter_scar %u\n"
+            "apex_nicks %u\n",
             p->matches_played, p->matches_won, p->matches_lost,
             p->apex_beaten ? 1u : 0u, p->whisper_inferno_seen ? 1u : 0u,
-            p->whisper_apex_seen ? 1u : 0u, p->last_weapon);
+            p->whisper_apex_seen ? 1u : 0u, p->last_weapon,
+            p->ring_outs_caused, p->tutorial_done ? 1u : 0u,
+            p->weapon_wins[0], p->weapon_wins[1], p->weapon_wins[2], p->weapon_wins[3],
+            p->remembers_first_crack ? 1u : 0u, p->remembers_twin_regard ? 1u : 0u,
+            p->shatter_scar ? 1u : 0u, p->apex_nicks);
     fclose(f);
     return true;
 }
@@ -69,15 +99,12 @@ MdLegendStage md_profile_legend(const MdProfile *p)
     if (p == NULL) {
         return MD_LEGEND_SPARK;
     }
-    /* INFERNO: ≥8 wins OR beat an APEX mirror once */
     if (p->matches_won >= 8 || p->apex_beaten) {
         return MD_LEGEND_INFERNO;
     }
-    /* BLAZE: ≥3 match wins */
     if (p->matches_won >= 3) {
         return MD_LEGEND_BLAZE;
     }
-    /* KINDLED: ≥3 matches played */
     if (p->matches_played >= 3) {
         return MD_LEGEND_KINDLED;
     }
@@ -118,8 +145,15 @@ void md_profile_on_match_end(MdProfile *p, const MdFightState *fight)
     if (p == NULL || fight == NULL) {
         return;
     }
-    /* Frozen Past Self bouts do not advance the chronicle. */
-    if (fight->frozen_rival) {
+    if (fight->practice_mode) {
+        return;
+    }
+    /* Facet / Past Self duels still count chronicle lightly but skip live legend path elsewhere. */
+    if (fight->frozen_rival && !fight->facet_duel) {
+        return;
+    }
+    if (fight->facet_duel) {
+        /* Portrait mark handled by game layer; no live chronicle spam. */
         return;
     }
     p->matches_played += 1;
@@ -127,11 +161,22 @@ void md_profile_on_match_end(MdProfile *p, const MdFightState *fight)
         p->matches_won += 1;
         if (fight->rival_awakening >= 3) {
             p->apex_beaten = true;
+            md_mastery_on_apex_win(p, fight->selected_weapon);
+        }
+        int w = (int)fight->selected_weapon;
+        if (w >= 0 && w < MD_WEAPON_COUNT) {
+            p->weapon_wins[w] += 1;
         }
     } else if (fight->match_winner == MD_FIGHTER_RIVAL) {
         p->matches_lost += 1;
     }
+    if (fight->match_winner == MD_FIGHTER_PLAYER && fight->ring_out_fighter == (int)MD_FIGHTER_RIVAL) {
+        p->ring_outs_caused += 1;
+    }
     p->last_weapon = (int)fight->selected_weapon;
+    if (fight->tutorial_active) {
+        p->tutorial_done = true;
+    }
     md_profile_save(p);
 }
 
@@ -170,5 +215,40 @@ void md_profile_maybe_whisper(MdGame *game)
                  "You finished becoming each other");
         game->menu.whisper_timer = 4.5f;
         md_profile_save(&game->profile);
+        return;
     }
+    /* P10 Remembers — first facet crack. */
+    if (game->facets.first_crack && !game->profile.remembers_first_crack) {
+        game->profile.remembers_first_crack = true;
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper), "%s",
+                 md_facet_archetype_whisper((MdFacetArchetype)game->facets.pending_arch));
+        if (game->facets.pending_arch == (int)MD_FACET_NONE && game->facets.invite_slot >= 0) {
+            snprintf(game->menu.whisper, sizeof(game->menu.whisper), "%s",
+                     md_facet_archetype_whisper(game->facets.slots[game->facets.invite_slot].arch));
+        }
+        game->menu.whisper_timer = 5.0f;
+        md_profile_save(&game->profile);
+        return;
+    }
+    if (md_facet_any_owned(&game->facets) && leg >= MD_LEGEND_KINDLED &&
+        !game->profile.remembers_twin_regard) {
+        game->profile.remembers_twin_regard = true;
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper), "The twins regard each other");
+        game->menu.whisper_timer = 4.0f;
+        md_profile_save(&game->profile);
+    }
+}
+
+int md_profile_favorite_weapon(const MdProfile *p)
+{
+    if (p == NULL) {
+        return (int)MD_WEAPON_EMBER_BLADES;
+    }
+    int best = 0;
+    for (int i = 1; i < MD_WEAPON_COUNT; ++i) {
+        if (p->weapon_wins[i] > p->weapon_wins[best]) {
+            best = i;
+        }
+    }
+    return best;
 }

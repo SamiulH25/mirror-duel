@@ -11,7 +11,8 @@
 #define MD_MAX_FIGHTERS 2
 #define MD_MAX_VFX 48
 #define MD_MAX_PROJECTILES 16
-#define MD_ROUNDS_TO_WIN 3 /* best of 5 */
+#define MD_ROUNDS_TO_WIN_DEFAULT 3 /* best of 5; runtime uses fight.rounds_to_win */
+#define MD_ROUNDS_TO_WIN MD_ROUNDS_TO_WIN_DEFAULT /* compat for HUD until wired */
 #define MD_WEAPON_COUNT 4
 #define MD_FINISHER_METER_MAX 100.0f
 
@@ -19,10 +20,15 @@ typedef enum MdScene {
     MD_SCENE_BOOT = 0,       /* short brand splash → MENU */
     MD_SCENE_MENU,           /* M7 Rift Hub */
     MD_SCENE_WEAPON_SELECT,
+    MD_SCENE_ARENA_SELECT, /* P9 pit pick after armory */
     MD_SCENE_FIGHT,
     MD_SCENE_MATCH_OVER,
     MD_SCENE_CONTROLS,       /* remappable bindings */
+    MD_SCENE_SETTINGS,       /* P8 volumes / display / match defaults */
     MD_SCENE_PAUSE,          /* soft pause over fight */
+    MD_SCENE_STATS,          /* quiet profile inspect */
+    MD_SCENE_TRIALS,         /* P11 Rift Trials list */
+    MD_SCENE_CREDITS,
     MD_SCENE_COUNT
 } MdScene;
 
@@ -37,7 +43,12 @@ typedef enum MdLegendStage {
 typedef enum MdMenuEntry {
     MD_MENU_DUEL = 0,
     MD_MENU_PAST_SELF,
+    MD_MENU_FACE_FACET, /* P10: invite to fight owned facet */
+    MD_MENU_TRIALS,     /* P11: Rift Trials */
+    MD_MENU_PRACTICE,
+    MD_MENU_SETTINGS,
     MD_MENU_CONTROLS,
+    MD_MENU_STATS,
     MD_MENU_SHATTER,
     MD_MENU_QUIT,
     MD_MENU_ENTRY_COUNT
@@ -45,10 +56,20 @@ typedef enum MdMenuEntry {
 
 typedef enum MdPauseEntry {
     MD_PAUSE_RESUME = 0,
+    MD_PAUSE_MOVES,
     MD_PAUSE_HUB,
     MD_PAUSE_QUIT,
     MD_PAUSE_ENTRY_COUNT
 } MdPauseEntry;
+
+typedef enum MdMatchOverAction {
+    MD_MATCH_OVER_REMATCH = 0,
+    MD_MATCH_OVER_SWAP_ARMS,
+    MD_MATCH_OVER_PAST_SELF,
+    MD_MATCH_OVER_CHANGE_ARM,
+    MD_MATCH_OVER_HUB,
+    MD_MATCH_OVER_COUNT
+} MdMatchOverAction;
 
 typedef enum MdPresentPhase {
     MD_PRESENT_NONE = 0,
@@ -180,10 +201,25 @@ typedef struct MdVfxEvent {
     bool ember;
 } MdVfxEvent;
 
+/* P10 habit counters — sampled during live fighting. */
+typedef struct MdMatchHabits {
+    int dash_presses;
+    int light_near;
+    int near_ticks; /* player within close range (aggression volume) */
+    int heavy_presses;
+    int block_ticks;
+    int edge_ticks;
+    int bow_charge_ticks;
+    float dist_sum;
+    int samples;
+    int ring_outs_by_player;
+} MdMatchHabits;
+
 typedef struct MdFightState {
     MdFighter fighters[MD_MAX_FIGHTERS];
     MdProjectile projectiles[MD_MAX_PROJECTILES];
     float arena_radius;
+    int arena_id; /* MdArenaId from arena/arena_def.h; 0 = Classic */
     bool round_over;
     bool match_over;
     int ring_out_fighter;
@@ -201,9 +237,29 @@ typedef struct MdFightState {
     MdWeaponId rival_weapon;    /* rival weapon (equals selected unless asymmetric) */
     bool asymmetric_weapons;    /* true = independent kits */
     bool frozen_rival;          /* true = use snapshot net; no learning this match */
+    bool facet_duel;            /* P10: fighting a crystallized facet (frozen, labeled) */
+    int facet_slot;             /* active facet slot index; -1 none */
+    int facet_arch;             /* MdFacetArchetype for HUD label */
+    MdMatchHabits habits;       /* live match habit counters */
+    bool trial_active;          /* P11: structured challenge bout */
+    int trial_id;               /* MdTrialId when trial_active */
+    bool practice_mode;         /* P8: no train/profile; reset-friendly */
+    bool practice_infinite_hp;  /* P8 practice: I toggles; both fighters top off */
+    int practice_drill;         /* P11: 0 off; Teach/Break verb lock */
+    bool tutorial_active;       /* P8: guided first bout */
+    int tutorial_step;          /* 0..n tutorial tip index */
+    float tutorial_tip_timer;   /* ages current tip during fighting */
+    int rounds_to_win;          /* from settings best_of; default 3 */
+    float hp_max_setting;       /* applied on fighter reset */
+    float round_time_left;      /* 0 = unused; counts down when > 0 */
+    float round_time_limit;     /* copy of settings; 0 = off */
     int rival_awakening;        /* 0..3 visual stage from learning rival */
     int player_legend;          /* 0..3 Ember Legend stage (MdLegendStage) */
     MdPresentState present;     /* M5 cinematic beats */
+    /* P8 a11y juice — copied from MdSettings via md_settings_apply_to_fight */
+    bool rumble_enabled;        /* default false until settings applied */
+    float shake_scale;          /* default 1; camera may also read settings */
+    bool reduce_flash;          /* softens hit / white VFX when true */
 } MdFightState;
 
 typedef struct MdWeaponSelectState {
@@ -213,6 +269,23 @@ typedef struct MdWeaponSelectState {
     bool asymmetric;  /* toggle on select screen */
     bool confirmed;
 } MdWeaponSelectState;
+
+typedef struct MdArenaSelectState {
+    int cursor;          /* MdArenaId 0..COUNT-1; last = Rift's Choice */
+    bool rifts_choice;   /* true when cursor on random */
+    bool confirmed;
+} MdArenaSelectState;
+
+typedef struct MdTrialSelectState {
+    int cursor; /* 0..MD_TRIAL_COUNT-1 */
+} MdTrialSelectState;
+
+/* P11 progress — I/O in trial/trial.c */
+#define MD_TRIAL_COUNT 5
+typedef struct MdTrialProgress {
+    bool cleared[MD_TRIAL_COUNT];
+    int clear_count;
+} MdTrialProgress;
 
 typedef struct MdMenuState {
     int cursor;              /* MdMenuEntry */
@@ -224,28 +297,99 @@ typedef struct MdMenuState {
 
 typedef struct MdPauseState {
     int cursor; /* MdPauseEntry */
+    bool show_moves; /* Moves panel open from pause */
 } MdPauseState;
+
+typedef struct MdMatchOverState {
+    int cursor; /* MdMatchOverAction — defaults to REMATCH */
+    float crystallize_glyph; /* Remembers: seconds of Match Over mercury flash */
+} MdMatchOverState;
 
 /* Lightweight local chronicle — no name entry. */
 typedef struct MdProfile {
     uint32_t matches_played;
     uint32_t matches_won;
     uint32_t matches_lost;
+    uint32_t ring_outs_caused; /* player caused rival ring-out */
+    uint32_t weapon_wins[MD_WEAPON_COUNT];
     bool apex_beaten;          /* won a match vs APEX awakening rival */
     bool whisper_inferno_seen;
     bool whisper_apex_seen;
+    bool tutorial_done;
+    bool remembers_first_crack; /* Remembers beat fired once */
+    bool remembers_twin_regard;
+    bool shatter_scar;          /* Hub darker after Shatter with facets */
+    uint32_t apex_nicks;        /* bit per weapon — Armory nick after APEX win */
     int last_weapon;           /* MdWeaponId */
 } MdProfile;
 
+/* P10 Facets — collection embedded on MdGame; I/O in facet/facet.c */
+#define MD_FACET_MAX 5
+
+typedef enum MdFacetArchetype {
+    MD_FACET_NONE = 0,
+    MD_FACET_RUSH = 1,
+    MD_FACET_CAMP = 2,
+    MD_FACET_EDGE = 3,
+    MD_FACET_WALL = 4,
+    MD_FACET_LONG_ARM = 5,
+    MD_FACET_APEX_SCAR = 6,
+    MD_FACET_HOLLOW_ECHO = 7,
+    MD_FACET_ARCHETYPE_COUNT
+} MdFacetArchetype;
+
+typedef struct MdFacetSlot {
+    bool occupied;
+    MdFacetArchetype arch;
+    char title[40];
+    int weapon;
+    int arena_id;
+    uint32_t born_at_match;
+    bool defeated;
+    char weights_path[96];
+} MdFacetSlot;
+
+typedef struct MdFacetCollection {
+    MdFacetSlot slots[MD_FACET_MAX];
+    int count;
+    int pending_arch;
+    int invite_slot;
+    int active_slot;
+    bool first_crack;
+} MdFacetCollection;
+
+/* Persistent options — defaults match pre-P8 feel. Saved via core/settings.c */
+typedef struct MdSettings {
+    float vol_master;
+    float vol_sfx;
+    float vol_bed;
+    float vol_ui;
+    float shake_scale;
+    bool reduce_flash;
+    bool fullscreen;
+    bool vsync;
+    bool rumble;
+    int best_of;          /* 3, 5, or 7 */
+    int hp_mode;          /* 0 normal, 1 tank */
+    float time_limit_sec; /* 0 = off */
+} MdSettings;
+
 typedef struct MdGame {
     MdScene scene;
-    MdScene scene_before_controls; /* return target after MD_SCENE_CONTROLS */
+    MdScene scene_before_controls; /* return target after CONTROLS/SETTINGS */
     MdScene scene_before_pause;    /* should be FIGHT */
     MdFightState fight;
     MdWeaponSelectState weapon_select;
+    MdArenaSelectState arena_select;
+    MdTrialSelectState trial_select;
     MdMenuState menu;
     MdPauseState pause;
+    MdMatchOverState match_over;
     MdProfile profile;
+    MdSettings settings;
+    MdFacetCollection facets;
+    MdTrialProgress trials;
+    int last_arena_id; /* MdArenaId — Hub backdrop hint */
     Camera3D camera;
     uint64_t tick;
     bool quit;

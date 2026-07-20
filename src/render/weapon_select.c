@@ -1,16 +1,40 @@
 #include "render/weapon_select.h"
 
 #include "audio/audio.h"
+#include "core/mastery.h"
 #include "core/profile.h"
+#include "core/settings.h"
 #include "fight/fight.h"
 #include "fight/input.h"
+#include "render/arena_select.h"
 #include "rival/rival.h"
+#include "weapons/weapons.h"
 
 #include "raylib.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <stddef.h>
+
+/* Tiny mercury diamond — Armory nick after beating APEX with this arm. */
+static void md_weapon_select_draw_nick(int cx, int cy, float scale, float alpha)
+{
+    if (alpha <= 0.02f || scale <= 0.01f) {
+        return;
+    }
+    float s = scale;
+    Vector2 top = {(float)cx, (float)cy - 5.0f * s};
+    Vector2 right = {(float)cx + 4.0f * s, (float)cy};
+    Vector2 bot = {(float)cx, (float)cy + 5.0f * s};
+    Vector2 left = {(float)cx - 4.0f * s, (float)cy};
+    Color merc = Fade(kMercuryHot, alpha);
+    Color soft = Fade(kMercury, alpha * 0.55f);
+    DrawLineEx(top, right, 1.4f * s, merc);
+    DrawLineEx(right, bot, 1.4f * s, merc);
+    DrawLineEx(bot, left, 1.4f * s, merc);
+    DrawLineEx(left, top, 1.4f * s, merc);
+    DrawLineEx(top, bot, 1.0f * s, soft);
+}
 
 /* Local copy tables matching MdWeaponId — self-contained if weapons.c is absent. */
 typedef struct MdWeaponSelectCopy {
@@ -95,8 +119,15 @@ static void md_weapon_select_apply_and_start(MdGame *game)
     game->fight.selected_weapon = player_id;
     game->fight.rival_weapon = rival_id;
     game->fight.asymmetric_weapons = ws->asymmetric;
-    md_fight_reset_match(&game->fight);
-    game->scene = MD_SCENE_FIGHT;
+    md_settings_apply_to_fight(&game->settings, &game->fight);
+    /* Keep weapons; pit pick is next. */
+    game->fight.selected_weapon = player_id;
+    game->fight.rival_weapon = rival_id;
+    game->fight.asymmetric_weapons = ws->asymmetric;
+    md_weapon_apply_to_fighter(&game->fight.fighters[MD_FIGHTER_PLAYER], player_id);
+    md_weapon_apply_to_fighter(&game->fight.fighters[MD_FIGHTER_RIVAL], rival_id);
+    md_arena_select_init(game);
+    game->scene = MD_SCENE_ARENA_SELECT;
 
     s_confirm_flash = 0.0f;
     s_confirm_pending = false;

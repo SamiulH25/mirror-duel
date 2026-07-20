@@ -13,8 +13,30 @@ static Sound s_sfx[MD_SFX_COUNT];
 static Sound s_bed;
 static bool s_ready;
 static bool s_muted;
-static float s_bed_vol;
+static float s_bed_vol;       /* requested bed level from fight */
+static float s_vol_master = 1.0f;
+static float s_vol_sfx = 1.0f;
+static float s_vol_bed = 1.0f;
+static float s_vol_ui = 1.0f;
 static bool s_bed_playing;
+
+static bool md_audio_is_ui(MdSfxId id)
+{
+    return id == MD_SFX_UI_CONFIRM || id == MD_SFX_UI_MOVE;
+}
+
+static void md_audio_apply_mute_volumes(void)
+{
+    if (!s_ready) {
+        return;
+    }
+    float master = s_muted ? 0.0f : s_vol_master;
+    for (int i = 0; i < MD_SFX_COUNT; ++i) {
+        float ch = md_audio_is_ui((MdSfxId)i) ? s_vol_ui : s_vol_sfx;
+        SetSoundVolume(s_sfx[i], master * ch);
+    }
+    SetSoundVolume(s_bed, s_muted ? 0.0f : (master * s_vol_bed * s_bed_vol));
+}
 
 static float md_clampf(float v, float lo, float hi)
 {
@@ -271,18 +293,6 @@ static Sound md_gen_bed(void)
     return md_sound_from_wave(&w);
 }
 
-static void md_audio_apply_mute_volumes(void)
-{
-    if (!s_ready) {
-        return;
-    }
-    float mul = s_muted ? 0.0f : 1.0f;
-    for (int i = 0; i < MD_SFX_COUNT; ++i) {
-        SetSoundVolume(s_sfx[i], mul);
-    }
-    SetSoundVolume(s_bed, s_muted ? 0.0f : s_bed_vol);
-}
-
 void md_audio_init(void)
 {
     if (s_ready) {
@@ -383,7 +393,7 @@ void md_audio_set_bed(float volume)
     }
 
     s_bed_vol = md_clampf(volume, 0.0f, 1.0f);
-    SetSoundVolume(s_bed, s_muted ? 0.0f : s_bed_vol);
+    md_audio_apply_mute_volumes();
 
     if (s_bed_vol <= 0.001f || s_muted) {
         if (s_bed_playing) {
@@ -397,4 +407,16 @@ void md_audio_set_bed(float volume)
         PlaySound(s_bed);
         s_bed_playing = true;
     }
+}
+
+void md_audio_apply_volumes(const MdSettings *s)
+{
+    if (s == NULL) {
+        return;
+    }
+    s_vol_master = md_clampf(s->vol_master, 0.0f, 1.0f);
+    s_vol_sfx = md_clampf(s->vol_sfx, 0.0f, 1.0f);
+    s_vol_bed = md_clampf(s->vol_bed, 0.0f, 1.0f);
+    s_vol_ui = md_clampf(s->vol_ui, 0.0f, 1.0f);
+    md_audio_apply_mute_volumes();
 }

@@ -127,6 +127,15 @@ void md_present_begin_reform(MdFightState *fight)
     md_audio_play(MD_SFX_REFORM);
 }
 
+void md_present_begin_timeup(MdFightState *fight)
+{
+    if (fight == NULL) {
+        return;
+    }
+    md_present_begin_banner(fight);
+    fight->present.focus_fighter = fight->round_winner;
+}
+
 bool md_present_blocks_gameplay(const MdPresentState *p)
 {
     if (p == NULL) {
@@ -235,12 +244,13 @@ float md_present_update(MdFightState *fight, float real_dt)
             md_present_begin_banner(fight);
             break;
         case MD_PRESENT_ROUND_BANNER: {
+            int need = fight->rounds_to_win > 0 ? fight->rounds_to_win : MD_ROUNDS_TO_WIN_DEFAULT;
             bool end_match = fight->match_over;
             if (!end_match && fight->round_winner == (int)MD_FIGHTER_PLAYER &&
-                fight->player_wins + 1 >= MD_ROUNDS_TO_WIN) {
+                fight->player_wins + 1 >= need) {
                 end_match = true;
             } else if (!end_match && fight->round_winner == (int)MD_FIGHTER_RIVAL &&
-                       fight->rival_wins + 1 >= MD_ROUNDS_TO_WIN) {
+                       fight->rival_wins + 1 >= need) {
                 end_match = true;
             }
             if (end_match) {

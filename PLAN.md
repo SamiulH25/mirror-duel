@@ -392,9 +392,9 @@ spawn VFX events
 
 ## 13. Immediate next actions
 
-1. Playtest Rift Hub mute-test + “one more duel from the menu”
-2. Optional: fullscreen, richer meshes, further rival / legend tuning
-3. Commit when ready
+1. Follow post-M7 roadmap: [ROADMAP.md](ROADMAP.md) (P8 Foundation Polish → … → P13 Release)
+2. Brainstorm remains in [IDEAS.md](IDEAS.md)
+3. Next build sprint when ready: **P8** (results card, settings, practice)
 
 ---
 
@@ -409,4 +409,5 @@ spawn VFX events
 | 2026-07-20 | **M6 landed:** Rematch Past Self, asymmetric kits, remappable controls, arena juice, balance pass. Plan milestones M0–M6 complete. |
 | 2026-07-20 | **M7 planned:** Rift Hub + dual progression (Ember Legend ↔ Mercury Awakening). Look-first hub; single silent profile; pause→hub. |
 | 2026-07-20 | **M7 landed:** trailer hub, Ember Legend plating, pause/Hub loop, `saves/profile.md`. Milestones M0–M7 complete. |
+| 2026-07-20 | **Post-M7 roadmap:** P8–P13 in ROADMAP.md (polish → arenas → facets/Remembers → trials → deep rift → release). |
 | 2026-07-19 | **M2 core wiring:** match-over scene, hitstop-aware fixed update, R rematch/round reset flow, README controls, Makefile `combat.c`/`vfx.c`. Combat/VFX modules still landing. |

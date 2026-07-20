@@ -51,9 +51,14 @@ void md_pause_update(MdGame *game)
     md_audio_play(MD_SFX_UI_CONFIRM);
     switch ((MdPauseEntry)game->pause.cursor) {
     case MD_PAUSE_RESUME:
+        game->pause.show_moves = false;
         game->scene = MD_SCENE_FIGHT;
         break;
+    case MD_PAUSE_MOVES:
+        game->pause.show_moves = !game->pause.show_moves;
+        break;
     case MD_PAUSE_HUB:
+        game->pause.show_moves = false;
         md_menu_init(game);
         break;
     case MD_PAUSE_QUIT:
@@ -83,19 +88,45 @@ void md_pause_draw(const MdGame *game)
     DrawText(title, (sw - tw) / 2 + 1, sh / 2 - 96 + 1, 36, Fade(BLACK, 0.45f));
     DrawText(title, (sw - tw) / 2, sh / 2 - 96, 36, kTitle);
 
-    static const char *labels[MD_PAUSE_ENTRY_COUNT] = {"RESUME", "RIFT HUB", "QUIT"};
+    static const char *labels[MD_PAUSE_ENTRY_COUNT] = {"RESUME", "MOVES", "RIFT HUB", "QUIT"};
     for (int i = 0; i < MD_PAUSE_ENTRY_COUNT; ++i) {
         bool sel = (i == game->pause.cursor);
         Color c = sel ? kEmberHot : (Color){190, 180, 170, 220};
         int size = sel ? 26 : 20;
         int lw = MeasureText(labels[i], size);
-        int y = sh / 2 - 28 + i * 36;
+        int y = sh / 2 - 36 + i * 34;
         if (sel) {
             DrawRectangle((sw - lw) / 2 - 18, y + 4, 4, size - 4, Fade(kEmber, 0.70f + 0.25f * pulse));
         }
         DrawText(labels[i], (sw - lw) / 2, y, size, c);
     }
 
+    if (game->pause.show_moves) {
+        DrawRectangle(sw / 2 - 220, sh / 2 - 140, 440, 280, (Color){10, 11, 14, 245});
+        DrawRectangleLinesEx((Rectangle){(float)(sw / 2 - 220), (float)(sh / 2 - 140), 440, 280}, 1.5f,
+                             kEmber);
+        DrawText("MOVES", sw / 2 - MeasureText("MOVES", 28) / 2, sh / 2 - 120, 28, kEmberHot);
+        const MdFighter *pf = &game->fight.fighters[MD_FIGHTER_PLAYER];
+        const char *wname = "Weapon";
+        /* Keep self-contained — names mirrored from kits. */
+        static const char *wn[4] = {"Ember Blades", "Rift Glaive", "Cinder Bow", "Mercury Shield"};
+        static const char *hints[4] = {
+            "Light slash · Heavy cross · Finisher spiral",
+            "Light thrust · Heavy sweep · Finisher vault",
+            "Light shot · Hold heavy charge · Finisher rain",
+            "Light bash · Heavy stab · Strong block · Finisher blast",
+        };
+        int wi = (int)pf->weapon;
+        if (wi < 0 || wi >= 4) {
+            wi = 0;
+        }
+        wname = wn[wi];
+        DrawText(wname, sw / 2 - MeasureText(wname, 22) / 2, sh / 2 - 70, 22, kTitle);
+        DrawText(hints[wi], sw / 2 - MeasureText(hints[wi], 16) / 2, sh / 2 - 30, 16, kMuted);
+        DrawText("Esc closes moves", sw / 2 - MeasureText("Esc closes moves", 16) / 2, sh / 2 + 100, 16,
+                 Fade(kMuted, 0.9f));
+    }
+
     const char *hint = "Esc · Back  resume";
-    DrawText(hint, (sw - MeasureText(hint, 16)) / 2, sh / 2 + 92, 16, Fade(kMuted, 0.95f));
+    DrawText(hint, (sw - MeasureText(hint, 16)) / 2, sh / 2 + 110, 16, Fade(kMuted, 0.95f));
 }

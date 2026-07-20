@@ -36,6 +36,13 @@ bool md_input_menu_navigate(int *cursor, int count, int grid_cols);
 bool md_input_menu_confirm(void);
 bool md_input_menu_back(void); /* Esc already quits globally; use B / Backspace */
 
+/* Call once per rendered frame (before fixed updates). Latches edge presses so
+ * light/heavy/finisher survive skipped sim ticks and hitstop. */
+void md_input_gather_combat_edges(void);
+void md_input_clear_combat_edges(void);
+/* After a buffered attack successfully starts, drop that edge. */
+void md_input_consume_combat_edge(MdAttackKind kind);
+
 /* M6 bindings — defaults match README; persist to saves/controls.cfg */
 void md_input_bindings_init(void);
 void md_input_bindings_reset_defaults(void);
@@ -49,5 +56,8 @@ void md_input_bindings_begin_rebind(MdActionBind action);
 void md_input_bindings_cancel_rebind(void);
 /* Call each frame while listening; returns true when a new bind is captured. */
 bool md_input_bindings_poll_rebind(void);
+
+/* P8: gamepad rumble when enabled (no-op without pad / API). Pass fight->rumble_enabled. */
+void md_input_rumble(bool enabled, float left, float right, float seconds);
 
 #endif /* MIRROR_DUEL_INPUT_H */

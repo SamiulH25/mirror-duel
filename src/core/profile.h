@@ -23,4 +23,6 @@ void md_profile_chronicle(const MdProfile *p, int rival_awakening, char *out, in
 /* One-shot hub whispers; sets menu.whisper + timer if newly earned. */
 void md_profile_maybe_whisper(MdGame *game);
 
+int md_profile_favorite_weapon(const MdProfile *p); /* 0..3 by win counts */
+
 #endif /* MIRROR_DUEL_PROFILE_H */

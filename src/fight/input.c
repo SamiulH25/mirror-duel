@@ -26,6 +26,17 @@ static bool s_listening;
 static MdActionBind s_listen_action;
 static bool s_binds_ready;
 
+/* Edge buffer: IsKeyPressed is one frame only; fixed-step / hitstop can miss it. */
+#define MD_INPUT_BUFFER_FRAMES 10
+static struct {
+    bool light;
+    bool heavy;
+    bool finisher;
+    int light_age;
+    int heavy_age;
+    int finisher_age;
+} s_combat_edges;
+
 static void md_input_bindings_set_defaults(MdBindingSet *b)
 {
     b->key[MD_BIND_DASH] = KEY_LEFT_SHIFT;
@@ -155,6 +166,96 @@ MdInputDevice md_input_last_device(void)
     return s_last_device;
 }
 
+void md_input_clear_combat_edges(void)
+{
+    memset(&s_combat_edges, 0, sizeof(s_combat_edges));
+}
+
+void md_input_consume_combat_edge(MdAttackKind kind)
+{
+    switch (kind) {
+    case MD_ATK_LIGHT:
+        s_combat_edges.light = false;
+        s_combat_edges.light_age = 0;
+        break;
+    case MD_ATK_HEAVY:
+        s_combat_edges.heavy = false;
+        s_combat_edges.heavy_age = 0;
+        break;
+    case MD_ATK_FINISHER:
+        s_combat_edges.finisher = false;
+        s_combat_edges.finisher_age = 0;
+        break;
+    default:
+        break;
+    }
+}
+
+void md_input_gather_combat_edges(void)
+{
+    if (!s_binds_ready) {
+        md_input_bindings_set_defaults(&s_binds);
+        s_binds_ready = true;
+    }
+
+    /* Age out stale buffered presses. */
+    if (s_combat_edges.light) {
+        s_combat_edges.light_age += 1;
+        if (s_combat_edges.light_age > MD_INPUT_BUFFER_FRAMES) {
+            s_combat_edges.light = false;
+            s_combat_edges.light_age = 0;
+        }
+    }
+    if (s_combat_edges.heavy) {
+        s_combat_edges.heavy_age += 1;
+        if (s_combat_edges.heavy_age > MD_INPUT_BUFFER_FRAMES) {
+            s_combat_edges.heavy = false;
+            s_combat_edges.heavy_age = 0;
+        }
+    }
+    if (s_combat_edges.finisher) {
+        s_combat_edges.finisher_age += 1;
+        if (s_combat_edges.finisher_age > MD_INPUT_BUFFER_FRAMES) {
+            s_combat_edges.finisher = false;
+            s_combat_edges.finisher_age = 0;
+        }
+    }
+
+    if (IsKeyPressed(s_binds.key[MD_BIND_LIGHT])) {
+        s_combat_edges.light = true;
+        s_combat_edges.light_age = 0;
+        s_last_device = MD_INPUT_DEVICE_KEYBOARD;
+    }
+    if (IsKeyPressed(s_binds.key[MD_BIND_HEAVY])) {
+        s_combat_edges.heavy = true;
+        s_combat_edges.heavy_age = 0;
+        s_last_device = MD_INPUT_DEVICE_KEYBOARD;
+    }
+    if (IsKeyPressed(s_binds.key[MD_BIND_FINISHER])) {
+        s_combat_edges.finisher = true;
+        s_combat_edges.finisher_age = 0;
+        s_last_device = MD_INPUT_DEVICE_KEYBOARD;
+    }
+
+    if (md_input_gamepad_connected()) {
+        if (IsGamepadButtonPressed(MD_GAMEPAD_INDEX, s_binds.pad[MD_BIND_LIGHT])) {
+            s_combat_edges.light = true;
+            s_combat_edges.light_age = 0;
+            s_last_device = MD_INPUT_DEVICE_GAMEPAD;
+        }
+        if (IsGamepadButtonPressed(MD_GAMEPAD_INDEX, s_binds.pad[MD_BIND_HEAVY])) {
+            s_combat_edges.heavy = true;
+            s_combat_edges.heavy_age = 0;
+            s_last_device = MD_INPUT_DEVICE_GAMEPAD;
+        }
+        if (IsGamepadButtonPressed(MD_GAMEPAD_INDEX, s_binds.pad[MD_BIND_FINISHER])) {
+            s_combat_edges.finisher = true;
+            s_combat_edges.finisher_age = 0;
+            s_last_device = MD_INPUT_DEVICE_GAMEPAD;
+        }
+    }
+}
+
 MdPlayerInput md_input_poll_player(const Camera3D *camera)
 {
     if (!s_binds_ready) {
@@ -217,54 +318,43 @@ MdPlayerInput md_input_poll_player(const Camera3D *camera)
         }
     }
 
-    /* --- Combat: keyboard (remappable) --- */
-    if (IsKeyPressed(s_binds.key[MD_BIND_LIGHT])) {
+    /* --- Combat edges from buffer (gathered once per render frame) --- */
+    if (s_combat_edges.light) {
         out.intent.light = true;
-        s_last_device = MD_INPUT_DEVICE_KEYBOARD;
-        out.device = MD_INPUT_DEVICE_KEYBOARD;
+        out.device = s_last_device;
     }
-    if (IsKeyPressed(s_binds.key[MD_BIND_HEAVY])) {
+    if (s_combat_edges.heavy) {
         out.intent.heavy = true;
-        s_last_device = MD_INPUT_DEVICE_KEYBOARD;
-        out.device = MD_INPUT_DEVICE_KEYBOARD;
+        out.device = s_last_device;
     }
+    if (s_combat_edges.finisher) {
+        out.intent.finisher = true;
+        out.device = s_last_device;
+    }
+
+    /* Held states (charge / block / dash) — not edge-triggered. */
     if (IsKeyDown(s_binds.key[MD_BIND_HEAVY])) {
         out.intent.heavy_held = true;
+        s_last_device = MD_INPUT_DEVICE_KEYBOARD;
+        out.device = MD_INPUT_DEVICE_KEYBOARD;
     }
     if (IsKeyDown(s_binds.key[MD_BIND_BLOCK])) {
         out.intent.block = true;
-    }
-    if (IsKeyPressed(s_binds.key[MD_BIND_FINISHER])) {
-        out.intent.finisher = true;
     }
     if (IsKeyDown(s_binds.key[MD_BIND_DASH]) ||
         (s_binds.key[MD_BIND_DASH] == KEY_LEFT_SHIFT && IsKeyDown(KEY_RIGHT_SHIFT))) {
         out.intent.dash = true;
     }
 
-    /* --- Combat: gamepad (remappable) --- */
     if (pad) {
-        if (IsGamepadButtonPressed(MD_GAMEPAD_INDEX, s_binds.pad[MD_BIND_LIGHT])) {
-            out.intent.light = true;
-            s_last_device = MD_INPUT_DEVICE_GAMEPAD;
-            out.device = MD_INPUT_DEVICE_GAMEPAD;
-        }
-        if (IsGamepadButtonPressed(MD_GAMEPAD_INDEX, s_binds.pad[MD_BIND_HEAVY])) {
-            out.intent.heavy = true;
-            s_last_device = MD_INPUT_DEVICE_GAMEPAD;
-            out.device = MD_INPUT_DEVICE_GAMEPAD;
-        }
         if (IsGamepadButtonDown(MD_GAMEPAD_INDEX, s_binds.pad[MD_BIND_HEAVY])) {
             out.intent.heavy_held = true;
+            s_last_device = MD_INPUT_DEVICE_GAMEPAD;
+            out.device = MD_INPUT_DEVICE_GAMEPAD;
         }
         if (IsGamepadButtonDown(MD_GAMEPAD_INDEX, s_binds.pad[MD_BIND_BLOCK]) ||
             IsGamepadButtonDown(MD_GAMEPAD_INDEX, GAMEPAD_BUTTON_LEFT_TRIGGER_1)) {
             out.intent.block = true;
-            s_last_device = MD_INPUT_DEVICE_GAMEPAD;
-            out.device = MD_INPUT_DEVICE_GAMEPAD;
-        }
-        if (IsGamepadButtonPressed(MD_GAMEPAD_INDEX, s_binds.pad[MD_BIND_FINISHER])) {
-            out.intent.finisher = true;
             s_last_device = MD_INPUT_DEVICE_GAMEPAD;
             out.device = MD_INPUT_DEVICE_GAMEPAD;
         }
@@ -369,7 +459,8 @@ bool md_input_menu_navigate(int *cursor, int count, int grid_cols)
 
 bool md_input_menu_confirm(void)
 {
-    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_J)) {
+    /* Do not use KEY_J — that's the default light attack and would eat presses. */
+    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
         s_last_device = MD_INPUT_DEVICE_KEYBOARD;
         return true;
     }
@@ -654,4 +745,28 @@ bool md_input_bindings_poll_rebind(void)
         }
     }
     return false;
+}
+
+void md_input_rumble(bool enabled, float left, float right, float seconds)
+{
+    if (!enabled || !md_input_gamepad_connected()) {
+        return;
+    }
+    if (left < 0.0f) {
+        left = 0.0f;
+    }
+    if (left > 1.0f) {
+        left = 1.0f;
+    }
+    if (right < 0.0f) {
+        right = 0.0f;
+    }
+    if (right > 1.0f) {
+        right = 1.0f;
+    }
+    if (seconds < 0.0f) {
+        seconds = 0.0f;
+    }
+    /* raylib 5.5+ */
+    SetGamepadVibration(MD_GAMEPAD_INDEX, left, right, seconds);
 }

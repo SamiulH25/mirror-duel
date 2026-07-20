@@ -151,30 +151,32 @@ static void md_vfx_draw_slash(const MdVfxEvent *e, float life01)
     }
 }
 
-static void md_vfx_draw_block_flash(const MdVfxEvent *e, float life01)
+static void md_vfx_draw_block_flash(const MdVfxEvent *e, float life01, float flash_mul)
 {
     float s = md_vfx_clampf(e->strength, 0.4f, 2.0f);
     float fade = life01;
+    float wa = flash_mul;
     Vector3 pos = e->position;
     pos.y += 1.0f;
     Vector3 n = md_vfx_dir_or_forward(e->direction);
 
-    DrawSphere(pos, 0.35f * s * fade, Fade(WHITE, 0.55f * fade));
-    DrawSphere(pos, 0.55f * s * fade, Fade((Color){200, 230, 255, 255}, 0.25f * fade));
+    DrawSphere(pos, 0.35f * s * fade, Fade(WHITE, 0.55f * fade * wa));
+    DrawSphere(pos, 0.55f * s * fade, Fade((Color){200, 230, 255, 255}, 0.25f * fade * wa));
     DrawCircle3D(pos, 0.70f * s * fade, (Vector3){n.z, 0.0f, -n.x}, 90.0f,
-                 Fade(WHITE, 0.70f * fade));
+                 Fade(WHITE, 0.70f * fade * wa));
     DrawCircle3D(pos, 0.85f * s * fade, (Vector3){n.z, 0.0f, -n.x}, 90.0f,
-                 Fade((Color){160, 210, 255, 255}, 0.35f * fade));
+                 Fade((Color){160, 210, 255, 255}, 0.35f * fade * wa));
 }
 
-static void md_vfx_draw_clash(const MdVfxEvent *e, float life01)
+static void md_vfx_draw_clash(const MdVfxEvent *e, float life01, float flash_mul)
 {
     float s = md_vfx_clampf(e->strength, 0.6f, 3.0f) * 1.35f;
     float fade = life01;
+    float wa = flash_mul;
     Vector3 pos = e->position;
     pos.y += 1.1f;
 
-    DrawSphere(pos, 0.28f * s * fade, Fade(WHITE, 0.80f * fade));
+    DrawSphere(pos, 0.28f * s * fade, Fade(WHITE, 0.80f * fade * wa));
     DrawSphere(pos, 0.55f * s * fade, Fade(md_vfx_team_hot(true), 0.35f * fade));
     DrawSphere(pos, 0.70f * s * fade, Fade(md_vfx_team_hot(false), 0.28f * fade));
 
@@ -218,13 +220,14 @@ static void md_vfx_draw_projectile_trail(const MdVfxEvent *e, float life01)
 }
 
 /* Big expanding flash — spectacle for finisher impact. */
-static void md_vfx_draw_finisher(const MdVfxEvent *e, float life01)
+static void md_vfx_draw_finisher(const MdVfxEvent *e, float life01, float flash_mul)
 {
     Color hot = md_vfx_team_hot(e->ember);
     Color core = md_vfx_team_core(e->ember);
     float s = md_vfx_clampf(e->strength, 0.7f, 3.0f);
     float fade = life01;
     float grow = 1.0f - fade; /* expands as life drains */
+    float wa = flash_mul;
     Vector3 pos = e->position;
     pos.y += 1.15f;
 
@@ -232,7 +235,7 @@ static void md_vfx_draw_finisher(const MdVfxEvent *e, float life01)
     float glow_r = (0.85f + grow * 3.6f) * s;
     float outer_r = (1.35f + grow * 4.8f) * s;
 
-    DrawSphere(pos, core_r * 0.35f, Fade(WHITE, 0.90f * fade));
+    DrawSphere(pos, core_r * 0.35f, Fade(WHITE, 0.90f * fade * wa));
     DrawSphere(pos, core_r * 0.70f, Fade(core, 0.75f * fade));
     DrawSphere(pos, glow_r, Fade(hot, 0.28f * fade));
     DrawSphere(pos, outer_r, Fade(hot, 0.10f * fade));
@@ -255,13 +258,14 @@ static void md_vfx_draw_finisher(const MdVfxEvent *e, float life01)
 }
 
 /* Ground AoE ring — grows and fades on the deck. */
-static void md_vfx_draw_aoe_ring(const MdVfxEvent *e, float life01)
+static void md_vfx_draw_aoe_ring(const MdVfxEvent *e, float life01, float flash_mul)
 {
     Color hot = md_vfx_team_hot(e->ember);
     Color core = md_vfx_team_core(e->ember);
     float s = md_vfx_clampf(e->strength, 0.5f, 4.0f);
     float fade = life01;
     float grow = 1.0f - fade;
+    float wa = flash_mul;
     Vector3 ground = {e->position.x, 0.06f, e->position.z};
 
     float r0 = (0.6f + grow * 2.8f) * s;
@@ -270,7 +274,7 @@ static void md_vfx_draw_aoe_ring(const MdVfxEvent *e, float life01)
 
     DrawCircle3D(ground, r0, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(hot, 0.85f * fade));
     DrawCircle3D(ground, r1, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(core, 0.45f * fade));
-    DrawCircle3D(ground, r2, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(WHITE, 0.35f * fade));
+    DrawCircle3D(ground, r2, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(WHITE, 0.35f * fade * wa));
 
     /* Inner ember/mercury beads on the ring. */
     for (int i = 0; i < 10; i++) {
@@ -286,6 +290,7 @@ static void md_vfx_draw_aoe_ring(const MdVfxEvent *e, float life01)
 
 static void md_vfx_draw_live_projectiles(const MdFightState *fight)
 {
+    float flash_mul = fight->reduce_flash ? 0.28f : 1.0f;
     for (int i = 0; i < MD_MAX_PROJECTILES; i++) {
         const MdProjectile *p = &fight->projectiles[i];
         if (!p->alive) {
@@ -305,7 +310,8 @@ static void md_vfx_draw_live_projectiles(const MdFightState *fight)
         }
 
         /* Glowing core + outer halo. */
-        DrawSphere(pos, base_r * 0.55f, Fade(WHITE, p->heavy ? 0.90f : 0.75f));
+        float white_a = (p->heavy ? 0.90f : 0.75f) * flash_mul;
+        DrawSphere(pos, base_r * 0.55f, Fade(WHITE, white_a));
         DrawSphere(pos, base_r, Fade(core, 0.85f));
         DrawSphere(pos, base_r * 1.55f, Fade(hot, 0.28f));
         if (p->heavy) {
@@ -490,6 +496,9 @@ void md_vfx_draw(const MdFightState *fight)
         n = MD_MAX_VFX;
     }
 
+    /* reduce_flash: damp white-core alphas; leave colored juice mostly intact. */
+    float flash_mul = fight->reduce_flash ? 0.28f : 1.0f;
+
     for (int i = 0; i < n; i++) {
         const MdVfxEvent *e = &fight->vfx[i];
         if (e->life <= 0.0f) {
@@ -504,19 +513,19 @@ void md_vfx_draw(const MdFightState *fight)
             md_vfx_draw_slash(e, md_vfx_life01(e, MD_VFX_LIFE_SLASH));
             break;
         case MD_VFX_BLOCK_FLASH:
-            md_vfx_draw_block_flash(e, md_vfx_life01(e, MD_VFX_LIFE_BLOCK));
+            md_vfx_draw_block_flash(e, md_vfx_life01(e, MD_VFX_LIFE_BLOCK), flash_mul);
             break;
         case MD_VFX_CLASH:
-            md_vfx_draw_clash(e, md_vfx_life01(e, MD_VFX_LIFE_CLASH));
+            md_vfx_draw_clash(e, md_vfx_life01(e, MD_VFX_LIFE_CLASH), flash_mul);
             break;
         case MD_VFX_PROJECTILE_TRAIL:
             md_vfx_draw_projectile_trail(e, md_vfx_life01(e, MD_VFX_LIFE_TRAIL));
             break;
         case MD_VFX_FINISHER:
-            md_vfx_draw_finisher(e, md_vfx_life01(e, MD_VFX_LIFE_FINISHER));
+            md_vfx_draw_finisher(e, md_vfx_life01(e, MD_VFX_LIFE_FINISHER), flash_mul);
             break;
         case MD_VFX_AOE_RING:
-            md_vfx_draw_aoe_ring(e, md_vfx_life01(e, MD_VFX_LIFE_AOE));
+            md_vfx_draw_aoe_ring(e, md_vfx_life01(e, MD_VFX_LIFE_AOE), flash_mul);
             break;
         default:
             break;
@@ -544,7 +553,7 @@ void md_vfx_apply_camera(MdGame *game)
         s_cam_base_ready = 1;
     }
 
-    float shake = game->fight.camera_shake;
+    float shake = game->fight.camera_shake * game->settings.shake_scale;
     if (shake < 0.0f) {
         shake = 0.0f;
     }

@@ -2,7 +2,7 @@
 
 Stylish 1v1 arena fighter (Obsidian Rift): ember you vs a mercury rival that learns your habits. C11 + raylib, hand-rolled MLP later — no game engine, no PyTorch.
 
-See [PLAN.md](PLAN.md) for the design bible.
+See [PLAN.md](PLAN.md) for the design bible (M0–M7) and [ROADMAP.md](ROADMAP.md) for post-M7 phases (P8–P13). Ideas scratchpad: [IDEAS.md](IDEAS.md).
 
 ## Requirements (Linux)
 
@@ -46,26 +46,40 @@ Cold boot shows a short brand splash, then the **Rift Hub** (`MD_SCENE_MENU`):
 
 | Entry | Action |
 |-------|--------|
-| **Duel** | Weapon select → fight |
-| **Rematch Past Self** | Jump into a frozen snapshot bout (greyed until you’ve finished at least one live match) |
+| **Duel** | Weapon select → pit select → fight |
+| **Past Self** | Jump into a frozen snapshot bout (greyed until you’ve finished at least one live match) |
+| **Face Facet** | Optional invite to fight a crystallized habit-mask (greyed until you own one). Label reads e.g. **Face The Rush**. Left/Right cycles among owned facets when that row is selected |
+| **Practice** | Weapon select → pit select → bout with no learning / no chronicle write; Match Over reads **PRACTICE COMPLETE** |
+| **Settings** | Volumes, shake/flash, display, rumble, best-of, HP, round timer |
 | **Controls** | Remap binds; Esc returns to Hub |
-| **Shatter Rival** | Two-step confirm — wipes mercury weights + Past Self; **Ember Legend stays** |
+| **Chronicle** | Quiet local stats (duels, win rate, favorite arm, Legend) |
+| **Shatter Rival** | Two-step confirm — wipes mercury weights + Past Self; **Ember Legend stays**; **facet scars remain** |
 | **Quit** | Leave the game |
 
 **Esc** on the Hub quits. After a duel, Match Over can send you home with **H** / Esc / Back (calls `md_menu_init`, refreshing Legend + Awakening).
 
-Mid-fight **Esc** opens a soft pause (Resume · Rift Hub · Quit). Esc / Back from pause resumes. Pause → Rift Hub also re-inits the menu chronicle.
+Owned **Facets** appear as small mercury masks on the Hub’s left edge (Portrait Wall). Defeated facets look cracked/dimmer; Shatter may scar the wall but never erases it. Facing a facet is always optional — the invite row glows softly when you have one.
+
+Mid-fight **Esc** opens a soft pause (**Resume · Moves · Rift Hub · Quit**). Esc / Back from pause resumes. **Moves** toggles a weapon movelist overlay for your current arm. Pause → Rift Hub also re-inits the menu chronicle.
 
 ### Weapon select
 - **Arrows / A–D / 1–4** (keyboard) or **D-pad / stick** (gamepad) — move cursor
-- **Enter / Space / J** or **A** — confirm
+- **Enter / Space / J** or **A** — confirm (advances to **pit select**)
 - **Esc** — return to Rift Hub
 - **C** / Start — open controls remapping
 - **T** or **LB** — toggle **asymmetric** kits
   - Mirror (default): one pick, both fighters get that weapon
-  - Asymmetric: confirm **your** arm first, then the **rival** kit; second confirm starts the match
+  - Asymmetric: confirm **your** arm first, then the **rival** kit; second confirm goes to pit select
   - **Tab** / gamepad **B** — step back from rival pick to your arm
 - **Delete / Backspace** — Shatter Rival (wipe learned weights; Legend untouched)
+
+### Pit select (after arms)
+- **↑↓** / stick — Classic Obsidian · The Cage · Hollow Crown · Spire Walk · **Rift’s Choice** (random pit)
+- **Enter / A** — enter the pit and start the duel
+- **Back / B** — return to weapon select
+- **Esc** — return to Rift Hub
+
+The Hub faintly ghosts your **last pit** behind the idle twins.
 
 ### Keyboard (fight)
 - **WASD** / arrows — move
@@ -77,7 +91,7 @@ Mid-fight **Esc** opens a soft pause (Resume · Rift Hub · Quit). Esc / Back fr
 - **R** — rematch / reset round (or reset binds on the controls screen)
 - **M** — mute audio
 - **any attack** during stare-down / reform — skip cinematic
-- **Esc** — soft pause (Resume · Rift Hub · Quit)
+- **Esc** — soft pause (Resume · Moves · Rift Hub · Quit)
 
 Keyboard has light **aim assist**: soft tracking toward the rival when idle, snap-on-attack within a forgiving cone, slightly wider melee hitboxes up close, and gentle bolt homing for the bow.
 
@@ -94,10 +108,17 @@ Keyboard has light **aim assist**: soft tracking toward the rival when idle, sna
 HUD switches hints based on the last device you used. When asymmetric, the fight HUD shows both weapon names (ember left, mercury right).
 
 ### Match Over
-- **R** / Enter / **A** — rematch the live learning rival
-- **F** / pad **X** — Rematch Past Self (frozen snapshot)
+
+Results card shows winner (or **PRACTICE COMPLETE**), Legend · Awakening titles, ember vs mercury weapon names, and round pips. Cursor defaults to **Rematch**.
+
+- **↑↓** / stick — move cursor (Rematch · Swap arms · Past Self · Change arm · Rift Hub)
+- **R** / Enter / **A** — confirm selection (**R** always rematches)
+- **S** — swap arms rematch
+- **F** / pad **X** — Past Self (greyed / no-op until a snapshot exists; hidden meaning in Practice)
 - **W** / Tab / **Y** — change arm (weapon select)
 - **H** / Esc / Back — Rift Hub
+
+Practice bouts keep Hub / Rematch; they do not advance the chronicle or meaningfully offer Past Self.
 
 ## Layout
 
@@ -110,7 +131,7 @@ HUD switches hints based on the last device you used. When asymmetric, the fight
 | `src/nn/` | Hand-rolled MLP |
 | `src/rival/` | Observation, imitation rival |
 | `src/render/` | Obsidian Rift visuals (hub, pause, select) |
-| `saves/` | Profile, rival weights, snapshot, controls |
+| `saves/` | Profile, rival weights, snapshot, controls, facets |
 | `third_party/raylib/` | Vendored via `make setup` |
 
 ## Dual progression (M7)
@@ -132,9 +153,18 @@ Awakening shows as plating / label (MERCURY → HOLLOW → ECHO → APEX), not a
 
 After a match ends, a snapshot of the rival’s weights is kept so you can fight that exact version again:
 
-- From **Match Over:** **F** / gamepad **X**
-- From **Rift Hub:** **Rematch Past Self** (greyed until a snapshot exists)
+- From **Match Over:** **F** / gamepad **X** (greyed until a snapshot exists; not offered in Practice)
+- From **Rift Hub:** **Past Self** (greyed until a snapshot exists)
 - **R** / Enter / **A** — normal rematch against the live learning rival (also refreshes the past-self snapshot)
 - **W** / Tab / **Y** — return to weapon select (clears frozen mode)
 
 In a frozen rematch the HUD shows a **PAST SELF / FROZEN MIRROR** badge. Shatter Rival clears the snapshot along with live weights. Frozen bouts do not advance your Legend.
+
+## Facets (P10)
+
+Strong habits can crystallize into a **Facet** — a frozen rival policy with a personality title (The Rush, The Camp, …), stored under `saves/facets/`. Cap is **5**; same-archetype recapture upgrades that slot.
+
+- **Hub:** Portrait Wall masks + **Face …** invite (ember glow; never auto-starts)
+- **Duel:** Frozen policy, labeled; no learning while facing a facet
+- **Shatter:** Live mercury mirror wipes; facets/scars stay on the wall
+- **Invite pick:** Crystallize points `invite_slot` at the newest facet; on the Face Facet row, **Left/Right** cycles among owned facets

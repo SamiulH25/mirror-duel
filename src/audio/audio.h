@@ -28,7 +28,10 @@ void md_audio_play_hit(bool heavy, bool blocked, bool ember);
 void md_audio_set_muted(bool muted);
 bool md_audio_is_muted(void);
 
-/* Soft loop bed while fighting (volume 0..1). */
+/* Soft loop bed while fighting (volume 0..1 request; scaled by settings). */
 void md_audio_set_bed(float volume);
+
+/* P8: apply MdSettings volume channels (master/sfx/bed/ui). */
+void md_audio_apply_volumes(const MdSettings *s);
 
 #endif /* MIRROR_DUEL_AUDIO_H */

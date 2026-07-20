@@ -1,5 +1,6 @@
 #include "rival/rival.h"
 
+#include "arena/arena_collision.h"
 #include "rival/obs.h"
 #include "nn/mlp.h"
 #include "fight/fight.h"
@@ -21,6 +22,9 @@
 #define MD_RIVAL_TRAIN_LR 0.02f
 #define MD_RIVAL_EVAL_BATCH 96
 #define MD_RIVAL_EDGE_SAFE 2.8f
+#define MD_RIVAL_VOID_LOOK 1.85f
+#define MD_RIVAL_VOID_DASH_LOOK 3.6f
+#define MD_RIVAL_VOID_MARGIN 0.85f
 #define MD_RIVAL_IDLE_KEEP_EVERY 10
 
 typedef struct MdRivalSample {
@@ -33,6 +37,7 @@ typedef struct MdRivalSample {
 typedef struct MdRivalState {
     MdMlp net;
     MdMlp snapshot;
+    MdMlp facet; /* P10: active facet policy (separate from Past Self snapshot) */
     MdRivalSample buffer[MD_RIVAL_BUFFER_CAP];
     int buffer_count;
     int buffer_write;
@@ -47,6 +52,7 @@ typedef struct MdRivalState {
     bool ready;
     bool has_snapshot;
     bool frozen;
+    bool facet_active;
 } MdRivalState;
 
 static MdRivalState g_rival;
@@ -175,6 +181,178 @@ static void md_rival_push_inward(const MdFighter *self, float arena, MdIntent *i
     (void)arena;
 }
 
+/* Soft Crown/Spire void bias — redirect before a fall without freezing aggression. */
+static Vector2 md_rival_void_escape(const MdArenaDef *def, float x, float z)
+{
+    Vector2 escape = {0.0f, 0.0f};
+
+    if (def->floor == MD_FLOOR_DISK_HOLE && def->hole_count > 0) {
+        /* Away from nearest hole center; if far from holes, toward arena center. */
+        float best_d2 = 1e12f;
+        float hx = 0.0f;
+        float hz = 0.0f;
+        float hr = 0.0f;
+        for (int i = 0; i < def->hole_count; ++i) {
+            float dx = x - def->holes[i].cx;
+            float dz = z - def->holes[i].cz;
+            float d2 = dx * dx + dz * dz;
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                hx = def->holes[i].cx;
+                hz = def->holes[i].cz;
+                hr = def->holes[i].radius;
+            }
+        }
+        float d = sqrtf(best_d2);
+        if (d < hr + MD_RIVAL_VOID_MARGIN + 1.4f) {
+            if (d > 1e-3f) {
+                escape.x = (x - hx) / d;
+                escape.y = (z - hz) / d;
+            } else {
+                escape.x = 1.0f;
+            }
+            return escape;
+        }
+    }
+
+    if (def->floor == MD_FLOOR_BRIDGES && def->bridge_count > 0) {
+        /* Pull toward nearest bridge centerline. */
+        float best_d2 = 1e12f;
+        float tx = x;
+        float tz = z;
+        for (int i = 0; i < def->bridge_count; ++i) {
+            const MdArenaBridge *b = &def->bridges[i];
+            float dx = b->bx - b->ax;
+            float dz = b->bz - b->az;
+            float len2 = dx * dx + dz * dz;
+            if (len2 < 1e-6f) {
+                continue;
+            }
+            float t = ((x - b->ax) * dx + (z - b->az) * dz) / len2;
+            if (t < 0.0f) {
+                t = 0.0f;
+            } else if (t > 1.0f) {
+                t = 1.0f;
+            }
+            float px = b->ax + t * dx;
+            float pz = b->az + t * dz;
+            float ex = x - px;
+            float ez = z - pz;
+            float d2 = ex * ex + ez * ez;
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                tx = px;
+                tz = pz;
+            }
+        }
+        float ex = tx - x;
+        float ez = tz - z;
+        float el = sqrtf(ex * ex + ez * ez);
+        if (el > 1e-3f) {
+            escape.x = ex / el;
+            escape.y = ez / el;
+            return escape;
+        }
+    }
+
+    /* Fallback: toward origin (hub / annulus mid). */
+    float r = sqrtf(x * x + z * z);
+    if (r > 1e-3f) {
+        escape.x = -x / r;
+        escape.y = -z / r;
+    }
+    return escape;
+}
+
+static void md_rival_void_nudge(const MdFightState *fight, MdIntent *intent)
+{
+    if (fight == NULL || intent == NULL) {
+        return;
+    }
+    const MdArenaDef *def = md_arena_get(md_arena_clamp_id(fight->arena_id));
+    if (def == NULL) {
+        return;
+    }
+    if (def->floor != MD_FLOOR_DISK_HOLE && def->floor != MD_FLOOR_BRIDGES) {
+        return;
+    }
+
+    const MdFighter *self = &fight->fighters[MD_FIGHTER_RIVAL];
+    float x = self->position.x;
+    float z = self->position.z;
+    float look = intent->dash ? MD_RIVAL_VOID_DASH_LOOK : MD_RIVAL_VOID_LOOK;
+
+    Vector2 move = intent->move;
+    float mlen = Vector2Length(move);
+    float nx = x;
+    float nz = z;
+    if (mlen > 0.1f) {
+        move = Vector2Scale(move, 1.0f / mlen);
+        nx = x + move.x * look;
+        nz = z + move.y * look;
+    }
+
+    bool here_bad = md_arena_should_fall(def, x, z) || !md_arena_is_walkable(def, x, z);
+    bool ahead_bad = md_arena_should_fall(def, nx, nz) || !md_arena_is_walkable(def, nx, nz);
+
+    /* Near hole lip on Crown: damp inward component even if look-ahead is still safe. */
+    if (def->floor == MD_FLOOR_DISK_HOLE && def->hole_count > 0 && mlen > 0.1f) {
+        for (int i = 0; i < def->hole_count; ++i) {
+            float dx = x - def->holes[i].cx;
+            float dz = z - def->holes[i].cz;
+            float d = sqrtf(dx * dx + dz * dz);
+            float lip = def->holes[i].radius + MD_RIVAL_VOID_MARGIN;
+            if (d < lip + 1.1f && d > 1e-3f) {
+                Vector2 out = {dx / d, dz / d};
+                float inward = -(move.x * out.x + move.y * out.y);
+                if (inward > 0.05f) {
+                    ahead_bad = true;
+                }
+                break;
+            }
+        }
+    }
+
+    /* Spire: if look-ahead leaves the plank, treat as hazard. */
+    if (def->floor == MD_FLOOR_BRIDGES && mlen > 0.1f) {
+        float mid_x = x + move.x * (look * 0.5f);
+        float mid_z = z + move.y * (look * 0.5f);
+        if (!md_arena_is_walkable(def, mid_x, mid_z)) {
+            ahead_bad = true;
+        }
+    }
+
+    if (!here_bad && !ahead_bad) {
+        return;
+    }
+
+    Vector2 escape = md_rival_void_escape(def, x, z);
+    if (Vector2Length(escape) < 0.1f) {
+        return;
+    }
+
+    if (mlen < 0.1f || here_bad) {
+        intent->move = escape;
+    } else {
+        /* Gentle blend — keep chase flavor, kill the suicidal component. */
+        intent->move.x = move.x * 0.40f + escape.x * 0.60f;
+        intent->move.y = move.y * 0.40f + escape.y * 0.60f;
+        float len = Vector2Length(intent->move);
+        if (len > 1e-3f) {
+            intent->move.x /= len;
+            intent->move.y /= len;
+        }
+    }
+
+    if (intent->dash) {
+        float dx = x + escape.x * MD_RIVAL_VOID_DASH_LOOK;
+        float dz = z + escape.y * MD_RIVAL_VOID_DASH_LOOK;
+        if (ahead_bad || md_arena_should_fall(def, dx, dz) || !md_arena_is_walkable(def, dx, dz)) {
+            intent->dash = false;
+        }
+    }
+}
+
 static void md_rival_sanitize(const MdFightState *fight, const MdIntent *scripted, MdIntent *net)
 {
     const MdFighter *self = &fight->fighters[MD_FIGHTER_RIVAL];
@@ -254,6 +432,9 @@ static void md_rival_sanitize(const MdFightState *fight, const MdIntent *scripte
             }
         }
     }
+
+    /* Crown well / Spire void — soft bias after edge logic. */
+    md_rival_void_nudge(fight, net);
 }
 
 void md_rival_init(void)
@@ -304,6 +485,7 @@ void md_rival_shatter(void)
     remove(MD_RIVAL_SNAPSHOT_PATH);
     g_rival.has_snapshot = false;
     g_rival.frozen = false;
+    g_rival.facet_active = false;
     md_rival_recompute_awakening();
 }
 
@@ -326,11 +508,40 @@ bool md_rival_has_snapshot(void)
 void md_rival_set_frozen(bool frozen)
 {
     g_rival.frozen = frozen;
+    if (!frozen) {
+        g_rival.facet_active = false;
+    }
 }
 
 bool md_rival_is_frozen(void)
 {
     return g_rival.frozen;
+}
+
+bool md_rival_begin_facet(const MdMlp *facet_net)
+{
+    if (facet_net == NULL || !g_rival.ready) {
+        return false;
+    }
+    g_rival.facet = *facet_net;
+    g_rival.facet_active = true;
+    g_rival.frozen = true; /* no learning while facing a facet */
+    return true;
+}
+
+void md_rival_end_facet(void)
+{
+    g_rival.facet_active = false;
+}
+
+bool md_rival_is_facet(void)
+{
+    return g_rival.facet_active;
+}
+
+const MdMlp *md_rival_live_net(void)
+{
+    return g_rival.ready ? &g_rival.net : NULL;
 }
 
 MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
@@ -365,13 +576,19 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
         if (near_edge) {
             md_rival_push_inward(self, arena, &safe);
         }
+        md_rival_void_nudge(fight, &safe);
         return safe;
     }
 
     float obs[MD_NN_INPUT];
     md_obs_build(fight, self, opp, obs);
 
-    const MdMlp *policy = (g_rival.frozen && g_rival.has_snapshot) ? &g_rival.snapshot : &g_rival.net;
+    const MdMlp *policy = &g_rival.net;
+    if (g_rival.facet_active) {
+        policy = &g_rival.facet;
+    } else if (g_rival.frozen && g_rival.has_snapshot) {
+        policy = &g_rival.snapshot;
+    }
     MdMlpScratch scratch;
     md_mlp_forward(policy, obs, &scratch);
 
@@ -390,6 +607,7 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
     /* Hybrid: when far, keep scripted move even after sanitize. */
     if (dist > heavy_r + 1.5f && scripted != NULL && Vector2Length(scripted->move) > 0.1f) {
         net_intent.move = scripted->move;
+        md_rival_void_nudge(fight, &net_intent);
     }
 
     return net_intent;
@@ -397,8 +615,8 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
 
 void md_rival_record_player(const MdFightState *fight, const MdIntent *player_intent)
 {
-    if (g_rival.frozen) {
-        return; /* Rematch Past Self — no new demos */
+    if (g_rival.frozen || g_rival.facet_active) {
+        return; /* Past Self / facet — no new demos */
     }
     if (!g_rival.ready || fight == NULL || player_intent == NULL || fight->round_over) {
         return;
@@ -464,8 +682,8 @@ void md_rival_record_player(const MdFightState *fight, const MdIntent *player_in
 
 void md_rival_on_round_end(void)
 {
-    if (g_rival.frozen) {
-        return; /* frozen past-self does not train */
+    if (g_rival.frozen || g_rival.facet_active) {
+        return; /* frozen past-self / facet does not train */
     }
     if (!g_rival.ready || g_rival.buffer_count < 24) {
         md_rival_recompute_awakening();

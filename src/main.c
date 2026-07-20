@@ -11,6 +11,8 @@ int main(void)
     const int screen_h = 720;
 
     InitWindow(screen_w, screen_h, "Mirror Duel");
+    /* Esc is owned by scene navigation (Settings/Pause/Hub) — not window close. */
+    SetExitKey(KEY_NULL);
     SetTargetFPS(MD_TICK_HZ);
 
     MdGame game;

@@ -18,7 +18,17 @@ add_executable(mirror_duel
     src/main.c
     src/core/game.c
     src/core/profile.c
+    src/core/settings.c
     src/audio/audio.c
+    src/arena/arena_collision.c
+    src/arena/arena_classic.c
+    src/arena/arena_cage.c
+    src/arena/arena_crown.c
+    src/arena/arena_spire.c
+    src/arena/arena_registry.c
+    src/facet/facet.c
+    src/trial/trial.c
+    src/core/mastery.c
     src/fight/fight.c
     src/fight/combat.c
     src/fight/input.c
@@ -31,10 +41,14 @@ add_executable(mirror_duel
     src/render/arena.c
     src/render/vfx.c
     src/render/weapon_select.c
+    src/render/arena_select.c
+    src/render/trials_ui.c
     src/render/present.c
     src/render/controls.c
     src/render/menu.c
     src/render/pause.c
+    src/render/settings_ui.c
+    src/render/stats.c
 )
 
 target_include_directories(mirror_duel PRIVATE
