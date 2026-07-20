@@ -19,6 +19,9 @@ SRC := \
 	src/fight/input.c \
 	src/fight/aim.c \
 	src/weapons/weapons.c \
+	src/nn/mlp.c \
+	src/rival/obs.c \
+	src/rival/rival.c \
 	src/render/render.c \
 	src/render/arena.c \
 	src/render/vfx.c \
@@ -56,6 +59,20 @@ src/%.o: src/%.c
 run: mirror_duel
 	./mirror_duel
 
+# Headless MLP unit test (no raylib link needed).
+test: tests/nn_selftest tests/obs_selftest
+	./tests/nn_selftest
+	./tests/obs_selftest
+
+tests/nn_selftest: tests/nn_selftest.c src/nn/mlp.c src/nn/mlp.h
+	@mkdir -p tests saves
+	$(CC) -std=c11 -O2 -Wall -Wextra -I./src -o $@ tests/nn_selftest.c src/nn/mlp.c -lm
+
+tests/obs_selftest: tests/obs_selftest.c src/rival/obs.c src/rival/obs.h src/nn/mlp.h
+	@mkdir -p tests
+	$(CC) -std=c11 -O2 -Wall -Wextra -I./src -I./third_party/raylib/src -include stddef.h \
+		-o $@ tests/obs_selftest.c src/rival/obs.c -lm
+
 clean:
-	rm -f $(OBJ) mirror_duel
+	rm -f $(OBJ) mirror_duel tests/nn_selftest tests/obs_selftest
 	@if [ -d "$(RAYLIB_SRC)" ]; then $(MAKE) -C $(RAYLIB_SRC) clean; fi

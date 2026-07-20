@@ -69,7 +69,16 @@ HUD switches hints based on the last device you used.
 |------|------|
 | `src/main.c` | Window, fixed 60 Hz loop |
 | `src/core/` | Game shell + shared types |
-| `src/fight/` | Arena combat |
+| `src/fight/` | Arena combat + input/aim |
+| `src/weapons/` | Four weapon kits |
+| `src/nn/` | Hand-rolled MLP |
+| `src/rival/` | Observation, imitation rival |
 | `src/render/` | Obsidian Rift visuals |
-| `src/util/` | Small helpers |
-| `third_party/raylib/` | Vendored raylib |
+| `saves/` | Persistent rival weights |
+| `third_party/raylib/` | Vendored via `make setup` |
+
+## Learning rival (M4)
+
+The mercury twin records your play and imitates between rounds (real C neural net, no PyTorch).
+Awakening shows as plating / label (MERCURY → HOLLOW → ECHO → APEX), not a sync meter.
+**Shatter Rival** on the weapon select screen (Delete / Backspace) wipes what it learned.

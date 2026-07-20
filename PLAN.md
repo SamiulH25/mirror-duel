@@ -314,14 +314,17 @@ spawn VFX events
 
 **Exit:** you can rematch with different kits and it changes the fight. **Done.**
 
-### M4 — Rival brain
+### M4 — Rival brain ✅
 - MLP forward in C
 - Record player actions; imitate between rounds
 - Persistent save/load
 - Awakening art stages 0–3
 - Shatter Rival
 
-**Exit:** after several rounds, rival clearly copies habits; no training UI.
+**Exit:** after several rounds, rival clearly copies habits; no training UI. **Done.**
+- Run `make test` for MLP + obs unit tests
+- Weights: `saves/rival.mdweights`
+- Shatter: Delete/Backspace on weapon select
 
 ### M5 — Presentation polish
 - Stare-down, KO slow-mo, ring-out cinematic
@@ -376,4 +379,5 @@ spawn VFX events
 |------|--------|
 | 2026-07-19 | Initial plan: Obsidian Rift, 4 weapons, M0–M6, raylib + C MLP |
 | 2026-07-19 | **M3 landed:** 4 weapons, select screen, finishers/meter, projectiles, clearer HUD controls. Next: **M4 rival brain**. |
+| 2026-07-19 | **M4 landed:** hand-rolled C MLP, imitation between rounds, `saves/rival.mdweights`, awakening plating, Shatter Rival. `make test` covers MLP + obs. |
 | 2026-07-19 | **M2 core wiring:** match-over scene, hitstop-aware fixed update, R rematch/round reset flow, README controls, Makefile `combat.c`/`vfx.c`. Combat/VFX modules still landing. |

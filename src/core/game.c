@@ -4,6 +4,7 @@
 #include "fight/input.h"
 #include "render/render.h"
 #include "render/weapon_select.h"
+#include "rival/rival.h"
 
 #include "raylib.h"
 
@@ -27,13 +28,16 @@ void md_game_init(MdGame *game)
     game->tick = 0;
     game->quit = false;
 
+    md_rival_init();
     md_fight_init(&game->fight);
+    game->fight.rival_awakening = md_rival_awakening();
     md_weapon_select_init(game);
     md_render_init(game);
 }
 
 void md_game_shutdown(MdGame *game)
 {
+    md_rival_shutdown();
     md_render_shutdown();
     (void)game;
 }
@@ -45,6 +49,7 @@ void md_game_fixed_update(MdGame *game, float dt)
         md_fight_update(&game->fight, dt);
 
         if (game->fight.match_over) {
+            md_rival_on_match_end();
             game->scene = MD_SCENE_MATCH_OVER;
         }
     }
@@ -68,6 +73,13 @@ void md_game_handle_input(MdGame *game)
     switch (game->scene) {
     case MD_SCENE_WEAPON_SELECT:
         md_weapon_select_update(game);
+        /* Shatter Rival — wipe learned weights. */
+        if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE) ||
+            (md_input_gamepad_connected() &&
+             IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT))) {
+            md_rival_shatter();
+            game->fight.rival_awakening = 0;
+        }
         break;
 
     case MD_SCENE_FIGHT:

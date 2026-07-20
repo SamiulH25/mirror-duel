@@ -22,6 +22,9 @@ add_executable(mirror_duel
     src/fight/input.c
     src/fight/aim.c
     src/weapons/weapons.c
+    src/nn/mlp.c
+    src/rival/obs.c
+    src/rival/rival.c
     src/render/render.c
     src/render/arena.c
     src/render/vfx.c

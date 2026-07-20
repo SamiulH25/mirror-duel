@@ -184,22 +184,24 @@ void md_weapon_select_draw(const MdGame *game)
     DrawText(sel->tagline, (sw - MeasureText(sel->tagline, 18)) / 2, detail_y + 34, 18, kHint);
 
     /* Shared controls legend — always visible. */
-    const int legend_h = 88;
+    const int legend_h = 108;
     int ly = sh - legend_h - 28;
     DrawRectangle(40, ly, sw - 80, legend_h, (Color){16, 15, 18, 250});
     DrawRectangleLinesEx((Rectangle){40.0f, (float)ly, (float)(sw - 80), (float)legend_h}, 1.5f,
                          (Color){70, 62, 54, 255});
 
-    DrawText("SELECT  Left/Right · A/D · 1–4  |  D-pad · LB/RB", 60, ly + 16, 20, kHint);
-    DrawText("CONFIRM  Enter · Space · J  |  A button", 60, ly + 46, 20, kEmberHot);
+    DrawText("SELECT  Left/Right · A/D · 1–4  |  D-pad · LB/RB", 60, ly + 12, 18, kHint);
+    DrawText("CONFIRM  Enter · Space · J  |  A button", 60, ly + 38, 18, kEmberHot);
+    DrawText("SHATTER RIVAL  Delete / Backspace  (wipe what it learned)", 60, ly + 64, 18,
+             (Color){255, 140, 120, 230});
     const char *fight_kb =
-        "KEYBOARD  Move WASD | Dash Shift | Light J | Heavy K | Block L | Finisher Space | Aim assist on";
+        "KEYBOARD  WASD | Shift | J/K/L | Space | soft aim";
     const char *fight_pad =
-        "GAMEPAD  Move L-stick | Aim R-stick | Dash RB | Light A | Heavy B | Block X | Finisher Y";
-    int flw = MeasureText(fight_kb, 16);
-    DrawText(fight_kb, sw - 60 - flw, ly + 18, 16, kHint);
-    flw = MeasureText(fight_pad, 16);
-    DrawText(fight_pad, sw - 60 - flw, ly + 42, 16, Fade(kEmberHot, 0.9f));
+        "GAMEPAD  L-move | R-aim | RB dash | A/B/X/Y";
+    int flw = MeasureText(fight_kb, 15);
+    DrawText(fight_kb, sw - 60 - flw, ly + 28, 15, kHint);
+    flw = MeasureText(fight_pad, 15);
+    DrawText(fight_pad, sw - 60 - flw, ly + 52, 15, Fade(kEmberHot, 0.9f));
 
     if (s_confirm_pending && s_confirm_flash > 0.0f) {
         float t = s_confirm_flash / 0.14f;

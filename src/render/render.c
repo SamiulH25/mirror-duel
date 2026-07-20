@@ -125,7 +125,7 @@ void md_render_arena(const MdFightState *fight)
     md_arena_draw(fight);
 }
 
-void md_render_fighter(const MdFighter *f)
+void md_render_fighter(const MdFighter *f, int awakening_stage)
 {
     if (f == NULL) {
         return;
@@ -140,6 +140,14 @@ void md_render_fighter(const MdFighter *f)
         base_y = 0.0f;
     }
 
+    int stage = awakening_stage;
+    if (stage < 0) {
+        stage = 0;
+    }
+    if (stage > 3) {
+        stage = 3;
+    }
+
     /* Team materials: ember (warm) vs mercury (cold). */
     Color body;
     Color rim;
@@ -149,9 +157,12 @@ void md_render_fighter(const MdFighter *f)
         rim = (Color){255, 130, 55, 255};
         accent = (Color){255, 190, 90, 255};
     } else {
-        body = (Color){28, 42, 52, 255};
-        rim = (Color){90, 210, 230, 255};
-        accent = (Color){180, 235, 245, 255};
+        body = (Color){(unsigned char)(18 + stage * 6), (unsigned char)(28 + stage * 8),
+                       (unsigned char)(36 + stage * 10), 255};
+        rim = (Color){(unsigned char)(70 + stage * 20), (unsigned char)(180 + stage * 15),
+                      (unsigned char)(200 + stage * 12), 255};
+        accent = (Color){(unsigned char)(140 + stage * 20), (unsigned char)(210 + stage * 10),
+                         (unsigned char)(220 + stage * 8), 255};
     }
 
     /* Hit-stun: brief red flash / flicker on the body. */
@@ -193,6 +204,27 @@ void md_render_fighter(const MdFighter *f)
     float hand_y = base_y + height * 0.52f;
 
     md_render_draw_weapon(f, cx, cz, mid_y, hand_y, radius, fx, fz, sx, sz, rim, accent);
+
+    /* Mercury awakening plating — hollow twin finishes as it learns. */
+    if (!f->ember_team) {
+        float plate_a = 0.25f + 0.18f * (float)stage;
+        DrawSphere((Vector3){cx + radius * 0.55f, base_y + height * 0.55f, cz}, radius * 0.28f,
+                   Fade(rim, plate_a));
+        if (stage >= 1) {
+            DrawSphere((Vector3){cx - radius * 0.55f, base_y + height * 0.55f, cz}, radius * 0.28f,
+                       Fade(rim, plate_a));
+        }
+        if (stage >= 2) {
+            DrawSphere((Vector3){cx, base_y + height * 0.35f, cz + radius * 0.35f}, radius * 0.22f,
+                       Fade(accent, 0.45f));
+        }
+        if (stage >= 3) {
+            DrawSphereWires((Vector3){cx, base_y + height * 0.6f, cz}, radius * 1.15f, 10, 10,
+                            Fade(accent, 0.55f));
+            DrawCircle3D((Vector3){cx, 0.08f, cz}, radius * 1.6f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                         Fade(rim, 0.35f));
+        }
+    }
 
     /* Soft contact shadow on the deck */
     DrawCircle3D((Vector3){cx, 0.04f, cz}, radius * 1.15f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
@@ -275,6 +307,15 @@ static void md_render_hud(const MdGame *game)
     DrawRectangle(right_x + (int)(bar_w * (1.0f - b_pct)), y, (int)(bar_w * b_pct), bar_h,
                   (Color){80, 210, 230, 235});
     const char *rival_label = "MERCURY";
+    if (fight->rival_awakening >= 3) {
+        rival_label = "APEX";
+    } else if (fight->rival_awakening >= 2) {
+        rival_label = "ECHO";
+    } else if (fight->rival_awakening >= 1) {
+        rival_label = "HOLLOW";
+    } else {
+        rival_label = "MERCURY";
+    }
     int tw = MeasureText(rival_label, 16);
     DrawText(rival_label, right_x + bar_w - tw, y + 12, 16, (Color){120, 220, 235, 230});
 
@@ -370,7 +411,11 @@ void md_render_frame(const MdGame *game)
     BeginMode3D(game->camera);
     md_render_arena(&game->fight);
     for (int i = 0; i < MD_MAX_FIGHTERS; i++) {
-        md_render_fighter(&game->fight.fighters[i]);
+        int awakening = 0;
+        if (!game->fight.fighters[i].ember_team) {
+            awakening = game->fight.rival_awakening;
+        }
+        md_render_fighter(&game->fight.fighters[i], awakening);
     }
     md_vfx_draw(&game->fight);
     EndMode3D();

@@ -152,6 +152,7 @@ typedef struct MdFightState {
     MdVfxEvent vfx[MD_MAX_VFX];
     int vfx_count;
     MdWeaponId selected_weapon; /* mirrored to both fighters */
+    int rival_awakening;        /* 0..3 visual stage from learning rival */
 } MdFightState;
 
 typedef struct MdWeaponSelectState {

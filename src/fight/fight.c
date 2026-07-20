@@ -3,6 +3,7 @@
 #include "fight/combat.h"
 #include "fight/aim.h"
 #include "fight/input.h"
+#include "rival/rival.h"
 #include "weapons/weapons.h"
 
 #include "raymath.h"
@@ -124,6 +125,7 @@ void md_fight_reset_round(MdFightState *fight)
     fight->rival_wins = rival_wins;
     fight->match_over = match_over;
     fight->match_winner = match_winner;
+    fight->rival_awakening = md_rival_awakening();
 }
 
 void md_fight_reset_match(MdFightState *fight)
@@ -476,6 +478,10 @@ static void md_fight_trigger_ring_out(MdFightState *fight, MdFighterId fallen)
 
 void md_fight_update(MdFightState *fight, float dt)
 {
+    static bool s_trained_this_round = false;
+
+    fight->rival_awakening = md_rival_awakening();
+
     /* Hitstop: pause sim, only age VFX. */
     if (fight->hitstop_timer > 0.0f) {
         fight->hitstop_timer -= dt;
@@ -487,6 +493,11 @@ void md_fight_update(MdFightState *fight, float dt)
     }
 
     if (fight->round_over) {
+        if (!s_trained_this_round) {
+            md_rival_on_round_end();
+            fight->rival_awakening = md_rival_awakening();
+            s_trained_this_round = true;
+        }
         md_combat_update_vfx(fight, dt);
         if (fight->match_over) {
             return;
@@ -496,20 +507,26 @@ void md_fight_update(MdFightState *fight, float dt)
             if (fight->round_end_timer <= 0.0f) {
                 fight->round_end_timer = 0.0f;
                 md_fight_award_round_if_needed(fight);
+                s_trained_this_round = false;
             }
         }
         return;
     }
 
+    s_trained_this_round = false;
+
     MdPlayerInput player_in = md_input_poll_player();
     MdIntent intents[MD_MAX_FIGHTERS];
     intents[MD_FIGHTER_PLAYER] = player_in.intent;
-    intents[MD_FIGHTER_RIVAL] = md_rival_combat_intent(fight);
+
+    MdIntent scripted = md_rival_combat_intent(fight);
+    intents[MD_FIGHTER_RIVAL] = md_rival_decide(fight, &scripted);
+    md_rival_record_player(fight, &player_in.intent);
 
     MdFighter *player = &fight->fighters[MD_FIGHTER_PLAYER];
     MdFighter *rival = &fight->fighters[MD_FIGHTER_RIVAL];
 
-  /* Keyboard-only aim assist before attacks. */
+    /* Keyboard-only aim assist before attacks. */
     md_aim_update_facing(player, fight, &player_in, dt);
     if (player_in.device == MD_INPUT_DEVICE_KEYBOARD) {
         if (player_in.intent.finisher) {
@@ -523,9 +540,11 @@ void md_fight_update(MdFightState *fight, float dt)
 
     /* Rival continuing a charge: keep heavy_held while AI wants it. */
     if (fight->fighters[MD_FIGHTER_RIVAL].attack.phase == MD_PHASE_CHARGE) {
-        intents[MD_FIGHTER_RIVAL].heavy_held = true;
-        /* Occasionally release early. */
-        if ((rand() % 100) < 4) {
+        if (!intents[MD_FIGHTER_RIVAL].heavy_held) {
+            intents[MD_FIGHTER_RIVAL].heavy_held = true;
+        }
+        /* Occasionally release early (scripted-style) if trust is still low. */
+        if (md_rival_policy_trust() < 0.5f && (rand() % 100) < 4) {
             intents[MD_FIGHTER_RIVAL].heavy_held = false;
         }
     }
