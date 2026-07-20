@@ -11,7 +11,19 @@
 
 #include "raylib.h"
 
+#include <math.h>
 #include <stdio.h>
+
+/* Obsidian Rift panel — match arena_select / weapon_select. */
+static const Color kPanelBg = {10, 11, 14, 235};
+static const Color kPanelEdge = {48, 44, 40, 255};
+static const Color kTitle = {235, 225, 210, 255};
+static const Color kMuted = {150, 145, 138, 220};
+static const Color kHint = {170, 160, 148, 210};
+static const Color kEmber = {255, 120, 50, 255};
+static const Color kEmberHot = {255, 175, 90, 255};
+static const Color kMercury = {70, 200, 220, 255};
+static const Color kMercuryHot = {120, 230, 245, 255};
 
 void md_trials_ui_open(MdGame *game)
 {
@@ -52,7 +64,7 @@ static void md_trials_ui_start(MdGame *game, MdTrialId id)
 
     game->last_arena_id = game->fight.arena_id;
     md_fight_reset_match(&game->fight);
-    /* Re-apply trial after reset (preserves flags via reset_round — add if needed). */
+    /* Re-apply trial after reset (reset preserves trial_active / trial_id). */
     md_trial_apply_to_fight(def, &game->fight);
     md_weapon_apply_to_fighter(&game->fight.fighters[MD_FIGHTER_PLAYER], game->fight.selected_weapon);
     md_weapon_apply_to_fighter(&game->fight.fighters[MD_FIGHTER_RIVAL], game->fight.rival_weapon);
@@ -85,33 +97,101 @@ void md_trials_ui_draw(const MdGame *game)
     if (game == NULL) {
         return;
     }
-    int sw = GetScreenWidth();
-    int sh = GetScreenHeight();
-    DrawRectangle(0, 0, sw, sh, (Color){8, 7, 10, 255});
-    DrawText("RIFT TRIALS", 48, 36, 36, (Color){255, 160, 70, 255});
-    DrawText("Five seals. No shortcuts.", 48, 78, 18, (Color){150, 145, 138, 220});
+    const int sw = GetScreenWidth();
+    const int sh = GetScreenHeight();
+    const float t = (float)GetTime();
+    const float pulse = 0.5f + 0.5f * sinf(t * 2.4f);
+    const float ember_line = 0.55f + 0.45f * sinf(t * 3.1f);
+    const bool all_sealed = md_trial_all_cleared(&game->trials);
 
-    float y = 130.0f;
+    DrawRectangle(0, 0, sw, sh, kPanelBg);
+    DrawRectangleLinesEx((Rectangle){18.0f, 18.0f, (float)(sw - 36), (float)(sh - 36)}, 2.0f,
+                         kPanelEdge);
+    DrawRectangle(0, 0, sw, 8, Fade(kEmber, 0.12f + 0.06f * pulse));
+    DrawRectangle(0, sh - 8, sw, 8,
+                  Fade(all_sealed ? kMercury : kMercury, 0.10f + 0.05f * pulse));
+
+    const char *brand = "MIRROR DUEL";
+    DrawText(brand, (sw - MeasureText(brand, 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
+
+    const char *title = "RIFT TRIALS";
+    int title_size = 42;
+    int tw = MeasureText(title, title_size);
+    int title_x = (sw - tw) / 2;
+    int title_y = 52;
+    DrawRectangle(title_x, title_y + title_size + 6, tw, 3, Fade(kEmber, 0.35f + 0.45f * ember_line));
+    DrawRectangle(title_x + (int)(tw * 0.15f), title_y + title_size + 6, (int)(tw * 0.70f), 3,
+                  Fade(kEmberHot, 0.55f + 0.40f * ember_line));
+    DrawText(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
+    DrawText(title, title_x, title_y, title_size, kTitle);
+
+    const char *subtitle = all_sealed ? "Five seals held. The rift is quiet."
+                                      : "Five seals. No shortcuts.";
+    DrawText(subtitle, (sw - MeasureText(subtitle, 18)) / 2, 112, 18,
+             all_sealed ? Fade(kMercuryHot, 0.90f) : kMuted);
+
+    /* Progress chip. */
+    {
+        char chip[40];
+        snprintf(chip, sizeof(chip), "%d / %d SEALED", game->trials.clear_count, MD_TRIAL_COUNT);
+        int cw = MeasureText(chip, 16) + 28;
+        int cx = (sw - cw) / 2;
+        int cy = 140;
+        DrawRectangle(cx, cy, cw, 26, (Color){18, 16, 14, 230});
+        DrawRectangleLinesEx((Rectangle){(float)cx, (float)cy, (float)cw, 26.0f}, 1.0f,
+                             all_sealed ? Fade(kMercury, 0.55f + 0.30f * pulse)
+                                        : Fade(kEmber, 0.45f + 0.25f * pulse));
+        DrawText(chip, cx + 14, cy + 5, 16, all_sealed ? kMercuryHot : kEmberHot);
+    }
+
+    const int row_x = 56;
+    const int row_w = sw - 112;
+    const int row_h = 58;
+    float y = 184.0f;
+
     for (int i = 0; i < MD_TRIAL_COUNT; ++i) {
         const MdTrialDef *d = md_trial_get((MdTrialId)i);
         bool sel = (game->trial_select.cursor == i);
         bool done = game->trials.cleared[i];
-        Color c = sel ? (Color){255, 150, 60, 255} : (Color){170, 165, 158, 220};
-        if (done) {
-            c = sel ? (Color){90, 210, 230, 255} : (Color){100, 160, 170, 200};
-        }
+
+        DrawRectangle(row_x, (int)y, row_w, row_h - 8, (Color){16, 14, 12, sel ? 230 : 200});
+        DrawRectangleLinesEx((Rectangle){(float)row_x, y, (float)row_w, (float)(row_h - 8)},
+                             sel ? 2.5f : 1.0f,
+                             sel ? (done ? Fade(kMercury, 0.75f + 0.25f * pulse)
+                                         : Fade(kEmber, 0.75f + 0.25f * pulse))
+                                 : (Color){42, 38, 36, 200});
+
         if (sel) {
-            DrawRectangle(40, (int)y - 4, sw - 80, 56, (Color){28, 20, 16, 200});
+            Color bar = done ? kMercury : kEmber;
+            DrawRectangle(row_x, (int)y, 6, row_h - 8, bar);
+            DrawRectangle(row_x + 6, (int)y, row_w - 6, 2,
+                          Fade(done ? kMercuryHot : kEmberHot, 0.40f + 0.35f * pulse));
         }
-        char line[96];
-        snprintf(line, sizeof(line), "%s%s", d->name, done ? "  · sealed" : "");
-        DrawText(line, 56, (int)y, 24, c);
-        DrawText(d->tagline, 56, (int)y + 28, 16, (Color){120, 118, 112, 200});
-        y += 66.0f;
+
+        char idx[8];
+        snprintf(idx, sizeof(idx), "%d", i + 1);
+        Color name_c = sel ? (done ? kMercuryHot : kEmberHot) : (done ? Fade(kMercuryHot, 0.85f) : kTitle);
+        Color tag_c = sel ? kHint : Fade(kMuted, 0.90f);
+        DrawText(idx, row_x + 20, (int)y + 10, 20, sel ? name_c : kMuted);
+        DrawText(d->name, row_x + 48, (int)y + 8, 22, name_c);
+        DrawText(d->tagline, row_x + 48, (int)y + 32, 15, tag_c);
+
+        if (done) {
+            const char *seal = "SEALED";
+            int sw_seal = MeasureText(seal, 16);
+            int sx = row_x + row_w - sw_seal - 20;
+            int sy = (int)y + 16;
+            DrawRectangle(sx - 10, sy - 4, sw_seal + 20, 24, (Color){12, 20, 24, 220});
+            DrawRectangleLinesEx((Rectangle){(float)(sx - 10), (float)(sy - 4), (float)(sw_seal + 20), 24.0f},
+                                 1.0f, Fade(kMercury, 0.55f + 0.25f * pulse));
+            DrawText(seal, sx, sy, 16, Fade(kMercuryHot, 0.90f + 0.10f * pulse));
+        }
+
+        y += (float)row_h;
     }
 
-    char foot[64];
-    snprintf(foot, sizeof(foot), "%d / %d sealed  ·  Confirm to enter  ·  Back Hub",
-             game->trials.clear_count, MD_TRIAL_COUNT);
-    DrawText(foot, 48, sh - 48, 18, (Color){120, 115, 110, 200});
+    int ly = sh - 70;
+    DrawText("Enter · A  enter the trial", 56, ly + 10, 16, kEmberHot);
+    DrawText("Esc · B  return to Hub", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
+    DrawText("Rules bind the bout — not the mirror's memory.", 56, ly + 50, 14, Fade(kMuted, 0.90f));
 }

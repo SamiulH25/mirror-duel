@@ -36,4 +36,8 @@ void md_facet_mark_defeated(MdFacetCollection *c, int slot);
 /* Hub: cycle invite_slot among occupied facets (dir ±1). Persists index. */
 bool md_facet_cycle_invite(MdFacetCollection *c, int dir);
 
+/* P12 Facet Fusion: fill out_slots[0..out_n) with occupied slot indices in stable order.
+ * Returns count (0 if fewer than 2 owned). */
+int md_facet_build_fusion_queue(const MdFacetCollection *c, int *out_slots, int out_cap);
+
 #endif /* MIRROR_DUEL_FACET_H */

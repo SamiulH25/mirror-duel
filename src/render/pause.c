@@ -3,10 +3,12 @@
 #include "audio/audio.h"
 #include "fight/input.h"
 #include "render/menu.h"
+#include "rival/rival.h"
 
 #include "raylib.h"
 
 #include <math.h>
+#include <string.h>
 
 /* Soft pause — Obsidian Rift curtain (dark void + ember accents). */
 static const Color kCurtain = {4, 5, 8, 175};
@@ -59,6 +61,21 @@ void md_pause_update(MdGame *game)
         break;
     case MD_PAUSE_HUB:
         game->pause.show_moves = false;
+        game->fight.practice_mode = false;
+        game->fight.practice_infinite_hp = false;
+        game->fight.practice_drill = MD_DRILL_OFF;
+        game->fight.tutorial_active = false;
+        md_rival_end_facet();
+        md_rival_set_frozen(false);
+        game->fight.frozen_rival = false;
+        game->fight.fusion_active = false;
+        game->fight.fusion_len = 0;
+        game->fight.fusion_index = 0;
+        memset(game->fight.fusion_queue, 0, sizeof(game->fight.fusion_queue));
+        game->fight.facet_duel = false;
+        game->fight.facet_slot = -1;
+        game->fight.facet_arch = (int)MD_FACET_NONE;
+        game->facets.active_slot = -1;
         md_menu_init(game);
         break;
     case MD_PAUSE_QUIT:

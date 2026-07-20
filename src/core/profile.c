@@ -3,6 +3,7 @@
 #include "core/mastery.h"
 #include "facet/facet.h"
 #include "rival/rival.h"
+#include "trial/trial.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -42,10 +43,13 @@ bool md_profile_load(MdProfile *p)
         fscanf(f, "remembers_crack %u\nremembers_regard %u\nshatter_scar %u\n", &fc, &tr, &ss);
         unsigned nicks = 0;
         fscanf(f, "apex_nicks %u\n", &nicks);
+        unsigned wt = 0;
+        fscanf(f, "whisper_trials %u\n", &wt);
         p->remembers_first_crack = fc != 0;
         p->remembers_twin_regard = tr != 0;
         p->shatter_scar = ss != 0;
         p->apex_nicks = nicks;
+        p->whisper_trials_sealed = wt != 0;
     }
     fclose(f);
     if (n < 3) {
@@ -82,14 +86,16 @@ bool md_profile_save(const MdProfile *p)
             "matches %u\nwins %u\nlosses %u\napex_beaten %u\nwhisper_inferno %u\nwhisper_apex %u\nlast_weapon %d\n"
             "ring_outs %u\ntutorial_done %u\nweapon_wins %u %u %u %u\n"
             "remembers_crack %u\nremembers_regard %u\nshatter_scar %u\n"
-            "apex_nicks %u\n",
+            "apex_nicks %u\n"
+            "whisper_trials %u\n",
             p->matches_played, p->matches_won, p->matches_lost,
             p->apex_beaten ? 1u : 0u, p->whisper_inferno_seen ? 1u : 0u,
             p->whisper_apex_seen ? 1u : 0u, p->last_weapon,
             p->ring_outs_caused, p->tutorial_done ? 1u : 0u,
             p->weapon_wins[0], p->weapon_wins[1], p->weapon_wins[2], p->weapon_wins[3],
             p->remembers_first_crack ? 1u : 0u, p->remembers_twin_regard ? 1u : 0u,
-            p->shatter_scar ? 1u : 0u, p->apex_nicks);
+            p->shatter_scar ? 1u : 0u, p->apex_nicks,
+            p->whisper_trials_sealed ? 1u : 0u);
     fclose(f);
     return true;
 }
@@ -145,7 +151,7 @@ void md_profile_on_match_end(MdProfile *p, const MdFightState *fight)
     if (p == NULL || fight == NULL) {
         return;
     }
-    if (fight->practice_mode) {
+    if (fight->practice_mode || fight->trial_active) {
         return;
     }
     /* Facet / Past Self duels still count chronicle lightly but skip live legend path elsewhere. */
@@ -187,8 +193,16 @@ void md_profile_chronicle(const MdProfile *p, int rival_awakening, char *out, in
     }
     MdLegendStage leg = md_profile_legend(p);
     unsigned duels = p ? p->matches_played : 0;
-    snprintf(out, (size_t)out_cap, "%s faces %s · %u duels in the rift",
-             md_legend_name(leg), md_awakening_title(rival_awakening), duels);
+    int fav = md_profile_favorite_weapon(p);
+    const char *title = md_mastery_title((MdWeaponId)fav, p);
+    /* Light mastery whisper when the favorite arm has been blooded. */
+    if (p != NULL && md_mastery_tier((MdWeaponId)fav, p) >= 1) {
+        snprintf(out, (size_t)out_cap, "%s faces %s · %u duels · %s",
+                 md_legend_name(leg), md_awakening_title(rival_awakening), duels, title);
+    } else {
+        snprintf(out, (size_t)out_cap, "%s faces %s · %u duels in the rift",
+                 md_legend_name(leg), md_awakening_title(rival_awakening), duels);
+    }
 }
 
 void md_profile_maybe_whisper(MdGame *game)
@@ -235,6 +249,15 @@ void md_profile_maybe_whisper(MdGame *game)
         game->profile.remembers_twin_regard = true;
         snprintf(game->menu.whisper, sizeof(game->menu.whisper), "The twins regard each other");
         game->menu.whisper_timer = 4.0f;
+        md_profile_save(&game->profile);
+        return;
+    }
+    /* P11 — all five Rift Trials sealed (cosmetic whisper only). */
+    if (md_trial_all_cleared(&game->trials) && !game->profile.whisper_trials_sealed) {
+        game->profile.whisper_trials_sealed = true;
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                 "Five seals. The rift keeps the quiet.");
+        game->menu.whisper_timer = 5.5f;
         md_profile_save(&game->profile);
     }
 }

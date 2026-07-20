@@ -1,6 +1,7 @@
 #include "render/menu.h"
 
 #include "audio/audio.h"
+#include "core/game.h"
 #include "core/profile.h"
 #include "core/settings.h"
 #include "facet/facet.h"
@@ -8,6 +9,7 @@
 #include "fight/input.h"
 #include "nn/mlp.h"
 #include "render/controls.h"
+#include "render/credits.h"
 #include "render/settings_ui.h"
 #include "render/stats.h"
 #include "render/trials_ui.h"
@@ -376,6 +378,7 @@ void md_menu_update(MdGame *game)
         game->fight.facet_arch = (int)MD_FACET_NONE;
         game->fight.practice_mode = false;
         game->fight.practice_infinite_hp = false;
+        game->fight.practice_drill = MD_DRILL_OFF;
         /* First bout teaches the rift until skipped or finished. */
         if (!game->profile.tutorial_done) {
             game->fight.tutorial_active = true;
@@ -411,6 +414,7 @@ void md_menu_update(MdGame *game)
             game->fight.asymmetric_weapons = false;
             game->fight.practice_mode = false;
             game->fight.practice_infinite_hp = false;
+            game->fight.practice_drill = MD_DRILL_OFF;
             game->fight.tutorial_active = false;
             md_settings_apply_to_fight(&game->settings, &game->fight);
             md_fight_reset_match(&game->fight);
@@ -453,6 +457,7 @@ void md_menu_update(MdGame *game)
             game->fight.asymmetric_weapons = false;
             game->fight.practice_mode = false;
             game->fight.practice_infinite_hp = false;
+            game->fight.practice_drill = MD_DRILL_OFF;
             game->fight.tutorial_active = false;
             if (game->facets.slots[slot].arena_id >= 0) {
                 game->fight.arena_id = game->facets.slots[slot].arena_id;
@@ -471,6 +476,18 @@ void md_menu_update(MdGame *game)
         game->scene = MD_SCENE_FIGHT;
         break;
     }
+    case MD_MENU_FUSION:
+        if (md_facet_owned_count(&game->facets) < 2) {
+            break;
+        }
+        md_audio_play(MD_SFX_UI_CONFIRM);
+        if (!md_game_begin_fusion(game)) {
+            break;
+        }
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                 "Fusion — crack every mask");
+        game->menu.whisper_timer = 3.5f;
+        break;
     case MD_MENU_TRIALS:
         md_audio_play(MD_SFX_UI_CONFIRM);
         md_trials_ui_open(game);
@@ -481,6 +498,7 @@ void md_menu_update(MdGame *game)
         game->fight.frozen_rival = false;
         game->fight.practice_mode = true;
         game->fight.practice_infinite_hp = false;
+        game->fight.practice_drill = MD_DRILL_OFF;
         game->fight.tutorial_active = false;
         game->fight.tutorial_step = 0;
         game->fight.tutorial_tip_timer = 0.0f;
@@ -499,6 +517,10 @@ void md_menu_update(MdGame *game)
     case MD_MENU_STATS:
         md_audio_play(MD_SFX_UI_CONFIRM);
         md_stats_open(game);
+        break;
+    case MD_MENU_CREDITS:
+        md_audio_play(MD_SFX_UI_CONFIRM);
+        md_credits_open(game);
         break;
     case MD_MENU_SHATTER:
         md_audio_play(MD_SFX_UI_CONFIRM);
@@ -617,8 +639,8 @@ void md_menu_draw(const MdGame *game)
 
     /* Menu stack — bottom-anchored so rows clear the mid-frame twins. */
     static const char *labels[MD_MENU_ENTRY_COUNT] = {
-        "DUEL", "Past Self", "Face Facet", "Trials", "Practice", "Settings", "Controls",
-        "Chronicle", "Shatter Rival", "Quit"
+        "DUEL", "Past Self", "Face Facet", "Facet Fusion", "Trials", "Practice", "Settings",
+        "Controls", "Chronicle", "Credits", "Shatter Rival", "Quit"
     };
 
     float cta_pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 2.4f));
@@ -640,7 +662,8 @@ void md_menu_draw(const MdGame *game)
     for (int i = 0; i < MD_MENU_ENTRY_COUNT; ++i) {
         bool sel = (i == game->menu.cursor);
         bool disabled = (i == MD_MENU_PAST_SELF && !md_rival_has_snapshot()) ||
-                        (i == MD_MENU_FACE_FACET && !md_facet_any_owned(&game->facets));
+                        (i == MD_MENU_FACE_FACET && !md_facet_any_owned(&game->facets)) ||
+                        (i == MD_MENU_FUSION && md_facet_owned_count(&game->facets) < 2);
         bool primary = (i == MD_MENU_DUEL);
 
         const char *label = labels[i];

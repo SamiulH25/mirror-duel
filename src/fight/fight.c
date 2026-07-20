@@ -9,6 +9,7 @@
 #include "fight/input.h"
 #include "render/present.h"
 #include "rival/rival.h"
+#include "trial/trial.h"
 #include "weapons/weapons.h"
 
 #include "raymath.h"
@@ -116,6 +117,11 @@ void md_fight_reset_round(MdFightState *fight)
     bool facet_duel = fight->facet_duel;
     int facet_slot = fight->facet_slot;
     int facet_arch = fight->facet_arch;
+    bool fusion_active = fight->fusion_active;
+    int fusion_len = fight->fusion_len;
+    int fusion_index = fight->fusion_index;
+    int fusion_queue[MD_FACET_MAX];
+    memcpy(fusion_queue, fight->fusion_queue, sizeof(fusion_queue));
     MdMatchHabits habits = fight->habits;
     bool trial_active = fight->trial_active;
     int trial_id = fight->trial_id;
@@ -147,6 +153,10 @@ void md_fight_reset_round(MdFightState *fight)
     fight->facet_duel = facet_duel;
     fight->facet_slot = facet_slot;
     fight->facet_arch = facet_arch;
+    fight->fusion_active = fusion_active;
+    fight->fusion_len = fusion_len;
+    fight->fusion_index = fusion_index;
+    memcpy(fight->fusion_queue, fusion_queue, sizeof(fight->fusion_queue));
     fight->habits = habits;
     fight->trial_active = trial_active;
     fight->trial_id = trial_id;
@@ -379,8 +389,95 @@ static bool md_facing_toward(const MdFighter *from, const MdFighter *to)
     return Vector2DotProduct(face, to_other) > 0.25f;
 }
 
+static MdIntent md_rival_drill_intent(const MdFightState *fight)
+{
+    const MdFighter *rival = &fight->fighters[MD_FIGHTER_RIVAL];
+    const MdFighter *player = &fight->fighters[MD_FIGHTER_PLAYER];
+    MdIntent intent = md_intent_idle();
+
+    Vector2 to_player = {
+        player->position.x - rival->position.x,
+        player->position.z - rival->position.z
+    };
+    float dist = Vector2Length(to_player);
+    Vector2 toward = {0.0f, 0.0f};
+    if (dist > MD_MOVE_EPS) {
+        toward = Vector2Normalize(to_player);
+        intent.move = toward;
+    }
+
+    if (md_fighter_action_locked(rival)) {
+        return intent;
+    }
+
+    int roll = rand() % 100;
+    int drill = fight->practice_drill;
+
+    if (drill == MD_DRILL_TEACH_BLOCK) {
+        /* Walk into mid-range and hold block — player practices breakers / patience. */
+        if (dist > 3.2f) {
+            intent.move = toward;
+            if (dist > 5.5f && roll < 10) {
+                intent.dash = true;
+            }
+        } else {
+            intent.move = (Vector2){0.0f, 0.0f};
+            intent.block = true;
+        }
+        return intent;
+    }
+
+    if (drill == MD_DRILL_TEACH_DASH) {
+        /* Dash-heavy locomotion; almost no buttons — practice anti-dash / spacing. */
+        if (dist > 2.4f && roll < 42) {
+            intent.dash = true;
+            intent.move = toward;
+        } else if (dist < 1.8f && roll < 35) {
+            intent.dash = true;
+            intent.move = Vector2Scale(toward, -1.0f);
+        } else {
+            intent.move = toward;
+        }
+        return intent;
+    }
+
+    if (drill == MD_DRILL_BREAK_RUSH) {
+        /* Aggressive lights + dashes — player practices breaking the rush. */
+        if (dist > 4.5f) {
+            intent.move = toward;
+            if (roll < 38) {
+                intent.dash = true;
+            } else if (roll < 48) {
+                intent.light = true;
+            }
+        } else if (dist > 2.0f) {
+            intent.move = toward;
+            if (roll < 40) {
+                intent.light = true;
+            } else if (roll < 55) {
+                intent.dash = true;
+            }
+        } else {
+            if (roll < 55) {
+                intent.light = true;
+            } else if (roll < 68) {
+                intent.dash = true;
+                intent.move = toward;
+            }
+        }
+        return intent;
+    }
+
+    return intent;
+}
+
 static MdIntent md_rival_combat_intent(const MdFightState *fight)
 {
+    if (fight->practice_mode && fight->practice_drill > MD_DRILL_OFF &&
+        fight->practice_drill < MD_DRILL_COUNT) {
+        return md_rival_drill_intent(fight);
+    }
+
     const MdFighter *rival = &fight->fighters[MD_FIGHTER_RIVAL];
     const MdFighter *player = &fight->fighters[MD_FIGHTER_PLAYER];
     MdIntent intent = md_intent_idle();
@@ -530,6 +627,12 @@ static void md_fight_push_slash_vfx(MdFightState *fight, const MdFighter *f, flo
 
 static void md_fight_award_round_if_needed(MdFightState *fight)
 {
+    /* Trial rules: deny illegal outcomes before any score increment. */
+    if (fight->trial_active && !md_trial_filter_round_win(fight)) {
+        md_fight_reset_round(fight);
+        return;
+    }
+
     int need = fight->rounds_to_win > 0 ? fight->rounds_to_win : MD_ROUNDS_TO_WIN_DEFAULT;
     if (fight->round_winner == (int)MD_FIGHTER_PLAYER) {
         fight->player_wins += 1;
@@ -660,7 +763,7 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
 
     if (fight->round_over) {
         if (!s_trained_this_round && !fight->practice_mode && !fight->frozen_rival &&
-            !fight->facet_duel) {
+            !fight->facet_duel && !fight->trial_active) {
             md_rival_on_round_end();
             fight->rival_awakening = md_rival_awakening();
             s_trained_this_round = true;
@@ -705,14 +808,16 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
     MdIntent intents[MD_MAX_FIGHTERS];
     intents[MD_FIGHTER_PLAYER] = player_in.intent;
 
-    if (!fight->practice_mode && !fight->facet_duel && !fight->frozen_rival) {
+    if (!fight->practice_mode && !fight->facet_duel && !fight->frozen_rival &&
+        !fight->trial_active) {
         md_habits_sample(&fight->habits, fight, &player_in.intent);
     }
 
     MdIntent scripted = md_rival_combat_intent(fight);
     intents[MD_FIGHTER_RIVAL] = md_rival_decide(fight, &scripted);
-    /* Live mirror only — Past Self / facet / practice never record demos. */
-    if (!fight->practice_mode && !fight->facet_duel && !fight->frozen_rival) {
+    /* Live mirror only — Past Self / facet / practice / trials never record demos. */
+    if (!fight->practice_mode && !fight->facet_duel && !fight->frozen_rival &&
+        !fight->trial_active) {
         md_rival_record_player(fight, &player_in.intent);
     }
 

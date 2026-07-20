@@ -20,6 +20,10 @@ const MdArenaDef *md_arena_get(MdArenaId id)
         return md_arena_def_hollow_crown();
     case MD_ARENA_SPIRE_WALK:
         return md_arena_def_spire_walk();
+    case MD_ARENA_TWIN_MOATS:
+        return md_arena_def_twin_moats();
+    case MD_ARENA_SHARD_GARDEN:
+        return md_arena_def_shard_garden();
     case MD_ARENA_CLASSIC:
     default:
         return md_arena_def_classic();

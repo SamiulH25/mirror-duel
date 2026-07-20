@@ -16,26 +16,6 @@
 #include <stdio.h>
 #include <stddef.h>
 
-/* Tiny mercury diamond — Armory nick after beating APEX with this arm. */
-static void md_weapon_select_draw_nick(int cx, int cy, float scale, float alpha)
-{
-    if (alpha <= 0.02f || scale <= 0.01f) {
-        return;
-    }
-    float s = scale;
-    Vector2 top = {(float)cx, (float)cy - 5.0f * s};
-    Vector2 right = {(float)cx + 4.0f * s, (float)cy};
-    Vector2 bot = {(float)cx, (float)cy + 5.0f * s};
-    Vector2 left = {(float)cx - 4.0f * s, (float)cy};
-    Color merc = Fade(kMercuryHot, alpha);
-    Color soft = Fade(kMercury, alpha * 0.55f);
-    DrawLineEx(top, right, 1.4f * s, merc);
-    DrawLineEx(right, bot, 1.4f * s, merc);
-    DrawLineEx(bot, left, 1.4f * s, merc);
-    DrawLineEx(left, top, 1.4f * s, merc);
-    DrawLineEx(top, bot, 1.0f * s, soft);
-}
-
 /* Local copy tables matching MdWeaponId — self-contained if weapons.c is absent. */
 typedef struct MdWeaponSelectCopy {
     const char *name;
@@ -78,6 +58,26 @@ static const Color kCardIdle = {55, 50, 46, 220};
 static const Color kCardText = {220, 212, 200, 255};
 static const Color kMercury = {90, 200, 220, 230};
 static const Color kMercuryHot = {140, 230, 245, 255};
+
+/* Tiny mercury diamond — Armory nick after beating APEX with this arm. */
+static void md_weapon_select_draw_nick(int cx, int cy, float scale, float alpha)
+{
+    if (alpha <= 0.02f || scale <= 0.01f) {
+        return;
+    }
+    float s = scale;
+    Vector2 top = {(float)cx, (float)cy - 5.0f * s};
+    Vector2 right = {(float)cx + 4.0f * s, (float)cy};
+    Vector2 bot = {(float)cx, (float)cy + 5.0f * s};
+    Vector2 left = {(float)cx - 4.0f * s, (float)cy};
+    Color merc = Fade(kMercuryHot, alpha);
+    Color soft = Fade(kMercury, alpha * 0.55f);
+    DrawLineEx(top, right, 1.4f * s, merc);
+    DrawLineEx(right, bot, 1.4f * s, merc);
+    DrawLineEx(bot, left, 1.4f * s, merc);
+    DrawLineEx(left, top, 1.4f * s, merc);
+    DrawLineEx(top, bot, 1.0f * s, soft);
+}
 
 /* Brief flash before transitioning into the fight. */
 static float s_confirm_flash = 0.0f;
@@ -427,8 +427,21 @@ void md_weapon_select_draw(const MdGame *game)
         index_label[1] = '\0';
         DrawText(index_label, x + 24, y + 14, 22, hot ? accent_hot : kMuted);
         DrawText(copy->name, x + 54, y + 14, 26, hot ? accent_hot : kCardText);
-        DrawText(copy->tagline, x + 24, y + 54, 17, kMuted);
-        DrawText(copy->controls_hint, x + 24, y + 90, 15, hot ? kHint : Fade(kHint, 0.65f));
+
+        /* Mastery title under the arm name — diegetic, no XP chrome. */
+        {
+            const char *title = md_mastery_title((MdWeaponId)i, &game->profile);
+            DrawText(title, x + 54, y + 42, 15, hot ? Fade(kEmberHot, 0.88f) : Fade(kMuted, 0.80f));
+        }
+        DrawText(copy->tagline, x + 24, y + 64, 16, kMuted);
+        DrawText(copy->controls_hint, x + 24, y + 98, 14, hot ? kHint : Fade(kHint, 0.65f));
+
+        /* Mercury nick — subtle mark when this arm has beaten APEX. */
+        if (md_mastery_has_apex_nick(&game->profile, (MdWeaponId)i)) {
+            float nick_a = hot ? (0.70f + 0.25f * pulse) : 0.45f;
+            md_weapon_select_draw_nick(x + card_w - 26, y + card_h - 22, hot ? 1.15f : 0.95f,
+                                      nick_a);
+        }
 
         /* Locked picks when choosing the other kit. */
         if (asym && !hot) {
@@ -441,10 +454,22 @@ void md_weapon_select_draw(const MdGame *game)
         }
     }
 
-    /* Selected detail strip. */
+    /* Selected detail strip — arm name + mastery title. */
     int detail_y = origin_y + grid_h + 16;
     DrawText(sel->name, (sw - MeasureText(sel->name, 24)) / 2, detail_y, 24, accent_hot);
-    DrawText(sel->tagline, (sw - MeasureText(sel->tagline, 17)) / 2, detail_y + 28, 17, kHint);
+    {
+        MdWeaponId sel_id = md_weapon_select_clamp_id(active_cursor);
+        const char *title = md_mastery_title(sel_id, &game->profile);
+        int title_sz = 18;
+        int title_x = (sw - MeasureText(title, title_sz)) / 2;
+        DrawText(title, title_x, detail_y + 28, title_sz, Fade(kEmberHot, 0.90f));
+        if (md_mastery_has_apex_nick(&game->profile, sel_id)) {
+            md_weapon_select_draw_nick(title_x - 18, detail_y + 36, 1.0f,
+                                      0.55f + 0.30f * pulse);
+        }
+    }
+    DrawText(sel->tagline, (sw - MeasureText(sel->tagline, 16)) / 2, detail_y + 52, 16,
+             Fade(kHint, 0.92f));
 
     /* Slim footer — armory actions only (fight binds live on Controls / combat HUD). */
     const int footer_h = 56;

@@ -1,5 +1,6 @@
 #include "render/stats.h"
 
+#include "core/mastery.h"
 #include "core/profile.h"
 #include "fight/input.h"
 #include "weapons/weapons.h"
@@ -61,9 +62,18 @@ void md_stats_draw(const MdGame *game)
     DrawText(line, sw / 2 - 140, y, 22, (Color){210, 200, 190, 240});
     y += 32;
     int fav = md_profile_favorite_weapon(p);
-    snprintf(line, sizeof(line), "Favorite arm   %s", md_weapon_name((MdWeaponId)fav));
+    MdWeaponId fav_w = (MdWeaponId)fav;
+    const char *fav_title = md_mastery_title(fav_w, p);
+    snprintf(line, sizeof(line), "Favorite arm   %s", md_weapon_name(fav_w));
     DrawText(line, sw / 2 - 140, y, 22, (Color){120, 210, 230, 240});
-    y += 40;
+    y += 28;
+    snprintf(line, sizeof(line), "               %s", fav_title);
+    DrawText(line, sw / 2 - 140, y, 18, (Color){255, 175, 95, 220});
+    if (md_mastery_has_apex_nick(p, fav_w)) {
+        DrawText(" · nick", sw / 2 - 140 + MeasureText(line, 18), y, 16,
+                 (Color){110, 210, 230, 200});
+    }
+    y += 36;
     snprintf(line, sizeof(line), "Legend         %s", md_legend_name(md_profile_legend(p)));
     DrawText(line, sw / 2 - 140, y, 22, (Color){255, 185, 90, 245});
 

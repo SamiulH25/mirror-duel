@@ -335,6 +335,23 @@ bool md_facet_cycle_invite(MdFacetCollection *c, int dir)
     return false;
 }
 
+int md_facet_build_fusion_queue(const MdFacetCollection *c, int *out_slots, int out_cap)
+{
+    if (c == NULL || out_slots == NULL || out_cap <= 0) {
+        return 0;
+    }
+    int n = 0;
+    for (int i = 0; i < MD_FACET_MAX && n < out_cap; ++i) {
+        if (c->slots[i].occupied) {
+            out_slots[n++] = i;
+        }
+    }
+    if (n < 2) {
+        return 0;
+    }
+    return n;
+}
+
 MdFacetArchetype md_facet_maybe_crystallize(MdFacetCollection *c, const MdMlp *live_net,
                                             const MdFightState *fight, const MdMatchHabits *habits,
                                             const MdProfile *profile)
@@ -342,7 +359,8 @@ MdFacetArchetype md_facet_maybe_crystallize(MdFacetCollection *c, const MdMlp *l
     if (c == NULL || live_net == NULL || fight == NULL || habits == NULL) {
         return MD_FACET_NONE;
     }
-    if (fight->practice_mode || fight->frozen_rival || fight->facet_duel || fight->trial_active) {
+    if (fight->practice_mode || fight->frozen_rival || fight->facet_duel || fight->trial_active ||
+        fight->fusion_active) {
         return MD_FACET_NONE;
     }
 

@@ -9,4 +9,7 @@ void md_game_fixed_update(MdGame *game, float dt);
 void md_game_render(const MdGame *game);
 void md_game_handle_input(MdGame *game);
 
+/* P12: start Facet Fusion gauntlet (needs ≥2 owned facets). Returns false if unavailable. */
+bool md_game_begin_fusion(MdGame *game);
+
 #endif /* MIRROR_DUEL_GAME_H */

@@ -289,6 +289,186 @@ static void md_arena_draw_spawn_pad(Vector3 p, float radius, Color accent, float
                  Fade(accent, 0.16f + 0.10f * pulse));
 }
 
+/* Twin Moats — paired wells with a soft diagonal read between them. */
+static void md_arena_draw_moats_pair(const MdArenaDef *def, float pulse, float t)
+{
+    if (def == NULL || def->hole_count < 2) {
+        return;
+    }
+
+    const MdArenaHole *a = &def->holes[0];
+    const MdArenaHole *b = &def->holes[1];
+
+    /* Diagonal seam between moats — spacing identity without changing collision. */
+    Vector3 p0 = {a->cx, 0.045f, a->cz};
+    Vector3 p1 = {b->cx, 0.045f, b->cz};
+    DrawLine3D(p0, p1, Fade(kRim, 0.22f + 0.10f * pulse));
+    DrawCylinderEx(p0, p1, 0.04f, 0.03f, 6, Fade(kStoneDeep, 0.85f));
+
+    float mx = 0.5f * (a->cx + b->cx);
+    float mz = 0.5f * (a->cz + b->cz);
+    DrawSphere((Vector3){mx, 0.06f, mz}, 0.22f + 0.05f * pulse, Fade(kEmberHot, 0.18f + 0.10f * pulse));
+    DrawSphere((Vector3){mx, 0.06f, mz}, 0.12f, Fade(kCyan, 0.16f + 0.08f * pulse));
+
+    /* Paired outer accents: ember on well A, mercury on well B. */
+    DrawCircle3D((Vector3){a->cx, 0.055f, a->cz}, a->radius * 1.12f, (Vector3){1.0f, 0.0f, 0.0f},
+                 90.0f, Fade(kEmber, 0.18f + 0.14f * pulse));
+    DrawCircle3D((Vector3){a->cx, 0.05f, a->cz}, a->radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f},
+                 90.0f, Fade(kEmberHot, 0.08f + 0.06f * pulse));
+    DrawCircle3D((Vector3){b->cx, 0.055f, b->cz}, b->radius * 1.12f, (Vector3){1.0f, 0.0f, 0.0f},
+                 90.0f, Fade(kCyan, 0.18f + 0.14f * pulse));
+    DrawCircle3D((Vector3){b->cx, 0.05f, b->cz}, b->radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f},
+                 90.0f, Fade(kCyanCold, 0.08f + 0.06f * pulse));
+
+    /* Short paired ticks along the diagonal — twin-wound read. */
+    float dx = b->cx - a->cx;
+    float dz = b->cz - a->cz;
+    float len = sqrtf(dx * dx + dz * dz);
+    if (len > 0.1f) {
+        float nx = -dz / len;
+        float nz = dx / len;
+        for (int i = 1; i <= 3; ++i) {
+            float u = (float)i / 4.0f;
+            float x = a->cx + dx * u;
+            float z = a->cz + dz * u;
+            float tick = 0.55f + 0.08f * sinf(t * 1.8f + (float)i);
+            Color c = (i & 1) ? kEmber : kCyan;
+            DrawLine3D((Vector3){x - nx * tick, 0.05f, z - nz * tick},
+                       (Vector3){x + nx * tick, 0.05f, z + nz * tick}, Fade(c, 0.28f + 0.12f * pulse));
+        }
+    }
+}
+
+/* Soft diagonal cracks — less radial drama than Crown, more twin-axis. */
+static void md_arena_draw_moats_cracks(float radius, float pulse)
+{
+    const float r = radius * 0.90f;
+    /* Diagonal primary (aligned with moat axis) */
+    md_arena_crack_seg((Vector3){-r * 0.72f, 0.0f, r * 0.42f}, (Vector3){-r * 0.18f, 0.0f, r * 0.10f},
+                       kEmber, kCyan, true, pulse);
+    md_arena_crack_seg((Vector3){r * 0.18f, 0.0f, -r * 0.10f}, (Vector3){r * 0.72f, 0.0f, -r * 0.42f},
+                       kEmber, kCyan, false, pulse);
+    /* Soft cross-axis veins */
+    md_arena_crack_seg((Vector3){-r * 0.55f, 0.0f, -r * 0.48f}, (Vector3){-r * 0.10f, 0.0f, -r * 0.08f},
+                       kEmber, kCyan, false, pulse);
+    md_arena_crack_seg((Vector3){r * 0.10f, 0.0f, r * 0.08f}, (Vector3){r * 0.55f, 0.0f, r * 0.48f},
+                       kEmber, kCyan, true, pulse);
+    md_arena_crack_seg((Vector3){-r * 0.35f, 0.0f, r * 0.70f}, (Vector3){-r * 0.08f, 0.0f, r * 0.22f},
+                       kEmber, kCyan, true, pulse);
+    md_arena_crack_seg((Vector3){r * 0.08f, 0.0f, -r * 0.22f}, (Vector3){r * 0.35f, 0.0f, -r * 0.70f},
+                       kEmber, kCyan, false, pulse);
+}
+
+/* Shard Garden — jagged bridge pane over void (Spire plank adapted). */
+static void md_arena_draw_garden_bridge(const MdArenaBridge *b, float pulse, float t, int idx)
+{
+    float dx = b->bx - b->ax;
+    float dz = b->bz - b->az;
+    float len = sqrtf(dx * dx + dz * dz);
+    if (len < 0.05f) {
+        return;
+    }
+    float px = -dz / len;
+    float pz = dx / len;
+    float hw = b->half_width;
+    bool warm_rail = (idx % 2) == 0;
+
+    Vector3 a = {b->ax, -0.14f, b->az};
+    Vector3 bb = {b->bx, -0.14f, b->bz};
+
+    /* Deep support + fractured deck (slightly darker than Spire). */
+    DrawCylinderEx(a, bb, hw * 1.00f, hw * 1.00f, 8, kStoneDeep);
+    DrawCylinderEx((Vector3){b->ax, -0.02f, b->az}, (Vector3){b->bx, -0.02f, b->bz}, hw * 0.96f,
+                   hw * 0.96f, 8, (Color){26, 24, 28, 255});
+    DrawCylinderEx((Vector3){b->ax, 0.03f, b->az}, (Vector3){b->bx, 0.03f, b->bz}, hw * 0.88f,
+                   hw * 0.88f, 7, (Color){32, 29, 34, 255});
+
+    /* Jagged shard plates — uneven width / height along the span. */
+    int n = (int)(len / 0.62f);
+    if (n < 3) {
+        n = 3;
+    }
+    for (int i = 0; i <= n; i++) {
+        float u = (float)i / (float)n;
+        float x = b->ax + dx * u;
+        float z = b->az + dz * u;
+        float jagged = 0.78f + 0.22f * fabsf(sinf((float)i * 2.3f + (float)idx * 0.9f));
+        float wobble = 0.018f * sinf(t * 1.35f + (float)i * 0.95f + (float)idx);
+        float half = hw * jagged * 0.98f;
+        Vector3 p0 = {x - px * half, 0.05f + wobble, z - pz * half};
+        Vector3 p1 = {x + px * half, 0.05f + wobble * 0.7f, z + pz * half};
+        Color plate = (i & 1) ? (Color){40, 36, 42, 255} : (Color){22, 20, 24, 255};
+        float thick = 0.045f + 0.035f * fmodf((float)(i + idx) * 0.37f, 1.0f);
+        DrawCylinderEx(p0, p1, thick, thick * 0.75f, 3, plate);
+        if ((i % 2) == 0) {
+            Color chip = warm_rail ? kEmber : kCyan;
+            DrawLine3D(p0, p1, Fade(chip, 0.16f + 0.10f * pulse));
+        }
+        /* Occasional broken corner flecks. */
+        if ((i % 4) == 1) {
+            Vector3 tip = {x + px * half * 1.08f, 0.07f + wobble, z + pz * half * 1.08f};
+            DrawSphere(tip, 0.06f, Fade(warm_rail ? kEmberHot : kCyan, 0.35f + 0.15f * pulse));
+        }
+    }
+
+    /* Broken edge rails — discontinuous, more shard than plank. */
+    Vector3 e0a = {b->ax + px * hw, 0.06f, b->az + pz * hw};
+    Vector3 e0b = {b->bx + px * hw, 0.06f, b->bz + pz * hw};
+    Vector3 e1a = {b->ax - px * hw, 0.06f, b->az - pz * hw};
+    Vector3 e1b = {b->bx - px * hw, 0.06f, b->bz - pz * hw};
+    Color rail_a = warm_rail ? kEmber : kCyan;
+    Color rail_b = warm_rail ? kCyan : kEmber;
+    DrawLine3D(e0a, e0b, Fade(rail_a, 0.28f + 0.18f * pulse));
+    DrawLine3D(e1a, e1b, Fade(rail_b, 0.26f + 0.16f * pulse));
+
+    /* Segmented rail dashes instead of continuous Spire cylinders. */
+    for (int s = 0; s < 5; ++s) {
+        float u0 = (float)s / 5.0f;
+        float u1 = u0 + 0.12f;
+        if (u1 > 1.0f) {
+            u1 = 1.0f;
+        }
+        Vector3 r0 = {e0a.x + (e0b.x - e0a.x) * u0, 0.07f, e0a.z + (e0b.z - e0a.z) * u0};
+        Vector3 r1 = {e0a.x + (e0b.x - e0a.x) * u1, 0.07f, e0a.z + (e0b.z - e0a.z) * u1};
+        Vector3 s0 = {e1a.x + (e1b.x - e1a.x) * u0, 0.07f, e1a.z + (e1b.z - e1a.z) * u0};
+        Vector3 s1 = {e1a.x + (e1b.x - e1a.x) * u1, 0.07f, e1a.z + (e1b.z - e1a.z) * u1};
+        DrawCylinderEx(r0, r1, 0.025f, 0.02f, 3, Fade(warm_rail ? kEmberHot : kCyanCold, 0.50f));
+        DrawCylinderEx(s0, s1, 0.025f, 0.02f, 3, Fade(warm_rail ? kCyanCold : kEmberHot, 0.45f));
+    }
+}
+
+static void md_arena_draw_garden_void(float radius, float pulse, float t)
+{
+    /* Fractured void under the panes — cooler + warmer pockets than Spire. */
+    DrawCylinder((Vector3){0.0f, -1.85f, 0.0f}, radius * 1.28f, radius * 1.02f, 0.08f, 36,
+                 (Color){3, 4, 7, 230});
+    DrawCircle3D((Vector3){0.0f, -0.50f, 0.0f}, radius * 1.12f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(kCyanCold, 0.09f + 0.06f * pulse));
+    DrawCircle3D((Vector3){0.0f, -0.88f, 0.0f}, radius * 0.78f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(kEmber, 0.09f + 0.07f * pulse));
+    DrawCircle3D((Vector3){0.0f, -1.15f, 0.0f}, radius * 0.48f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(kCyan, 0.07f + 0.05f * pulse));
+
+    /* Offset ember / mercury hearths — garden beds in the void. */
+    DrawSphere((Vector3){-2.4f, -1.35f, 1.8f}, 0.38f + 0.08f * pulse,
+               Fade(kEmberHot, 0.14f + 0.08f * pulse));
+    DrawSphere((Vector3){2.6f, -1.45f, -1.6f}, 0.32f + 0.07f * pulse,
+               Fade(kCyan, 0.12f + 0.07f * pulse));
+    DrawSphere((Vector3){0.0f, -1.55f, 0.0f}, 0.22f, Fade(kEmber, 0.10f + 0.06f * pulse));
+
+    /* Mist motes — keep under Spire's 22. */
+    for (int i = 0; i < 18; i++) {
+        float seed = (float)i * 2.41f;
+        float ang = seed + t * (0.10f + fmodf(seed, 0.18f));
+        float rad = radius * (0.20f + 0.72f * fmodf(seed * 0.39f, 1.0f));
+        float y = -0.30f - 1.5f * fmodf(seed * 0.29f, 1.0f) + 0.18f * sinf(t * 1.1f + seed);
+        Color c = (i % 3 == 0) ? kEmberHot : ((i & 1) ? kCyan : kEmber);
+        float a = 0.11f + 0.11f * (0.5f + 0.5f * sinf(t * 1.45f + seed));
+        float sz = 0.06f + 0.03f * fmodf(seed, 1.0f);
+        DrawSphere((Vector3){cosf(ang) * rad, y, sinf(ang) * rad}, sz, Fade(c, a));
+    }
+}
+
 void md_arena_draw(const MdFightState *fight)
 {
     float radius = MD_ARENA_RADIUS;
@@ -318,12 +498,28 @@ void md_arena_draw(const MdFightState *fight)
         }
         md_arena_draw_spawn_pad(def->spawn_player, def->spawn_pad_radius, kEmber, crack_pulse);
         md_arena_draw_spawn_pad(def->spawn_rival, def->spawn_pad_radius, kCyan, crack_pulse);
+    } else if (aid == MD_ARENA_SHARD_GARDEN && def != NULL) {
+        md_arena_draw_garden_void(radius, crack_pulse, t);
+        for (int i = 0; i < def->bridge_count; ++i) {
+            md_arena_draw_garden_bridge(&def->bridges[i], crack_pulse, t, i);
+        }
+        md_arena_draw_spawn_pad(def->spawn_player, def->spawn_pad_radius, kEmber, crack_pulse);
+        md_arena_draw_spawn_pad(def->spawn_rival, def->spawn_pad_radius, kCyan, crack_pulse);
     } else if (aid == MD_ARENA_HOLLOW_CROWN && def != NULL && def->hole_count > 0) {
         md_arena_draw_disk(radius);
         for (int i = 0; i < def->hole_count; ++i) {
             md_arena_draw_crown_well(&def->holes[i], crack_pulse, t);
         }
         md_arena_draw_cracks(radius, crack_pulse);
+        md_arena_draw_spawn_pad(def->spawn_player, def->spawn_pad_radius, kEmber, crack_pulse);
+        md_arena_draw_spawn_pad(def->spawn_rival, def->spawn_pad_radius, kCyan, crack_pulse);
+    } else if (aid == MD_ARENA_TWIN_MOATS && def != NULL && def->hole_count > 0) {
+        md_arena_draw_disk(radius);
+        for (int i = 0; i < def->hole_count; ++i) {
+            md_arena_draw_crown_well(&def->holes[i], crack_pulse, t);
+        }
+        md_arena_draw_moats_pair(def, crack_pulse, t);
+        md_arena_draw_moats_cracks(radius, crack_pulse);
         md_arena_draw_spawn_pad(def->spawn_player, def->spawn_pad_radius, kEmber, crack_pulse);
         md_arena_draw_spawn_pad(def->spawn_rival, def->spawn_pad_radius, kCyan, crack_pulse);
     } else if (aid == MD_ARENA_CAGE) {
@@ -419,7 +615,8 @@ void md_arena_draw(const MdFightState *fight)
         md_arena_draw_cracks(radius, crack_pulse);
     }
 
-    if (aid != MD_ARENA_SPIRE_WALK) {
+    /* Bridge floors own their void motes; skip deck drift/suck. */
+    if (aid != MD_ARENA_SPIRE_WALK && aid != MD_ARENA_SHARD_GARDEN) {
         md_arena_draw_drift_particles(radius, t);
         /* Cage is sealed iron — no void-rim suck. */
         if (aid != MD_ARENA_CAGE) {

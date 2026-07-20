@@ -44,11 +44,13 @@ typedef enum MdMenuEntry {
     MD_MENU_DUEL = 0,
     MD_MENU_PAST_SELF,
     MD_MENU_FACE_FACET, /* P10: invite to fight owned facet */
+    MD_MENU_FUSION,     /* P12: gauntlet through owned facets */
     MD_MENU_TRIALS,     /* P11: Rift Trials */
     MD_MENU_PRACTICE,
     MD_MENU_SETTINGS,
     MD_MENU_CONTROLS,
     MD_MENU_STATS,
+    MD_MENU_CREDITS, /* P13 */
     MD_MENU_SHATTER,
     MD_MENU_QUIT,
     MD_MENU_ENTRY_COUNT
@@ -68,8 +70,18 @@ typedef enum MdMatchOverAction {
     MD_MATCH_OVER_PAST_SELF,
     MD_MATCH_OVER_CHANGE_ARM,
     MD_MATCH_OVER_HUB,
+    MD_MATCH_OVER_FUSION_NEXT, /* P12: continue Facet Fusion gauntlet */
     MD_MATCH_OVER_COUNT
 } MdMatchOverAction;
+
+/* Practice Teach/Break drills (Practice only; O / View cycles). */
+typedef enum MdPracticeDrill {
+    MD_DRILL_OFF = 0,
+    MD_DRILL_TEACH_BLOCK = 1, /* rival locks to block — practice the counter */
+    MD_DRILL_TEACH_DASH = 2,  /* rival locks to dash — practice anti-dash */
+    MD_DRILL_BREAK_RUSH = 3,  /* rival prefers lights + dashes — break the rush */
+    MD_DRILL_COUNT = 4
+} MdPracticeDrill;
 
 typedef enum MdPresentPhase {
     MD_PRESENT_NONE = 0,
@@ -215,6 +227,9 @@ typedef struct MdMatchHabits {
     int ring_outs_by_player;
 } MdMatchHabits;
 
+/* P10 Facets — max collection size (also used by fight fusion queue). */
+#define MD_FACET_MAX 5
+
 typedef struct MdFightState {
     MdFighter fighters[MD_MAX_FIGHTERS];
     MdProjectile projectiles[MD_MAX_PROJECTILES];
@@ -240,12 +255,16 @@ typedef struct MdFightState {
     bool facet_duel;            /* P10: fighting a crystallized facet (frozen, labeled) */
     int facet_slot;             /* active facet slot index; -1 none */
     int facet_arch;             /* MdFacetArchetype for HUD label */
+    bool fusion_active;         /* P12: Facet Fusion gauntlet in progress */
+    int fusion_queue[MD_FACET_MAX]; /* occupied slot indices in fight order */
+    int fusion_len;             /* 0..MD_FACET_MAX */
+    int fusion_index;           /* current queue index; advance on player win */
     MdMatchHabits habits;       /* live match habit counters */
     bool trial_active;          /* P11: structured challenge bout */
     int trial_id;               /* MdTrialId when trial_active */
     bool practice_mode;         /* P8: no train/profile; reset-friendly */
     bool practice_infinite_hp;  /* P8 practice: I toggles; both fighters top off */
-    int practice_drill;         /* P11: 0 off; Teach/Break verb lock */
+    int practice_drill;         /* P11: MdPracticeDrill — Teach/Break verb lock */
     bool tutorial_active;       /* P8: guided first bout */
     int tutorial_step;          /* 0..n tutorial tip index */
     float tutorial_tip_timer;   /* ages current tip during fighting */
@@ -315,6 +334,7 @@ typedef struct MdProfile {
     bool apex_beaten;          /* won a match vs APEX awakening rival */
     bool whisper_inferno_seen;
     bool whisper_apex_seen;
+    bool whisper_trials_sealed; /* P11: all five Rift Trials cleared */
     bool tutorial_done;
     bool remembers_first_crack; /* Remembers beat fired once */
     bool remembers_twin_regard;
@@ -324,7 +344,6 @@ typedef struct MdProfile {
 } MdProfile;
 
 /* P10 Facets — collection embedded on MdGame; I/O in facet/facet.c */
-#define MD_FACET_MAX 5
 
 typedef enum MdFacetArchetype {
     MD_FACET_NONE = 0,

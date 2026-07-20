@@ -45,6 +45,12 @@ bool md_trial_progress_load(MdTrialProgress *p);
 bool md_trial_progress_save(const MdTrialProgress *p);
 
 void md_trial_apply_to_fight(const MdTrialDef *def, MdFightState *fight);
+
+/* Called from fight award path before score increments.
+ * Returns false when this round outcome must not advance pips (void + reset). */
+bool md_trial_filter_round_win(const MdFightState *fight);
+
+/* Match end: Spire reinforce, clear marking, all-sealed whisper. */
 void md_trial_on_round_resolved(MdGame *game);
 void md_trial_tick(MdGame *game, float dt);
 bool md_trial_all_cleared(const MdTrialProgress *p);

@@ -7,6 +7,7 @@
 #include "fight/fight.h"
 #include "fight/input.h"
 #include "render/controls.h"
+#include "render/credits.h"
 #include "render/menu.h"
 #include "render/pause.h"
 #include "render/present.h"
@@ -24,6 +25,14 @@
 
 #include <stdio.h>
 #include <string.h>
+
+static void md_game_clear_fusion(MdGame *game)
+{
+    game->fight.fusion_active = false;
+    game->fight.fusion_len = 0;
+    game->fight.fusion_index = 0;
+    memset(game->fight.fusion_queue, 0, sizeof(game->fight.fusion_queue));
+}
 
 static void md_game_sync_selected_weapon(MdGame *game)
 {
@@ -43,8 +52,118 @@ static void md_game_sync_selected_weapon(MdGame *game)
     md_weapon_apply_to_fighter(&game->fight.fighters[MD_FIGHTER_RIVAL], rival_w);
 }
 
+/* Start (or restart) one Facet Fusion / Face Facet leg. Preserves fusion_* fields. */
+static bool md_game_start_facet_slot(MdGame *game, int slot)
+{
+    if (game == NULL || slot < 0 || slot >= MD_FACET_MAX || !game->facets.slots[slot].occupied) {
+        return false;
+    }
+    MdMlp facet_net;
+    if (!md_facet_load_weights(&game->facets.slots[slot], &facet_net)) {
+        return false;
+    }
+    md_rival_end_facet();
+    if (!md_rival_begin_facet(&facet_net)) {
+        return false;
+    }
+
+    bool fusion = game->fight.fusion_active;
+    int fusion_len = game->fight.fusion_len;
+    int fusion_index = game->fight.fusion_index;
+    int fusion_queue[MD_FACET_MAX];
+    memcpy(fusion_queue, game->fight.fusion_queue, sizeof(fusion_queue));
+
+    MdWeaponId w = (MdWeaponId)game->facets.slots[slot].weapon;
+    if (w < 0 || w >= MD_WEAPON_COUNT) {
+        w = (MdWeaponId)game->profile.last_weapon;
+    }
+    if (w < 0 || w >= MD_WEAPON_COUNT) {
+        w = MD_WEAPON_EMBER_BLADES;
+    }
+
+    game->fight.frozen_rival = true;
+    game->fight.facet_duel = true;
+    game->fight.facet_slot = slot;
+    game->fight.facet_arch = (int)game->facets.slots[slot].arch;
+    game->facets.active_slot = slot;
+    game->facets.pending_arch = (int)MD_FACET_NONE;
+    game->fight.selected_weapon = w;
+    game->fight.rival_weapon = w;
+    game->fight.asymmetric_weapons = false;
+    game->fight.practice_mode = false;
+    game->fight.practice_infinite_hp = false;
+    game->fight.practice_drill = MD_DRILL_OFF;
+    game->fight.tutorial_active = false;
+    game->fight.trial_active = false;
+    if (game->facets.slots[slot].arena_id >= 0) {
+        game->fight.arena_id = game->facets.slots[slot].arena_id;
+    }
+    md_settings_apply_to_fight(&game->settings, &game->fight);
+    md_fight_reset_match(&game->fight);
+
+    game->fight.fusion_active = fusion;
+    game->fight.fusion_len = fusion_len;
+    game->fight.fusion_index = fusion_index;
+    memcpy(game->fight.fusion_queue, fusion_queue, sizeof(game->fight.fusion_queue));
+    game->fight.facet_duel = true;
+    game->fight.facet_slot = slot;
+    game->fight.facet_arch = (int)game->facets.slots[slot].arch;
+    game->fight.frozen_rival = true;
+    game->fight.selected_weapon = w;
+    game->fight.rival_weapon = w;
+    md_game_sync_selected_weapon(game);
+    game->scene = MD_SCENE_FIGHT;
+    return true;
+}
+
+bool md_game_begin_fusion(MdGame *game)
+{
+    if (game == NULL) {
+        return false;
+    }
+    int queue[MD_FACET_MAX];
+    int n = md_facet_build_fusion_queue(&game->facets, queue, MD_FACET_MAX);
+    if (n < 2) {
+        return false;
+    }
+    memcpy(game->fight.fusion_queue, queue, sizeof(int) * (size_t)n);
+    for (int i = n; i < MD_FACET_MAX; ++i) {
+        game->fight.fusion_queue[i] = -1;
+    }
+    game->fight.fusion_len = n;
+    game->fight.fusion_index = 0;
+    game->fight.fusion_active = true;
+    if (!md_game_start_facet_slot(game, queue[0])) {
+        md_game_clear_fusion(game);
+        return false;
+    }
+    return true;
+}
+
+static bool md_game_fusion_advance(MdGame *game)
+{
+    if (game == NULL || !game->fight.fusion_active) {
+        return false;
+    }
+    int next = game->fight.fusion_index + 1;
+    if (next >= game->fight.fusion_len) {
+        return false;
+    }
+    game->fight.fusion_index = next;
+    int slot = game->fight.fusion_queue[next];
+    return md_game_start_facet_slot(game, slot);
+}
+
 static void md_game_begin_rematch(MdGame *game, bool swap_arms, bool frozen)
 {
+    /* Fusion rematch = same facet leg (ignore swap/past-self). */
+    if (game->fight.fusion_active && !swap_arms && !frozen) {
+        int slot = game->fight.fusion_queue[game->fight.fusion_index];
+        if (md_game_start_facet_slot(game, slot)) {
+            game->match_over.cursor = MD_MATCH_OVER_REMATCH;
+            return;
+        }
+    }
     if (swap_arms) {
         MdWeaponId pw = game->fight.selected_weapon;
         MdWeaponId rw = game->fight.rival_weapon;
@@ -56,6 +175,7 @@ static void md_game_begin_rematch(MdGame *game, bool swap_arms, bool frozen)
         }
     }
     md_rival_end_facet();
+    md_game_clear_fusion(game);
     game->fight.facet_duel = false;
     game->fight.facet_slot = -1;
     game->fight.facet_arch = (int)MD_FACET_NONE;
@@ -126,11 +246,16 @@ void md_game_fixed_update(MdGame *game, float dt)
 
         if (game->fight.match_over) {
             game->match_over.crystallize_glyph = 0.0f;
+            game->match_over.cursor = MD_MATCH_OVER_REMATCH;
             if (game->fight.trial_active) {
                 md_trial_on_round_resolved(game);
                 game->fight.trial_active = false;
             } else if (game->fight.facet_duel) {
-                if (game->fight.match_winner == MD_FIGHTER_PLAYER) {
+                bool fusion = game->fight.fusion_active;
+                int fusion_len = game->fight.fusion_len;
+                int fusion_index = game->fight.fusion_index;
+                bool player_won = (game->fight.match_winner == MD_FIGHTER_PLAYER);
+                if (player_won) {
                     md_facet_mark_defeated(&game->facets, game->fight.facet_slot);
                 }
                 md_rival_end_facet();
@@ -140,6 +265,31 @@ void md_game_fixed_update(MdGame *game, float dt)
                 game->fight.facet_slot = -1;
                 game->fight.facet_arch = (int)MD_FACET_NONE;
                 game->facets.active_slot = -1;
+
+                if (fusion) {
+                    bool more = player_won && (fusion_index + 1) < fusion_len;
+                    if (more) {
+                        game->fight.fusion_active = true;
+                        game->fight.fusion_len = fusion_len;
+                        game->fight.fusion_index = fusion_index;
+                        game->match_over.cursor = MD_MATCH_OVER_FUSION_NEXT;
+                        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                                 "Facet cracked — %d remain", fusion_len - fusion_index - 1);
+                        game->menu.whisper_timer = 3.5f;
+                    } else if (player_won) {
+                        md_game_clear_fusion(game);
+                        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                                 "Fusion sealed. The wall remembers.");
+                        game->menu.whisper_timer = 5.0f;
+                        game->match_over.cursor = MD_MATCH_OVER_HUB;
+                    } else {
+                        md_game_clear_fusion(game);
+                        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                                 "Fusion breaks. The wall waits.");
+                        game->menu.whisper_timer = 4.0f;
+                        game->match_over.cursor = MD_MATCH_OVER_HUB;
+                    }
+                }
             } else if (!game->fight.practice_mode) {
                 md_rival_on_match_end();
                 md_profile_on_match_end(&game->profile, &game->fight);
@@ -168,7 +318,6 @@ void md_game_fixed_update(MdGame *game, float dt)
             }
             game->fight.player_legend = (int)md_profile_legend(&game->profile);
             game->fight.rival_awakening = md_rival_awakening();
-            game->match_over.cursor = MD_MATCH_OVER_REMATCH;
             game->scene = MD_SCENE_MATCH_OVER;
             md_audio_set_bed(0.0f);
         }
@@ -259,6 +408,7 @@ void md_game_handle_input(MdGame *game)
             game->fight.frozen_rival = false;
             game->fight.practice_mode = false;
             game->fight.practice_infinite_hp = false;
+            game->fight.practice_drill = MD_DRILL_OFF;
             game->fight.tutorial_active = false;
             md_menu_init(game);
             return;
@@ -321,6 +471,10 @@ void md_game_handle_input(MdGame *game)
         md_trials_ui_update(game);
         break;
 
+    case MD_SCENE_CREDITS:
+        md_credits_update(game);
+        break;
+
     case MD_SCENE_PAUSE:
         md_pause_update(game);
         break;
@@ -345,6 +499,14 @@ void md_game_handle_input(MdGame *game)
         }
         if (game->fight.practice_mode && IsKeyPressed(KEY_I)) {
             game->fight.practice_infinite_hp = !game->fight.practice_infinite_hp;
+            md_audio_play(MD_SFX_UI_MOVE);
+        }
+        if (game->fight.practice_mode &&
+            (IsKeyPressed(KEY_O) ||
+             (IsGamepadAvailable(0) &&
+              IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_LEFT)))) {
+            game->fight.practice_drill =
+                (game->fight.practice_drill + 1) % MD_DRILL_COUNT;
             md_audio_play(MD_SFX_UI_MOVE);
         }
         break;
@@ -373,6 +535,15 @@ void md_game_handle_input(MdGame *game)
                 (game->fight.practice_mode || !md_rival_has_snapshot())) {
                 break;
             }
+            if (act == MD_MATCH_OVER_FUSION_NEXT &&
+                (!game->fight.fusion_active ||
+                 (game->fight.fusion_index + 1) >= game->fight.fusion_len)) {
+                break;
+            }
+            if (game->fight.fusion_active && act != MD_MATCH_OVER_FUSION_NEXT &&
+                act != MD_MATCH_OVER_REMATCH && act != MD_MATCH_OVER_HUB) {
+                break;
+            }
             switch (act) {
             case MD_MATCH_OVER_REMATCH:
                 md_game_begin_rematch(game, false, false);
@@ -394,8 +565,20 @@ void md_game_handle_input(MdGame *game)
                 game->fight.frozen_rival = false;
                 game->fight.practice_mode = false;
                 game->fight.practice_infinite_hp = false;
+                game->fight.practice_drill = MD_DRILL_OFF;
                 game->fight.tutorial_active = false;
+                md_rival_end_facet();
+                md_game_clear_fusion(game);
+                game->fight.facet_duel = false;
+                game->fight.facet_slot = -1;
+                game->fight.facet_arch = (int)MD_FACET_NONE;
                 md_menu_init(game);
+                break;
+            case MD_MATCH_OVER_FUSION_NEXT:
+                if (!md_game_fusion_advance(game)) {
+                    md_game_clear_fusion(game);
+                    md_menu_init(game);
+                }
                 break;
             default:
                 break;
@@ -408,7 +591,11 @@ void md_game_handle_input(MdGame *game)
             game->fight.frozen_rival = false;
             game->fight.practice_mode = false;
             game->fight.practice_infinite_hp = false;
+            game->fight.practice_drill = MD_DRILL_OFF;
             game->fight.tutorial_active = false;
+            md_rival_end_facet();
+            md_game_clear_fusion(game);
+            game->fight.facet_duel = false;
             md_menu_init(game);
         } else if (IsKeyPressed(KEY_F)) {
             if (!game->fight.practice_mode && md_rival_has_snapshot()) {

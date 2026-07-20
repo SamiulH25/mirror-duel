@@ -139,6 +139,38 @@ void md_combat_add_meter(MdFighter *f, float amount)
     }
 }
 
+/* Lower score = better eviction candidate. Trails/sparks first; protect finishers. */
+static int md_vfx_evict_score(const MdVfxEvent *e)
+{
+    int kind_pri;
+    switch (e->kind) {
+    case MD_VFX_PROJECTILE_TRAIL:
+        kind_pri = 0;
+        break;
+    case MD_VFX_SPARK:
+        kind_pri = 1;
+        break;
+    case MD_VFX_SLASH:
+        kind_pri = 2;
+        break;
+    case MD_VFX_CLASH:
+    case MD_VFX_BLOCK_FLASH:
+        kind_pri = 3;
+        break;
+    case MD_VFX_AOE_RING:
+        kind_pri = 4;
+        break;
+    case MD_VFX_FINISHER:
+        kind_pri = 5;
+        break;
+    default:
+        kind_pri = 2;
+        break;
+    }
+    /* Prefer shorter remaining life and weaker strength within the same kind. */
+    return kind_pri * 1000 + (int)(e->life * 200.0f) + (int)(e->strength * 40.0f);
+}
+
 void md_combat_push_vfx(MdFightState *fight, MdVfxKind kind, Vector3 pos, Vector3 dir,
                         float strength, bool ember)
 {
@@ -172,6 +204,12 @@ void md_combat_push_vfx(MdFightState *fight, MdVfxKind kind, Vector3 pos, Vector
         break;
     }
 
+    /* Soft-cap: skip low-priority trail spam when the pool is nearly full (busy pits). */
+    const bool is_soft_trail = (kind == MD_VFX_PROJECTILE_TRAIL && strength < 0.55f);
+    if (is_soft_trail && fight->vfx_count >= MD_MAX_VFX - 8) {
+        return;
+    }
+
     MdVfxEvent ev;
     memset(&ev, 0, sizeof(ev));
     ev.kind = kind;
@@ -186,12 +224,25 @@ void md_combat_push_vfx(MdFightState *fight, MdVfxKind kind, Vector3 pos, Vector
         return;
     }
 
+    /* Full: prefer replacing oldest/weakest trails before combat-critical FX. */
     int worst = 0;
+    int worst_score = md_vfx_evict_score(&fight->vfx[0]);
     for (int i = 1; i < MD_MAX_VFX; ++i) {
-        if (fight->vfx[i].life < fight->vfx[worst].life) {
+        int score = md_vfx_evict_score(&fight->vfx[i]);
+        if (score < worst_score) {
+            worst_score = score;
             worst = i;
         }
     }
+
+    /* Soft trails never evict finishers / AoE / block flashes — drop the spawn instead. */
+    if (is_soft_trail) {
+        MdVfxKind wk = fight->vfx[worst].kind;
+        if (wk != MD_VFX_PROJECTILE_TRAIL && wk != MD_VFX_SPARK && wk != MD_VFX_SLASH) {
+            return;
+        }
+    }
+
     fight->vfx[worst] = ev;
 }
 

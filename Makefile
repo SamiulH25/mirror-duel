@@ -22,6 +22,8 @@ SRC := \
 	src/arena/arena_cage.c \
 	src/arena/arena_crown.c \
 	src/arena/arena_spire.c \
+	src/arena/arena_moats.c \
+	src/arena/arena_garden.c \
 	src/arena/arena_registry.c \
 	src/facet/facet.c \
 	src/trial/trial.c \
@@ -45,7 +47,8 @@ SRC := \
 	src/render/settings_ui.c \
 	src/render/stats.c \
 	src/render/arena_select.c \
-	src/render/trials_ui.c
+	src/render/trials_ui.c \
+	src/render/credits.c
 
 OBJ := $(SRC:.c=.o)
 

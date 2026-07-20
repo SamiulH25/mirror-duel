@@ -393,7 +393,7 @@ static void md_vfx_draw_bow_charge(const MdFighter *f)
     DrawCylinderEx(hands, aim, 0.06f * charge, 0.01f, 6, Fade(core, 0.55f));
 }
 
-static void md_vfx_draw_finisher_ready_aura(const MdFighter *f)
+static void md_vfx_draw_finisher_ready_aura(const MdFighter *f, bool mastery_tint)
 {
     if (f == NULL || f->finisher_meter < MD_FINISHER_METER_MAX - 0.5f) {
         return;
@@ -401,6 +401,11 @@ static void md_vfx_draw_finisher_ready_aura(const MdFighter *f)
 
     Color hot = md_vfx_team_hot(f->ember_team);
     Color core = md_vfx_team_core(f->ember_team);
+    if (mastery_tint && f->ember_team) {
+        /* Tier-3 mastery: slightly gold-warm ready aura. */
+        hot = (Color){255, 195, 90, 255};
+        core = (Color){255, 140, 50, 255};
+    }
     float body_r = (f->radius > 0.05f) ? f->radius : 0.55f;
     float t = (float)GetTime();
     float pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 6.5f));
@@ -414,14 +419,15 @@ static void md_vfx_draw_finisher_ready_aura(const MdFighter *f)
                  (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(core, 0.35f * pulse));
 }
 
-static void md_vfx_draw_attack_telegraphs(const MdFightState *fight)
+static void md_vfx_draw_attack_telegraphs(const MdFightState *fight, int player_mastery_tier)
 {
     for (int i = 0; i < MD_MAX_FIGHTERS; i++) {
         const MdFighter *f = &fight->fighters[i];
         MdAttackPhase phase = f->attack.phase;
 
         md_vfx_draw_bow_charge(f);
-        md_vfx_draw_finisher_ready_aura(f);
+        bool mastery_tint = (i == MD_FIGHTER_PLAYER && player_mastery_tier >= 3);
+        md_vfx_draw_finisher_ready_aura(f, mastery_tint);
 
         if (phase != MD_PHASE_STARTUP && phase != MD_PHASE_ACTIVE) {
             continue;
@@ -482,7 +488,7 @@ static void md_vfx_draw_attack_telegraphs(const MdFightState *fight)
     }
 }
 
-void md_vfx_draw(const MdFightState *fight)
+void md_vfx_draw(const MdFightState *fight, int player_mastery_tier)
 {
     if (fight == NULL) {
         return;
@@ -533,7 +539,33 @@ void md_vfx_draw(const MdFightState *fight)
     }
 
     md_vfx_draw_live_projectiles(fight);
-    md_vfx_draw_attack_telegraphs(fight);
+    md_vfx_draw_attack_telegraphs(fight, player_mastery_tier);
+}
+
+void md_vfx_draw_mastery_idle(const MdFighter *f, int mastery_tier)
+{
+    if (f == NULL || mastery_tier < 3) {
+        return;
+    }
+
+    float body_r = (f->radius > 0.05f) ? f->radius : 0.55f;
+    float t = (float)GetTime();
+    float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.8f));
+    Color ember = (Color){255, 160, 70, 255};
+    Color gold = (Color){255, 200, 110, 255};
+    float cx = f->position.x;
+    float cz = f->position.z;
+    float base_y = f->position.y;
+    if (base_y < 0.0f) {
+        base_y = 0.0f;
+    }
+
+    DrawCircle3D((Vector3){cx, base_y + 0.06f, cz}, body_r * (1.15f + 0.12f * breath),
+                 (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(ember, 0.18f + 0.12f * breath));
+    DrawCircle3D((Vector3){cx, base_y + 0.07f, cz}, body_r * (0.55f + 0.08f * breath),
+                 (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(gold, 0.22f + 0.14f * breath));
+    DrawSphere((Vector3){cx, base_y + body_r * 0.35f, cz}, body_r * 0.18f * breath,
+               Fade(gold, 0.12f + 0.08f * breath));
 }
 
 void md_vfx_apply_camera(MdGame *game)

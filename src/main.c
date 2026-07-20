@@ -1,16 +1,20 @@
 #include "core/game.h"
 #include "core/types.h"
+#include "core/version.h"
 
 #include "raylib.h"
 
 #include <stdbool.h>
+#include <stdio.h>
 
 int main(void)
 {
     const int screen_w = 1280;
     const int screen_h = 720;
 
-    InitWindow(screen_w, screen_h, "Mirror Duel");
+    char title[64];
+    snprintf(title, sizeof(title), "Mirror Duel %s", MD_VERSION_STRING);
+    InitWindow(screen_w, screen_h, title);
     /* Esc is owned by scene navigation (Settings/Pause/Hub) — not window close. */
     SetExitKey(KEY_NULL);
     SetTargetFPS(MD_TICK_HZ);

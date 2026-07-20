@@ -554,6 +554,13 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
         return out;
     }
 
+    /* Practice Teach/Break: stay on scripted verb lock — never blend MLP. */
+    if (fight->practice_mode && fight->practice_drill > MD_DRILL_OFF &&
+        fight->practice_drill < MD_DRILL_COUNT) {
+        md_rival_void_nudge(fight, &out);
+        return out;
+    }
+
     const MdFighter *self = &fight->fighters[MD_FIGHTER_RIVAL];
     const MdFighter *opp = &fight->fighters[MD_FIGHTER_PLAYER];
     float dist = md_obs_fighter_dist(self, opp);

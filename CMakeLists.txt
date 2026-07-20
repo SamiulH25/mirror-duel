@@ -25,6 +25,8 @@ add_executable(mirror_duel
     src/arena/arena_cage.c
     src/arena/arena_crown.c
     src/arena/arena_spire.c
+    src/arena/arena_moats.c
+    src/arena/arena_garden.c
     src/arena/arena_registry.c
     src/facet/facet.c
     src/trial/trial.c
@@ -49,6 +51,7 @@ add_executable(mirror_duel
     src/render/pause.c
     src/render/settings_ui.c
     src/render/stats.c
+    src/render/credits.c
 )
 
 target_include_directories(mirror_duel PRIVATE

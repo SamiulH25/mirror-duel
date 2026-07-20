@@ -154,17 +154,34 @@ void md_arena_select_draw(const MdGame *game)
         DrawText(chip, cx + 14, cy + 5, 16, kEmberHot);
     }
 
-    /* Vertical pit list — one composition, not a dashboard. */
-    const int row_h = 72;
-    const int list_h = MD_ARENA_COUNT * row_h + row_h + 12; /* pits + rift + gap */
+    /* Vertical pit list — compact rows when 6 pits + Rift won't fit 720p. */
     int list_y = 196;
     int list_bottom = sh - 88;
+    int avail = list_bottom - list_y;
+    int row_h = 72;
+    int list_h = MD_ARENA_COUNT * row_h + row_h + 12; /* pits + rift + gap */
+    if (list_h > avail && avail > 200) {
+        row_h = (avail - 12) / (MD_ARENA_COUNT + 1);
+        if (row_h > 72) {
+            row_h = 72;
+        }
+        if (row_h < 48) {
+            row_h = 48;
+        }
+        list_h = MD_ARENA_COUNT * row_h + row_h + 12;
+    }
     if (list_y + list_h > list_bottom) {
         list_y = list_bottom - list_h;
-        if (list_y < 180) {
-            list_y = 180;
+        if (list_y < 170) {
+            list_y = 170;
         }
     }
+
+    const int row_body = row_h - ((row_h >= 64) ? 10 : 8);
+    const int name_sz = (row_h >= 64) ? 24 : 20;
+    const int tag_sz = (row_h >= 64) ? 16 : 14;
+    const int name_off = (row_h >= 64) ? 12 : 6;
+    const int tag_off = (row_h >= 64) ? 40 : 26;
 
     const int row_w = (sw > 900) ? 640 : (sw - 96);
     const int row_x = (sw - row_w) / 2;
@@ -176,22 +193,39 @@ void md_arena_select_draw(const MdGame *game)
         int lift = sel ? (int)(1.0f + 1.5f * pulse) : 0;
         y -= lift;
 
-        DrawRectangle(row_x, y, row_w, row_h - 10, sel ? (Color){28, 24, 22, 250} : (Color){16, 15, 18, 230});
-        DrawRectangleLinesEx((Rectangle){(float)row_x, (float)y, (float)row_w, (float)(row_h - 10)},
-                             sel ? 2.5f : 1.0f, sel ? Fade(kEmber, 0.75f + 0.25f * pulse) : (Color){42, 38, 36, 200});
+        /* Accent strip: Twin Moats dual warm/cool, Shard Garden mercury-lean. */
+        Color edge = (Color){42, 38, 36, 200};
+        Color sel_edge = Fade(kEmber, 0.75f + 0.25f * pulse);
+        Color bar = kEmber;
+        Color bar_hi = Fade(kEmberHot, 0.40f + 0.35f * pulse);
+        if (i == (int)MD_ARENA_TWIN_MOATS) {
+            edge = (Color){48, 40, 38, 210};
+            sel_edge = Fade(kEmberHot, 0.55f + 0.20f * pulse);
+            bar = (Color){255, 140, 70, 255};
+            bar_hi = Fade(kMercury, 0.35f + 0.30f * pulse);
+        } else if (i == (int)MD_ARENA_SHARD_GARDEN) {
+            edge = (Color){36, 44, 48, 210};
+            sel_edge = Fade(kMercury, 0.70f + 0.25f * pulse);
+            bar = kMercury;
+            bar_hi = Fade(kMercuryHot, 0.40f + 0.35f * pulse);
+        }
+
+        DrawRectangle(row_x, y, row_w, row_body, sel ? (Color){28, 24, 22, 250} : (Color){16, 15, 18, 230});
+        DrawRectangleLinesEx((Rectangle){(float)row_x, (float)y, (float)row_w, (float)row_body},
+                             sel ? 2.5f : 1.0f, sel ? sel_edge : edge);
         if (sel) {
-            DrawRectangle(row_x, y, 6, row_h - 10, kEmber);
-            DrawRectangle(row_x + 6, y, row_w - 6, 2, Fade(kEmberHot, 0.40f + 0.35f * pulse));
+            DrawRectangle(row_x, y, 6, row_body, bar);
+            DrawRectangle(row_x + 6, y, row_w - 6, 2, bar_hi);
         }
 
         char idx[4];
         idx[0] = (char)('1' + i);
         idx[1] = '\0';
-        Color name_c = sel ? kEmberHot : kTitle;
+        Color name_c = sel ? ((i == (int)MD_ARENA_SHARD_GARDEN) ? kMercuryHot : kEmberHot) : kTitle;
         Color tag_c = sel ? kHint : Fade(kMuted, 0.90f);
-        DrawText(idx, row_x + 20, y + 12, 20, sel ? kEmberHot : kMuted);
-        DrawText(d->name, row_x + 48, y + 12, 24, name_c);
-        DrawText(d->tagline, row_x + 48, y + 40, 16, tag_c);
+        DrawText(idx, row_x + 20, y + name_off, 20, sel ? name_c : kMuted);
+        DrawText(d->name, row_x + 48, y + name_off, name_sz, name_c);
+        DrawText(d->tagline, row_x + 48, y + tag_off, tag_sz, tag_c);
     }
 
     /* Rift's Choice — mercury accent, set apart. */
@@ -201,22 +235,22 @@ void md_arena_select_draw(const MdGame *game)
         int lift = rift_sel ? (int)(1.0f + 1.5f * pulse) : 0;
         y -= lift;
 
-        DrawRectangle(row_x, y, row_w, row_h - 10,
+        DrawRectangle(row_x, y, row_w, row_body,
                       rift_sel ? (Color){16, 22, 26, 250} : (Color){14, 16, 20, 230});
-        DrawRectangleLinesEx((Rectangle){(float)row_x, (float)y, (float)row_w, (float)(row_h - 10)},
+        DrawRectangleLinesEx((Rectangle){(float)row_x, (float)y, (float)row_w, (float)row_body},
                              rift_sel ? 2.5f : 1.0f,
                              rift_sel ? Fade(kMercury, 0.75f + 0.25f * pulse)
                                       : (Color){36, 44, 48, 200});
         if (rift_sel) {
-            DrawRectangle(row_x, y, 6, row_h - 10, kMercury);
+            DrawRectangle(row_x, y, 6, row_body, kMercury);
             DrawRectangle(row_x + 6, y, row_w - 6, 2, Fade(kMercuryHot, 0.40f + 0.35f * pulse));
         }
 
         Color name_c = rift_sel ? kMercuryHot : (Color){180, 200, 210, 230};
         Color tag_c = rift_sel ? Fade(kMercury, 0.90f) : Fade(kMuted, 0.85f);
-        DrawText("?", row_x + 22, y + 12, 22, rift_sel ? kMercuryHot : kMuted);
-        DrawText("Rift's Choice", row_x + 48, y + 12, 24, name_c);
-        DrawText("The mirror picks the wound.", row_x + 48, y + 40, 16, tag_c);
+        DrawText("?", row_x + 22, y + name_off, 22, rift_sel ? kMercuryHot : kMuted);
+        DrawText("Rift's Choice", row_x + 48, y + name_off, name_sz, name_c);
+        DrawText("The mirror picks the wound.", row_x + 48, y + tag_off, tag_sz, tag_c);
     }
 
     /* Selected detail whisper. */
@@ -226,12 +260,17 @@ void md_arena_select_draw(const MdGame *game)
         Color accent = kEmberHot;
         if (as->cursor == MD_ARENA_SELECT_RIFT) {
             detail_name = "Rift's Choice";
-            detail_tag = "Any of the four pits — chance decides";
+            detail_tag = "Any of the six pits — chance decides";
             accent = kMercuryHot;
         } else {
             const MdArenaDef *d = md_arena_get(md_arena_clamp_id(as->cursor));
             detail_name = d->name;
             detail_tag = d->tagline;
+            if (as->cursor == (int)MD_ARENA_SHARD_GARDEN) {
+                accent = kMercuryHot;
+            } else if (as->cursor == (int)MD_ARENA_TWIN_MOATS) {
+                accent = kEmberHot;
+            }
         }
         int dy = list_bottom - 8;
         if (dy < list_y + list_h + 4) {

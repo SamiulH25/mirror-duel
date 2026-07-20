@@ -1,6 +1,7 @@
 #include "render/render.h"
 #include "render/arena.h"
 #include "render/controls.h"
+#include "render/credits.h"
 #include "render/menu.h"
 #include "render/pause.h"
 #include "render/settings_ui.h"
@@ -10,10 +11,12 @@
 #include "render/weapon_select.h"
 #include "render/arena_select.h"
 #include "arena/arena_def.h"
+#include "core/mastery.h"
 #include "core/profile.h"
 #include "facet/facet.h"
 #include "fight/input.h"
 #include "rival/rival.h"
+#include "trial/trial.h"
 
 #include "raylib.h"
 
@@ -408,6 +411,12 @@ static void md_render_hud(const MdGame *game)
         const char *pit = md_arena_name(md_arena_clamp_id(fight->arena_id));
         int pw = MeasureText(pit, 14);
         DrawText(pit, sw - 24 - pw, 48, 14, (Color){140, 132, 122, 175});
+        /* Trial name — quieter second line; no loud badge. */
+        if (fight->trial_active && fight->trial_id >= 0 && fight->trial_id < MD_TRIAL_COUNT) {
+            const char *tn = md_trial_name((MdTrialId)fight->trial_id);
+            int tnw = MeasureText(tn, 13);
+            DrawText(tn, sw - 24 - tnw, 66, 13, (Color){150, 128, 105, 155});
+        }
     }
 
     Color ember_on = (Color){255, 130, 55, 240};
@@ -434,10 +443,29 @@ static void md_render_hud(const MdGame *game)
         DrawText(tbuf, (sw - twt) / 2, 22, tsize, Fade(tc, pulse));
     }
 
-    /* Practice badge — obvious stakes-off chip. */
+    /* Practice badge — obvious stakes-off chip (+ optional drill name). */
     if (fight->practice_mode) {
         float fp = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 2.2f));
-        const char *badge = "PRACTICE";
+        const char *drill_name = NULL;
+        switch (fight->practice_drill) {
+        case MD_DRILL_TEACH_BLOCK:
+            drill_name = "TEACH BLOCK";
+            break;
+        case MD_DRILL_TEACH_DASH:
+            drill_name = "TEACH DASH";
+            break;
+        case MD_DRILL_BREAK_RUSH:
+            drill_name = "BREAK RUSH";
+            break;
+        default:
+            break;
+        }
+        char badge[48];
+        if (drill_name != NULL) {
+            snprintf(badge, sizeof(badge), "PRACTICE · %s", drill_name);
+        } else {
+            snprintf(badge, sizeof(badge), "PRACTICE");
+        }
         int bw = MeasureText(badge, 18);
         int chip_w = bw + 28;
         int chip_x = (sw - chip_w) / 2;
@@ -447,10 +475,17 @@ static void md_render_hud(const MdGame *game)
                              Fade((Color){255, 160, 70, 255}, 0.45f + 0.40f * fp));
         DrawText(badge, chip_x + 14, chip_y + 4, 18,
                  Fade((Color){255, 185, 95, 255}, 0.85f + 0.15f * fp));
+        int tip_y = chip_y + 28;
         if (fight->practice_infinite_hp) {
             const char *inf = "INFINITE HP · I";
             int iw = MeasureText(inf, 12);
-            DrawText(inf, (sw - iw) / 2, chip_y + 28, 12, Fade((Color){180, 170, 155, 255}, 0.85f));
+            DrawText(inf, (sw - iw) / 2, tip_y, 12, Fade((Color){180, 170, 155, 255}, 0.85f));
+            tip_y += 14;
+        }
+        {
+            const char *hint = "O / VIEW · CYCLE DRILL";
+            int hw = MeasureText(hint, 12);
+            DrawText(hint, (sw - hw) / 2, tip_y, 12, Fade((Color){160, 150, 135, 255}, 0.75f));
         }
     }
 
@@ -520,6 +555,14 @@ static void md_render_hud(const MdGame *game)
                  Fade((Color){150, 230, 245, 255}, 0.85f + 0.15f * fp));
         DrawText(sub, chip_x + 14, chip_y + 22, 14, Fade((Color){140, 175, 190, 255}, 0.90f));
         md_render_draw_mercury_glyph_2d(chip_x - 14, chip_y + 20, 0.85f, 0.35f + 0.25f * fp);
+        if (fight->fusion_active && fight->fusion_len > 0) {
+            char fus[40];
+            snprintf(fus, sizeof(fus), "FUSION  %d / %d", fight->fusion_index + 1,
+                     fight->fusion_len);
+            int fw = MeasureText(fus, 14);
+            DrawText(fus, chip_x + chip_w - fw, chip_y + 44, 14,
+                     Fade((Color){180, 200, 210, 255}, 0.85f));
+        }
     } else if (frozen_hud) {
         float fp = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 2.4f));
         const char *badge = "PAST SELF";
@@ -538,13 +581,23 @@ static void md_render_hud(const MdGame *game)
         DrawText(sub, chip_x + 14, chip_y + 22, 14, Fade((Color){150, 190, 205, 255}, 0.90f));
     }
 
-    /* Current weapon + finisher meter (0–100). Asymmetric: both kits named. */
+    /* Current weapon + mastery whisper + finisher meter. Asymmetric: both kits named. */
     MdWeaponId weapon_id = fight->selected_weapon;
     if ((int)a->weapon >= 0 && (int)a->weapon < MD_WEAPON_COUNT) {
         weapon_id = a->weapon;
     }
     const char *weapon_name = md_hud_weapon_name(weapon_id);
-    DrawText(weapon_name, left_x, y + 34, 20, (Color){255, 175, 95, 245});
+    int weapon_x = left_x;
+    if (md_mastery_has_apex_nick(&game->profile, weapon_id)) {
+        float np = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 2.2f));
+        md_render_draw_mercury_glyph_2d(left_x + 8, y + 44, 0.85f, 0.40f + 0.25f * np);
+        weapon_x = left_x + 22;
+    }
+    DrawText(weapon_name, weapon_x, y + 34, 20, (Color){255, 175, 95, 245});
+    {
+        const char *mastery = md_mastery_title(weapon_id, &game->profile);
+        DrawText(mastery, left_x, y + 56, 14, (Color){200, 160, 110, 210});
+    }
 
     if (fight->asymmetric_weapons) {
         MdWeaponId rival_weapon_id = fight->rival_weapon;
@@ -567,7 +620,7 @@ static void md_render_hud(const MdGame *game)
     float meter_pct = meter / MD_FINISHER_METER_MAX;
     const int meter_w = 200;
     const int meter_h = 10;
-    int meter_y = y + 60;
+    int meter_y = y + 74;
     DrawText("FINISHER", left_x, meter_y, 16, (Color){210, 200, 185, 230});
     DrawRectangle(left_x, meter_y + 20, meter_w, meter_h, (Color){36, 32, 30, 210});
     Color meter_fill = (meter_pct >= 1.0f) ? (Color){255, 200, 90, 245} : (Color){255, 130, 55, 230};
@@ -683,11 +736,19 @@ static void md_render_hud(const MdGame *game)
 
         /* Results actions — Rematch focused by default (match_over.cursor). */
         static const char *acts[MD_MATCH_OVER_COUNT] = {
-            "Rematch", "Swap arms", "Past Self", "Change arm", "Rift Hub"
+            "Rematch", "Swap arms", "Past Self", "Change arm", "Rift Hub", "Next Facet"
         };
+        const bool fusion_next = fight->fusion_active &&
+                                 (fight->fusion_index + 1) < fight->fusion_len;
         for (int i = 0; i < MD_MATCH_OVER_COUNT; ++i) {
             bool sel = (i == game->match_over.cursor);
-            bool disabled = (i == MD_MATCH_OVER_PAST_SELF && !past_ok);
+            bool disabled = (i == MD_MATCH_OVER_PAST_SELF && !past_ok) ||
+                            (i == MD_MATCH_OVER_FUSION_NEXT && !fusion_next);
+            /* During active fusion gauntlet, soft-disable side paths. */
+            if (fight->fusion_active && i != MD_MATCH_OVER_FUSION_NEXT &&
+                i != MD_MATCH_OVER_REMATCH && i != MD_MATCH_OVER_HUB) {
+                disabled = true;
+            }
             Color c;
             if (disabled) {
                 c = (Color){70, 72, 76, 160};
@@ -1069,7 +1130,14 @@ void md_render_frame(const MdGame *game)
         md_render_fighter_ex(&draw_src[i], stage, pulse, game->fight.reduce_flash);
     }
     if (!hub) {
-        md_vfx_draw(&game->fight);
+        MdWeaponId pw = game->fight.selected_weapon;
+        if ((int)draw_src[MD_FIGHTER_PLAYER].weapon >= 0 &&
+            (int)draw_src[MD_FIGHTER_PLAYER].weapon < MD_WEAPON_COUNT) {
+            pw = draw_src[MD_FIGHTER_PLAYER].weapon;
+        }
+        int mastery = md_mastery_tier(pw, &game->profile);
+        md_vfx_draw(&game->fight, mastery);
+        md_vfx_draw_mastery_idle(&draw_src[MD_FIGHTER_PLAYER], mastery);
     }
     EndMode3D();
 
@@ -1088,6 +1156,8 @@ void md_render_frame(const MdGame *game)
         md_stats_draw(game);
     } else if (game->scene == MD_SCENE_TRIALS) {
         md_trials_ui_draw(game);
+    } else if (game->scene == MD_SCENE_CREDITS) {
+        md_credits_draw(game);
     } else if (game->scene == MD_SCENE_PAUSE) {
         md_arena_draw_overlay();
         md_render_hud(game);

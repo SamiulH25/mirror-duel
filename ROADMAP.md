@@ -17,7 +17,7 @@
 | Facets | **Stack / collect** up to **5** visible; older weak ones can be overwritten by stronger same-archetype |
 | Shatter | Wipes **live** mirror + snapshot; **Facets remain as scars** (ghost plates / darker Hub) |
 | Remembers fights | **Invite only** (never force a duel from Hub idle) |
-| Arenas MVP | **Classic, Cage, Hollow Crown, Spire Walk** — player pick + optional Rift’s Choice |
+| Arenas MVP | **Classic, Cage, Hollow Crown, Spire Walk** (P9) + **Twin Moats, Shard Garden** (P12) — player pick + optional Rift’s Choice |
 | Holes | Same **ring-out cinema** family; optional camera bias toward well (not a second system) |
 | Learning vs arenas | **Phase 2:** arena-agnostic learning; **Phase 5+:** optional hole/wall obs if needed |
 | Scope ban | No multiplayer, ranked, shops, sync UI, full cinematic campaign |
@@ -28,7 +28,7 @@
 
 ```
 P8  Foundation Polish     guaranteed hits that make every session better
-P9  Arena Engine          layouts with teeth (4 pits)
+P9  Arena Engine          layouts with teeth (6 pits by P12)
 P10 Facets × Remembers    identity content (ghosts + living Hub)
 P11 Trials & Mastery      structured goals + weapon careers
 P12 Depth & Spectacle     advanced arenas, fusion, ceremony, seasons
@@ -100,13 +100,15 @@ Estimated effort is **relative** (S/M/L), not calendar weeks — tune when we st
 
 ## P9 — Obsidian Wounds (Arenas)
 
-**Goal:** Four readable pits that change how weapons and ring-out feel.
+**Goal:** Four readable pits that change how weapons and ring-out feel (expanded to six in P12).
 
-**MVP roster**
+**MVP roster (P9)**
 1. **Classic Obsidian** — open disk (current)
 2. **The Cage** — outer walls; KO-primary
 3. **Hollow Crown** — center well + outer rim
 4. **Spire Walk** — bridges over void
+
+**P12 additions:** Twin Moats · Shard Garden (see P12).
 
 ### Deliverables
 
@@ -122,7 +124,7 @@ Estimated effort is **relative** (S/M/L), not calendar weeks — tune when we st
 | P9.8 | Hub backdrop hint | S | Last arena faintly behind twins | Done |
 | P9.9 | Art pass | M | Distinct silhouette + materials per pit | Done (MVP silhouettes) |
 
-**Defer:** Twin Moats, Shard Garden, Flooded Shelf, Eclipse Well, living floor, wall-run, hazard mix-ins → P12.
+**Defer:** Flooded Shelf, Eclipse Well, living floor, wall-run, hazard mix-ins → P12 backlog (Twin Moats / Shard Garden promoted).
 
 ### Technical plan
 - `src/arena/arena_def.h` + `arena_collision.c`: query `walkable(xz)`, `in_hazard(xz)`, wall normals.
@@ -223,60 +225,95 @@ Estimated effort is **relative** (S/M/L), not calendar weeks — tune when we st
 5. **Mirror Hands** — Asymmetric preset (player Bow / rival Blades)
 
 ### Parallel split
-| Agent | Owns |
-|-------|------|
-| Trial rules + UI | Predicates, list, rewards hooks |
-| Mastery | Profile fields, titles, finisher/VFX unlock |
-| Drills | Teach/Break in Practice |
+| Agent | Owns | Status |
+|-------|------|--------|
+| Trial rules + UI | Predicates, list, rewards hooks | **Done** — filter-before-award; sealed UI; all-5 whisper |
+| Mastery | Profile fields, titles, finisher/VFX unlock | **Done** — armory/HUD titles + apex nicks + tier-3 hint |
+| Drills | Teach/Break in Practice | **Done** — O cycles Block/Dash/Break Rush |
 
 ### Exit criteria
-- [ ] Clearing all 5 Trials feels like a mini-campaign
-- [ ] Each weapon has a visible mastery title in armory/HUD
-- [ ] Trials reuse P9 pits (no one-off geometry)
+- [x] Clearing all 5 Trials feels like a mini-campaign (progress save + sealed reward whisper)
+- [x] Each weapon has a visible mastery title in armory/HUD
+- [x] Trials reuse P9 pits (no one-off geometry)
+
+**Status:** MVP shipped on top of `4ae55ee` (polish uncommitted). No pay-to-power rewards.
+
+### Fun checklist add
+- Would I chase the next Trial seal tonight?
+- Does my arm’s title make me want to stick with it?
 
 ---
 
-## P12 — Deep Rift (expansion)
+## P12 — Deep Rift
 
 **Goal:** Spectacle and depth after the spine is solid. Pick 3–5; do not boil the ocean.
 
-### Candidate backlog (priority order)
+**Sprint pick (this pass):** Twin Moats + Shard Garden + Facet Fusion.
+
+### Shipped this pass
+
+| Item | Notes | Status |
+|------|-------|--------|
+| Twin Moats | Two offset wells; `MD_ARENA_TWIN_MOATS` | **Done** |
+| Shard Garden | Fractured bridge panes; `MD_ARENA_SHARD_GARDEN` | **Done** |
+| Facet Fusion | Gauntlet through owned facets (needs 2+); `md_game_begin_fusion` + Match Over advance | **Done** — Hub row greyed until 2+ facets |
+
+### Candidate backlog (remaining)
 
 | Priority | Item | Why |
 |----------|------|-----|
-| 1 | Shard Garden + Twin Moats | More arena expression |
-| 2 | Arena material seasons (Ash / Flood / Eclipse skins) | Cheap variety |
-| 3 | Facet Fusion gauntlet (I) | Endgame content |
-| 4 | Eclipse Well + Living Floor (P) | Dread peak |
-| 5 | Ember Pilgrimage (O) | Ceremony |
-| 6 | Photo mode (G6) + Spectator Ghost (D) | Shareability |
-| 7 | Wall-run (R), hazard mix-ins, Mirror-Only Hazards (Q) | Spice |
-| 8 | Daily modifier (C), Wager (G) | Optional meta |
-| 9 | Dual Voice (E), Letter (K), Unfinished (J), Silence (M) | Lore garnish |
+| 1 | Arena material seasons (Ash / Flood / Eclipse skins) | Cheap variety |
+| 2 | Eclipse Well + Living Floor (P) | Dread peak |
+| 3 | Ember Pilgrimage (O) | Ceremony |
+| 4 | Photo mode (G6) + Spectator Ghost (D) | Shareability |
+| 5 | Wall-run (R), hazard mix-ins, Mirror-Only Hazards (Q) | Spice |
+| 6 | Daily modifier (C), Wager (G) | Optional meta |
+| 7 | Dual Voice (E), Letter (K), Unfinished (J), Silence (M) | Lore garnish |
 
 ### Exit criteria (phase-level)
-- [ ] At least two new arenas *or* one Fusion + one ceremony shipped
+- [x] At least two new arenas *or* one Fusion + one ceremony shipped *(Twin Moats + Shard Garden)*
+- [x] Facet Fusion discoverable from Hub (labels + confirm path; needs 2+ facets)
 - [ ] Nothing regresses P8–P11 fun checklist
+
+**Status:** Arenas + Fusion Hub path shipped this pass.
 
 ---
 
 ## P13 — Seal the Rift (release pass)
 
-**Goal:** Something you could hand a friend without apologizing.
+**Goal:** Something you could hand a friend without apologizing. Codename **Seal the Rift** (`MD_VERSION_STRING` `"1.0.0"`).
 
 ### Deliverables
-- Balance pass across weapons × 4 MVP arenas  
-- Rival learning sanity on new pits (hole-suicide rate)  
-- Full Settings completeness (anything slipped from P8)  
-- Credits, version string, known-issues silence  
-- README / control card final  
-- Optional: trailer checklist mute-test per arena + Hub Remembers  
-- Performance pass (particle caps on Spire/Cage)
+- Balance pass across weapons × pits (4 MVP + 2 P12)
+- Rival learning sanity on new pits (hole-suicide rate)
+- Full Settings completeness (anything slipped from P8) — **panel present** (volumes, shake/flash, display, rumble, best-of, HP, round timer)
+- Credits scene + version string + known-issues silence
+- README / control card final
+- Optional: trailer checklist mute-test per arena + Hub Remembers
+- Performance pass (particle / VFX soft-caps on busy pits)
+- Package Windows/Linux executables — **deferred** (not this pass)
+
+### Progress
+| Item | Status |
+|------|--------|
+| `version.h` (`1.0.0` / Seal the Rift) | Done |
+| Credits scene (`credits.c`; Esc/Confirm → Hub) | Done — Hub **Credits** row wired |
+| README control card / 6 pits / Fusion / Credits / version | Done this pass |
+| VFX soft-cap (prefer trail eviction; skip soft trails near `MD_MAX_VFX`) | Done this pass |
+| Settings completeness vs README | OK (no gap) |
+| Balance / learning sanity playtest | Open |
+| Executable packaging | Deferred |
 
 ### Exit criteria
-- [ ] Cold boot → tutorial/skip → duel → facet invite path discoverable cold  
-- [ ] 30-minute playtest: “I’d play again tomorrow”  
+- [x] Version string + Credits scene exist
+- [x] README documents Hub loop, six pits + Rift’s Choice, Fusion (2+), Credits
+- [x] Particle/VFX pool bounded; busy arenas prefer dropping trails
+- [x] Hub rows for Fusion / Credits labeled
+- [ ] Cold boot → tutorial/skip → duel → facet invite path discoverable cold
+- [ ] 30-minute playtest: “I’d play again tomorrow”
 - [ ] No critical soft-locks; saves robust
+
+**Status:** Docs + VFX soft-cap landed; balance playtest remains. Packaging deferred.
 
 ---
 
@@ -334,16 +371,17 @@ Use the same method that shipped M5–M7:
 
 A friend boots Mirror Duel and can:
 1. Learn in tutorial or practice  
-2. Duel on four different pits with settings they chose  
+2. Duel on **six** different pits with settings they chose  
 3. See themselves grow (Legend) beside the mirror (Awakening)  
-4. Unlock and fight **Facets** from a Hub that visibly remembers  
+4. Unlock and fight **Facets** from a Hub that visibly remembers (optional **Facet Fusion** gauntlet)  
 5. Chase Trials and weapon mastery for long-term goals  
 6. Rematch forever without fighting the menus  
+7. Open **Credits** and see version **1.0.0 — Seal the Rift**
 
 ---
 
 ## Immediate next action
 
-When ready to leave brainstorm mode: **start P8** — land settings + results card contracts, then three parallel agents.
+Playtest balance × six pits and cold-boot discoverability. Packaging stays deferred.
 
 Brainstorm continues in [IDEAS.md](IDEAS.md); this file is the **build sequence**.

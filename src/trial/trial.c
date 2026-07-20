@@ -2,6 +2,7 @@
 
 #include "arena/arena_collision.h"
 #include "arena/arena_def.h"
+#include "core/profile.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -155,6 +156,7 @@ void md_trial_apply_to_fight(const MdTrialDef *def, MdFightState *fight)
     fight->arena_id = def->arena_id;
     fight->rounds_to_win = def->rounds_to_win > 0 ? def->rounds_to_win : 1;
     fight->practice_mode = false;
+    fight->practice_drill = MD_DRILL_OFF;
     fight->facet_duel = false;
     fight->tutorial_active = false;
     if (def->force_asymmetric) {
@@ -169,6 +171,47 @@ bool md_trial_all_cleared(const MdTrialProgress *p)
     return p != NULL && p->clear_count >= MD_TRIAL_COUNT;
 }
 
+bool md_trial_filter_round_win(const MdFightState *fight)
+{
+    if (fight == NULL || !fight->trial_active) {
+        return true;
+    }
+    /* Draws never advance pips; award path already no-ops. */
+    if (fight->round_winner < 0) {
+        return true;
+    }
+
+    const MdTrialDef *def = md_trial_get((MdTrialId)fight->trial_id);
+    switch (def->rule) {
+    case MD_TRIAL_RULE_RINGOUT_ONLY:
+        /* Rim Law: only the void decides — KO / time-up are void. */
+        return fight->ring_out_fighter >= 0;
+    case MD_TRIAL_RULE_KO_RACE:
+        /* Cage Heat: only finishes count — ring-out / time-up are void. */
+        return fight->ko_fighter >= 0;
+    case MD_TRIAL_RULE_WELL_FATAL:
+    case MD_TRIAL_RULE_NO_PLAYER_FALL:
+    case MD_TRIAL_RULE_ASYM_PRESET:
+    default:
+        return true;
+    }
+}
+
+static void md_trial_reward_all_sealed(MdGame *game)
+{
+    if (game == NULL || !md_trial_all_cleared(&game->trials)) {
+        return;
+    }
+    if (game->profile.whisper_trials_sealed) {
+        return;
+    }
+    game->profile.whisper_trials_sealed = true;
+    snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+             "Five seals. The rift keeps the quiet.");
+    game->menu.whisper_timer = 5.5f;
+    md_profile_save(&game->profile);
+}
+
 void md_trial_on_round_resolved(MdGame *game)
 {
     if (game == NULL || !game->fight.trial_active) {
@@ -177,50 +220,12 @@ void md_trial_on_round_resolved(MdGame *game)
     const MdTrialDef *def = md_trial_get((MdTrialId)game->fight.trial_id);
     MdFightState *fight = &game->fight;
 
-    /* Rim Law: KO awards are void — only ring-outs count. */
-    if (def->rule == MD_TRIAL_RULE_RINGOUT_ONLY) {
-        if (fight->ko_fighter >= 0 && fight->ring_out_fighter < 0) {
-            /* Undo KO round win — treat as no award; reset round without score. */
-            if (fight->round_winner == MD_FIGHTER_PLAYER) {
-                fight->player_wins -= 1;
-                if (fight->player_wins < 0) {
-                    fight->player_wins = 0;
-                }
-            } else if (fight->round_winner == MD_FIGHTER_RIVAL) {
-                fight->rival_wins -= 1;
-                if (fight->rival_wins < 0) {
-                    fight->rival_wins = 0;
-                }
-            }
-            fight->match_over = false;
-            fight->match_winner = -1;
-        }
-    }
-
-    /* Spire Dare: player fall = instant loss. */
+    /* Spire Dare: player fall = instant match loss (reinforce). */
     if (def->rule == MD_TRIAL_RULE_NO_PLAYER_FALL &&
         fight->ring_out_fighter == (int)MD_FIGHTER_PLAYER) {
         fight->match_over = true;
         fight->match_winner = MD_FIGHTER_RIVAL;
-        fight->rival_wins = fight->rounds_to_win;
-    }
-
-    /* Cage Heat: only KOs count — strip ring-out wins. */
-    if (def->rule == MD_TRIAL_RULE_KO_RACE && fight->ring_out_fighter >= 0 &&
-        fight->ko_fighter < 0) {
-        if (fight->round_winner == MD_FIGHTER_PLAYER) {
-            fight->player_wins -= 1;
-            if (fight->player_wins < 0) {
-                fight->player_wins = 0;
-            }
-        } else if (fight->round_winner == MD_FIGHTER_RIVAL) {
-            fight->rival_wins -= 1;
-            if (fight->rival_wins < 0) {
-                fight->rival_wins = 0;
-            }
-        }
-        fight->match_over = false;
-        fight->match_winner = -1;
+        fight->rival_wins = fight->rounds_to_win > 0 ? fight->rounds_to_win : 1;
     }
 
     if (fight->match_over && fight->match_winner == MD_FIGHTER_PLAYER) {
@@ -232,6 +237,7 @@ void md_trial_on_round_resolved(MdGame *game)
             snprintf(game->menu.whisper, sizeof(game->menu.whisper), "%s — sealed.",
                      md_trial_name((MdTrialId)id));
             game->menu.whisper_timer = 4.5f;
+            md_trial_reward_all_sealed(game);
         }
     }
 }

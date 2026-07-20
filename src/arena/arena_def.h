@@ -13,6 +13,8 @@ typedef enum MdArenaId {
     MD_ARENA_CAGE = 1,
     MD_ARENA_HOLLOW_CROWN = 2,
     MD_ARENA_SPIRE_WALK = 3,
+    MD_ARENA_TWIN_MOATS = 4,   /* P12 */
+    MD_ARENA_SHARD_GARDEN = 5, /* P12 */
     MD_ARENA_COUNT
 } MdArenaId;
 
@@ -73,5 +75,7 @@ const MdArenaDef *md_arena_def_classic(void);
 const MdArenaDef *md_arena_def_cage(void);
 const MdArenaDef *md_arena_def_hollow_crown(void);
 const MdArenaDef *md_arena_def_spire_walk(void);
+const MdArenaDef *md_arena_def_twin_moats(void);
+const MdArenaDef *md_arena_def_shard_garden(void);
 
 #endif /* MIRROR_DUEL_ARENA_DEF_H */

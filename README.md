@@ -1,6 +1,8 @@
 # Mirror Duel
 
-Stylish 1v1 arena fighter (Obsidian Rift): ember you vs a mercury rival that learns your habits. C11 + raylib, hand-rolled MLP later — no game engine, no PyTorch.
+Stylish 1v1 arena fighter (Obsidian Rift): ember you vs a mercury rival that learns your habits. C11 + raylib, hand-rolled MLP — no game engine, no PyTorch.
+
+**Version:** `1.0.0` — *Seal the Rift* (`MD_VERSION_STRING` in `src/core/version.h`).
 
 See [PLAN.md](PLAN.md) for the design bible (M0–M7) and [ROADMAP.md](ROADMAP.md) for post-M7 phases (P8–P13). Ideas scratchpad: [IDEAS.md](IDEAS.md).
 
@@ -49,10 +51,13 @@ Cold boot shows a short brand splash, then the **Rift Hub** (`MD_SCENE_MENU`):
 | **Duel** | Weapon select → pit select → fight |
 | **Past Self** | Jump into a frozen snapshot bout (greyed until you’ve finished at least one live match) |
 | **Face Facet** | Optional invite to fight a crystallized habit-mask (greyed until you own one). Label reads e.g. **Face The Rush**. Left/Right cycles among owned facets when that row is selected |
-| **Practice** | Weapon select → pit select → bout with no learning / no chronicle write; Match Over reads **PRACTICE COMPLETE** |
+| **Facet Fusion** | Gauntlet through owned facets in sequence (needs **2+** facets; greyed until then). Win to advance; lose or leave ends the run |
+| **Trials** | Rift Trials list — structured best-of-1 challenges (Rim Law, Cage Heat, …) with clear predicates; separate from live Duel learning |
+| **Practice** | Weapon select → pit select → bout with no learning / no chronicle write; Match Over reads **PRACTICE COMPLETE**. In-fight: **I** infinite HP; **O** / View cycles Teach/Break drills |
 | **Settings** | Volumes, shake/flash, display, rumble, best-of, HP, round timer |
 | **Controls** | Remap binds; Esc returns to Hub |
 | **Chronicle** | Quiet local stats (duels, win rate, favorite arm, Legend) |
+| **Credits** | Version string + thank-you; Esc / Confirm returns to Hub |
 | **Shatter Rival** | Two-step confirm — wipes mercury weights + Past Self; **Ember Legend stays**; **facet scars remain** |
 | **Quit** | Leave the game |
 
@@ -74,10 +79,20 @@ Mid-fight **Esc** opens a soft pause (**Resume · Moves · Rift Hub · Quit**). 
 - **Delete / Backspace** — Shatter Rival (wipe learned weights; Legend untouched)
 
 ### Pit select (after arms)
-- **↑↓** / stick — Classic Obsidian · The Cage · Hollow Crown · Spire Walk · **Rift’s Choice** (random pit)
+- **↑↓** / stick — **Classic Obsidian** · **The Cage** · **Hollow Crown** · **Spire Walk** · **Twin Moats** · **Shard Garden** · **Rift’s Choice** (random among the six)
 - **Enter / A** — enter the pit and start the duel
 - **Back / B** — return to weapon select
 - **Esc** — return to Rift Hub
+
+| Pit | Feel |
+|-----|------|
+| Classic Obsidian | Open disk; rim-out lethal |
+| The Cage | Outer walls; KO-primary |
+| Hollow Crown | Center well + outer rim |
+| Spire Walk | Bridges over void |
+| Twin Moats | Wide ring with two offset wells |
+| Shard Garden | Fractured pads / bridge panes over void |
+| Rift’s Choice | Mirror picks any of the six |
 
 The Hub faintly ghosts your **last pit** behind the idle twins.
 
@@ -90,6 +105,8 @@ The Hub faintly ghosts your **last pit** behind the idle twins.
 - **Space** — finisher (meter full)
 - **R** — rematch / reset round (or reset binds on the controls screen)
 - **M** — mute audio
+- **I** — Practice only: toggle infinite HP
+- **O** / pad **View** — Practice only: cycle Teach/Break drill (Off → Teach Block → Teach Dash → Break Rush)
 - **any attack** during stare-down / reform — skip cinematic
 - **Esc** — soft pause (Resume · Moves · Rift Hub · Quit)
 
@@ -118,7 +135,7 @@ Results card shows winner (or **PRACTICE COMPLETE**), Legend · Awakening titles
 - **W** / Tab / **Y** — change arm (weapon select)
 - **H** / Esc / Back — Rift Hub
 
-Practice bouts keep Hub / Rematch; they do not advance the chronicle or meaningfully offer Past Self.
+Practice bouts keep Hub / Rematch; they do not advance the chronicle or meaningfully offer Past Self. Optional **Teach/Break** drills (**O** / View) bias the scripted mirror only inside Practice — live Duel and Trials are untouched.
 
 ## Layout
 
@@ -160,7 +177,7 @@ After a match ends, a snapshot of the rival’s weights is kept so you can fight
 
 In a frozen rematch the HUD shows a **PAST SELF / FROZEN MIRROR** badge. Shatter Rival clears the snapshot along with live weights. Frozen bouts do not advance your Legend.
 
-## Facets (P10)
+## Facets (P10) & Facet Fusion (P12)
 
 Strong habits can crystallize into a **Facet** — a frozen rival policy with a personality title (The Rush, The Camp, …), stored under `saves/facets/`. Cap is **5**; same-archetype recapture upgrades that slot.
 
@@ -168,3 +185,25 @@ Strong habits can crystallize into a **Facet** — a frozen rival policy with a 
 - **Duel:** Frozen policy, labeled; no learning while facing a facet
 - **Shatter:** Live mercury mirror wipes; facets/scars stay on the wall
 - **Invite pick:** Crystallize points `invite_slot` at the newest facet; on the Face Facet row, **Left/Right** cycles among owned facets
+- **Facet Fusion:** Hub row (greyed until **2+** facets) queues owned facets and fights them in order; no learning during legs; Match Over offers the next facet or returns home when the gauntlet seals
+
+## Rift Trials (P11)
+
+Hub → **Trials** opens a short list of structured challenges (ring-out only, cage KO race, Hollow Crown well, Spire dare, asymmetric Mirror Hands). Clearing writes local progress under `saves/trials.md`. Trials do not train the live rival and do not use Practice drills.
+
+## Weapon Mastery (P11)
+
+Wins with each arm earn diegetic mastery titles (shown in armory / HUD). Beating APEX with a weapon can leave a mercury nick — cosmetic career flavor, never pay-to-power.
+
+## Practice Teach/Break (P11)
+
+In a Practice bout, cycle drills with **O** / pad **View**:
+
+| Drill | Mirror bias |
+|-------|-------------|
+| Off | Normal scripted + learned blend |
+| Teach Block | Locks to block in range |
+| Teach Dash | Dash-heavy locomotion |
+| Break Rush | Prefers lights + dashes |
+
+HUD shows **PRACTICE** or **PRACTICE · \<drill\>**. Pause → Moves still works. Drills never affect Duel, Past Self, Facets, or Trials.
