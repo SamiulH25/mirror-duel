@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "core/fsutil.h"
 
 void md_profile_init(MdProfile *p)
 {
@@ -77,7 +78,7 @@ bool md_profile_save(const MdProfile *p)
     if (p == NULL) {
         return false;
     }
-    mkdir("saves", 0755);
+    md_mkdir("saves");
     FILE *f = fopen(MD_PROFILE_PATH, "w");
     if (f == NULL) {
         return false;

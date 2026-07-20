@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "core/fsutil.h"
 
 #define MD_GAMEPAD_INDEX 0
 #define MD_STICK_DEADZONE 0.22f
@@ -524,7 +525,7 @@ bool md_input_bindings_load(void)
 
 bool md_input_bindings_save(void)
 {
-    mkdir("saves", 0755);
+    md_mkdir("saves");
     FILE *f = fopen("saves/controls.cfg", "w");
     if (f == NULL) {
         return false;

@@ -10,6 +10,12 @@ cmake-build-*/
 # Vendored raylib (cloned by `make setup`)
 third_party/raylib/
 
+# Portable cross-toolchains (large; fetch locally)
+third_party/toolchains/
+
+# Release packages
+dist/
+
 # Runtime / saves (M4 rival weights) — keep folder, ignore weights
 saves/*
 !saves/.gitkeep

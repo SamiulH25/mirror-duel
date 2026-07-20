@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "core/fsutil.h"
 
 #undef MD_RIVAL_SAVE_PATH
 #define MD_RIVAL_SAVE_PATH "saves/rival_v2.mdweights"
@@ -76,7 +77,7 @@ static void md_rival_ensure_saves_dir(void)
 {
     struct stat st;
     if (stat("saves", &st) != 0) {
-        mkdir("saves", 0755);
+        md_mkdir("saves");
     }
 }
 

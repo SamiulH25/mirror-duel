@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "core/fsutil.h"
 
 void md_settings_init_defaults(MdSettings *s)
 {
@@ -70,7 +71,7 @@ bool md_settings_save(const MdSettings *s)
     if (s == NULL) {
         return false;
     }
-    mkdir("saves", 0755);
+    md_mkdir("saves");
     FILE *f = fopen(MD_SETTINGS_PATH, "w");
     if (f == NULL) {
         return false;

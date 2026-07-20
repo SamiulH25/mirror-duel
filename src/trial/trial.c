@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "core/fsutil.h"
 
 static const MdTrialDef s_trials[MD_TRIAL_COUNT] = {
     {
@@ -98,7 +99,7 @@ bool md_trial_progress_save(const MdTrialProgress *p)
     if (p == NULL) {
         return false;
     }
-    mkdir("saves", 0755);
+    md_mkdir("saves");
     FILE *f = fopen(MD_TRIAL_SAVE_PATH, "w");
     if (f == NULL) {
         return false;

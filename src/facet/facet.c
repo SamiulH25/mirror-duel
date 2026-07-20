@@ -8,15 +8,16 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "core/fsutil.h"
 
 static void md_facet_ensure_dir(void)
 {
     struct stat st;
     if (stat("saves", &st) != 0) {
-        mkdir("saves", 0755);
+        md_mkdir("saves");
     }
     if (stat(MD_FACET_DIR, &st) != 0) {
-        mkdir(MD_FACET_DIR, 0755);
+        md_mkdir(MD_FACET_DIR);
     }
 }
 

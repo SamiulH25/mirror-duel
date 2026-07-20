@@ -38,6 +38,22 @@ cmake --build build
 
 CMake prefers `third_party/raylib` via `add_subdirectory`. If that tree is absent, it falls back to `find_package(raylib)`.
 
+## Release packages
+
+Outputs land under `dist/` (gitignored).
+
+**Linux (native):**
+```bash
+make
+mkdir -p dist/linux && cp mirror_duel dist/linux/ && strip dist/linux/mirror_duel
+```
+
+**Windows x86_64 (cross-compile):** needs a portable llvm-mingw under `third_party/toolchains/` (also gitignored), then:
+```bash
+./scripts/build_windows.sh
+# → dist/windows/MirrorDuel.exe (+ runtime DLLs)
+```
+
 ## Controls
 
 Defaults below. From the **Rift Hub**, weapon select, or Match Over, press **C** / Start to open remapping — rebind Dash, Light, Heavy, Block, and Finisher (WASD / sticks stay fixed). **R** resets defaults; Esc / Back returns (prefers the Hub when the prior scene was boot/pause). Binds persist in `saves/controls.cfg`.
