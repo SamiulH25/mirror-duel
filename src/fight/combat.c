@@ -32,13 +32,22 @@ static const float MD_LIGHT_BLOCK_STUN = 0.10f;
 static const float MD_HEAVY_BLOCK_STUN = 0.18f;
 static const float MD_FINISHER_BLOCK_STUN = 0.22f;
 
-static const float MD_VFX_SPARK_LIFE = 0.22f;
+static const float MD_VFX_SPARK_LIFE = 0.26f;
 static const float MD_VFX_SLASH_LIFE = 0.16f;
-static const float MD_VFX_BLOCK_LIFE = 0.20f;
-static const float MD_VFX_CLASH_LIFE = 0.18f;
+static const float MD_VFX_BLOCK_LIFE = 0.28f;
+static const float MD_VFX_CLASH_LIFE = 0.30f;
 static const float MD_VFX_TRAIL_LIFE = 0.20f;
-static const float MD_VFX_FINISHER_LIFE = 0.45f;
+static const float MD_VFX_FINISHER_LIFE = 0.50f;
 static const float MD_VFX_AOE_LIFE = 0.40f;
+
+/* Impact juice tiers — keep light < heavy < finisher readable without touching weapons.c. */
+static const float MD_HIT_SPARK_LIGHT = 0.75f;
+static const float MD_HIT_SPARK_HEAVY = 1.15f;
+static const float MD_HIT_SPARK_FINISHER = 1.45f;
+static const float MD_HIT_SPARK_BLOCK = 0.55f;
+static const float MD_KO_SHAKE = 0.92f;
+static const float MD_CLASH_HITSTOP = 0.11f;
+static const float MD_CLASH_SHAKE = 0.48f;
 
 static Vector3 md_attack_facing_dir(const MdFighter *f)
 {
@@ -537,6 +546,22 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
 
     bool blocked = defender->blocking;
     bool guard_break = !from_projectile && md_combat_is_guard_break(attacker);
+    bool is_finisher = (attacker->attack.kind == MD_ATK_FINISHER);
+    bool is_heavy = (attacker->attack.kind == MD_ATK_HEAVY ||
+                     (from_projectile && knockback > 5.0f));
+    bool heavy = is_finisher || is_heavy;
+
+    /* Widen hitstop / shake gaps so light → heavy → finisher stay distinct. */
+    if (is_finisher) {
+        hitstop *= 1.18f;
+        shake *= 1.20f;
+    } else if (is_heavy) {
+        hitstop *= 1.08f;
+        shake *= 1.10f;
+    } else {
+        hitstop *= 0.95f;
+        shake *= 0.92f;
+    }
 
     if (blocked) {
         float block_scale = MD_BLOCK_DAMAGE_SCALE;
@@ -563,8 +588,9 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
                 0.85f;
         }
 
-        md_combat_push_vfx(fight, MD_VFX_BLOCK_FLASH, contact, dir,
-                           shake > 0.25f ? 1.0f : 0.7f, attacker->ember_team);
+        float block_str = is_finisher ? 1.35f : (heavy ? 1.15f : 0.85f);
+        md_combat_push_vfx(fight, MD_VFX_BLOCK_FLASH, contact, dir, block_str, attacker->ember_team);
+        md_combat_push_vfx(fight, MD_VFX_SPARK, contact, dir, MD_HIT_SPARK_BLOCK, attacker->ember_team);
 
         /* Shield (and any high meter_on_block) gains meter on blocked incoming. */
         const MdWeaponDef *ddef = md_weapon_def(defender->weapon);
@@ -594,6 +620,14 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
         }
 
         memset(&defender->attack, 0, sizeof(defender->attack));
+
+        float spark_str = MD_HIT_SPARK_LIGHT;
+        if (is_finisher) {
+            spark_str = MD_HIT_SPARK_FINISHER;
+        } else if (heavy) {
+            spark_str = MD_HIT_SPARK_HEAVY;
+        }
+        md_combat_push_vfx(fight, MD_VFX_SPARK, contact, dir, spark_str, attacker->ember_team);
     }
 
     defender->hp -= damage;
@@ -609,12 +643,6 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
     }
     md_combat_add_meter(attacker, meter_gain);
 
-    md_combat_push_vfx(fight, MD_VFX_SPARK, contact, dir,
-                       shake > 0.25f ? 1.2f : 0.8f, attacker->ember_team);
-
-    bool heavy = (attacker->attack.kind == MD_ATK_HEAVY ||
-                  attacker->attack.kind == MD_ATK_FINISHER ||
-                  (from_projectile && knockback > 5.0f));
     md_audio_play_hit(heavy, blocked, attacker->ember_team);
 
     fight->hitstop_timer = hitstop;
@@ -640,6 +668,13 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
         fight->round_end_timer = MD_ROUND_END_DELAY;
         md_audio_play(MD_SFX_KO);
         md_input_rumble(fight->rumble_enabled, 0.55f, 0.85f, 0.28f);
+        /* KO flash — white core respects reduce_flash in vfx draw. */
+        md_combat_push_vfx(fight, MD_VFX_BLOCK_FLASH, contact, dir, 1.8f, attacker->ember_team);
+        md_combat_push_vfx(fight, MD_VFX_SPARK, contact, dir, 1.7f, attacker->ember_team);
+        if (MD_KO_SHAKE > fight->camera_shake) {
+            fight->camera_shake = MD_KO_SHAKE;
+        }
+        fight->hitstop_timer = hitstop > 0.18f ? hitstop : 0.18f;
     }
 }
 
@@ -662,6 +697,59 @@ void md_combat_resolve_hits(MdFightState *fight)
 {
     if (fight == NULL || fight->round_over) {
         return;
+    }
+
+    /* Mutual ACTIVE melee → clash (cancel both, no damage). */
+    {
+        MdFighter *a = &fight->fighters[MD_FIGHTER_PLAYER];
+        MdFighter *b = &fight->fighters[MD_FIGHTER_RIVAL];
+        bool a_ok = a->attack.phase == MD_PHASE_ACTIVE && !a->attack.is_projectile &&
+                    !a->attack.is_aoe && !a->attack.hit_landed;
+        bool b_ok = b->attack.phase == MD_PHASE_ACTIVE && !b->attack.is_projectile &&
+                    !b->attack.is_aoe && !b->attack.hit_landed;
+        if (a_ok && b_ok) {
+            Vector3 ca, cb;
+            float ra = 0.0f, rb = 0.0f;
+            bool ha = md_combat_get_active_hitbox(a, &ca, &ra);
+            bool hb = md_combat_get_active_hitbox(b, &cb, &rb);
+            if (ha && hb && md_spheres_overlap(ca, ra * 1.05f, cb, rb * 1.05f)) {
+                Vector3 mid = {(ca.x + cb.x) * 0.5f, 1.05f, (ca.z + cb.z) * 0.5f};
+                Vector3 dir = {cb.x - ca.x, 0.0f, cb.z - ca.z};
+                float dlen = sqrtf(dir.x * dir.x + dir.z * dir.z);
+                if (dlen > 1e-3f) {
+                    dir.x /= dlen;
+                    dir.z /= dlen;
+                } else {
+                    dir = (Vector3){1.0f, 0.0f, 0.0f};
+                }
+
+                a->attack.phase = MD_PHASE_RECOVERY;
+                a->attack.phase_timer =
+                    md_weapon_phase_duration(a->weapon, a->attack.kind, MD_PHASE_RECOVERY) * 0.75f;
+                a->attack.hit_landed = true;
+                b->attack.phase = MD_PHASE_RECOVERY;
+                b->attack.phase_timer =
+                    md_weapon_phase_duration(b->weapon, b->attack.kind, MD_PHASE_RECOVERY) * 0.75f;
+                b->attack.hit_landed = true;
+
+                /* Small reciprocal push so clash reads as a bounce. */
+                a->velocity.x -= dir.x * 3.5f;
+                a->velocity.z -= dir.z * 3.5f;
+                b->velocity.x += dir.x * 3.5f;
+                b->velocity.z += dir.z * 3.5f;
+
+                md_combat_push_vfx(fight, MD_VFX_CLASH, mid, dir, 1.55f, a->ember_team);
+                md_combat_push_vfx(fight, MD_VFX_SPARK, mid, dir, 1.2f, a->ember_team);
+                md_combat_push_vfx(fight, MD_VFX_SPARK, mid, (Vector3){-dir.x, 0.0f, -dir.z}, 1.2f,
+                                   b->ember_team);
+                fight->hitstop_timer = MD_CLASH_HITSTOP;
+                if (MD_CLASH_SHAKE > fight->camera_shake) {
+                    fight->camera_shake = MD_CLASH_SHAKE;
+                }
+                md_input_rumble(fight->rumble_enabled, 0.30f, 0.50f, 0.10f);
+                return;
+            }
+        }
     }
 
     for (int i = 0; i < MD_MAX_FIGHTERS; ++i) {

@@ -302,6 +302,8 @@ void md_weapon_select_draw(const MdGame *game)
         asym ? "Asymmetric kits — you first, then the rival's arm"
              : "Mirrored loadout — rival takes the same arm";
     DrawText(subtitle, (sw - MeasureText(subtitle, 18)) / 2, 118, 18, kMuted);
+    /* Quiet rule under the subtitle — separates brand stack from kit chips. */
+    DrawRectangle(sw / 2 - 120, 140, 240, 1, Fade(accent, 0.22f + 0.18f * pulse));
 
     /* YOU / MIRROR|RIVAL kit chips + optional asymmetric badge. */
     {

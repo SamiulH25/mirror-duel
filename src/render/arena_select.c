@@ -155,6 +155,13 @@ void md_arena_select_draw(const MdGame *game)
     }
 
     /* Vertical pit list — compact rows when 6 pits + Rift won't fit 720p. */
+    {
+        const char *sec = "PITS";
+        int sx = (sw - MeasureText(sec, 14)) / 2;
+        DrawText(sec, sx, 178, 14, Fade(kMuted, 0.90f));
+        DrawRectangle(sx - 40, 186, 28, 1, Fade(kEmber, 0.35f));
+        DrawRectangle(sx + MeasureText(sec, 14) + 12, 186, 28, 1, Fade(kMercury, 0.35f));
+    }
     int list_y = 196;
     int list_bottom = sh - 88;
     int avail = list_bottom - list_y;

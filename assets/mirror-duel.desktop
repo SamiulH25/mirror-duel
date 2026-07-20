@@ -2,7 +2,7 @@
 Type=Application
 Name=Mirror Duel
 Comment=1v1 arena fighter vs a hand-rolled neural rival
-Exec=mirror_duel
-Icon=mirror-duel
+Exec=./mirror_duel
+Icon=./assets/icon.png
 Terminal=false
 Categories=Game;ActionGame;

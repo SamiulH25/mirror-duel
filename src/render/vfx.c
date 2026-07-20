@@ -17,12 +17,12 @@
 #define MD_REACH_HEAVY 2.3f
 
 /* Expected max remaining-life windows for fade (combat owns spawn life). */
-#define MD_VFX_LIFE_SPARK 0.35f
+#define MD_VFX_LIFE_SPARK 0.40f
 #define MD_VFX_LIFE_SLASH 0.30f
-#define MD_VFX_LIFE_BLOCK 0.35f
-#define MD_VFX_LIFE_CLASH 0.35f
+#define MD_VFX_LIFE_BLOCK 0.42f
+#define MD_VFX_LIFE_CLASH 0.45f
 #define MD_VFX_LIFE_TRAIL 0.28f
-#define MD_VFX_LIFE_FINISHER 0.60f
+#define MD_VFX_LIFE_FINISHER 0.65f
 #define MD_VFX_LIFE_AOE 0.55f
 
 static Vector3 s_cam_base_pos;
@@ -31,12 +31,13 @@ static int s_cam_base_ready;
 
 static Color md_vfx_team_hot(bool ember)
 {
-    return ember ? (Color){255, 150, 55, 255} : (Color){90, 230, 245, 255};
+    /* Ember orange vs mercury cyan — pushed apart for spark readability. */
+    return ember ? (Color){255, 145, 42, 255} : (Color){70, 235, 250, 255};
 }
 
 static Color md_vfx_team_core(bool ember)
 {
-    return ember ? (Color){255, 90, 30, 255} : (Color){50, 180, 220, 255};
+    return ember ? (Color){255, 78, 18, 255} : (Color){35, 175, 230, 255};
 }
 
 static float md_vfx_clampf(float v, float lo, float hi)
@@ -106,19 +107,20 @@ static void md_vfx_draw_spark(const MdVfxEvent *e, float life01)
     Vector3 pos = e->position;
     pos.y += 0.15f;
 
-    DrawSphere(pos, 0.12f * s * fade, Fade(core, 0.85f * fade));
-    DrawSphere(pos, 0.22f * s * fade, Fade(hot, 0.35f * fade));
+    DrawSphere(pos, 0.14f * s * fade, Fade(core, 0.90f * fade));
+    DrawSphere(pos, 0.26f * s * fade, Fade(hot, 0.42f * fade));
 
-    for (int i = 0; i < 7; i++) {
-        float a = (float)i * (2.0f * PI / 7.0f) + e->life * 9.0f;
+    int rays = (s > 1.1f) ? 9 : 7;
+    for (int i = 0; i < rays; i++) {
+        float a = (float)i * (2.0f * PI / (float)rays) + e->life * 9.0f;
         float px = cosf(a);
         float pz = sinf(a);
         /* Bias burst along contact normal. */
-        Vector3 tip = {pos.x + (n.x * 0.35f + px * 0.55f) * s * fade,
-                       pos.y + 0.15f + fabsf(sinf(a * 1.7f)) * 0.25f * s,
-                       pos.z + (n.z * 0.35f + pz * 0.55f) * s * fade};
-        DrawLine3D(pos, tip, Fade(hot, 0.75f * fade));
-        DrawSphere(tip, 0.045f * s * fade, Fade(core, 0.70f * fade));
+        Vector3 tip = {pos.x + (n.x * 0.40f + px * 0.62f) * s * fade,
+                       pos.y + 0.15f + fabsf(sinf(a * 1.7f)) * 0.28f * s,
+                       pos.z + (n.z * 0.40f + pz * 0.62f) * s * fade};
+        DrawLine3D(pos, tip, Fade(hot, 0.82f * fade));
+        DrawSphere(tip, 0.050f * s * fade, Fade(core, 0.78f * fade));
     }
 }
 
@@ -153,40 +155,51 @@ static void md_vfx_draw_slash(const MdVfxEvent *e, float life01)
 
 static void md_vfx_draw_block_flash(const MdVfxEvent *e, float life01, float flash_mul)
 {
-    float s = md_vfx_clampf(e->strength, 0.4f, 2.0f);
+    float s = md_vfx_clampf(e->strength, 0.4f, 2.2f);
     float fade = life01;
     float wa = flash_mul;
     Vector3 pos = e->position;
     pos.y += 1.0f;
     Vector3 n = md_vfx_dir_or_forward(e->direction);
+    Color tint = md_vfx_team_hot(e->ember);
 
-    DrawSphere(pos, 0.35f * s * fade, Fade(WHITE, 0.55f * fade * wa));
-    DrawSphere(pos, 0.55f * s * fade, Fade((Color){200, 230, 255, 255}, 0.25f * fade * wa));
-    DrawCircle3D(pos, 0.70f * s * fade, (Vector3){n.z, 0.0f, -n.x}, 90.0f,
-                 Fade(WHITE, 0.70f * fade * wa));
-    DrawCircle3D(pos, 0.85f * s * fade, (Vector3){n.z, 0.0f, -n.x}, 90.0f,
-                 Fade((Color){160, 210, 255, 255}, 0.35f * fade * wa));
+    DrawSphere(pos, 0.40f * s * fade, Fade(WHITE, 0.62f * fade * wa));
+    DrawSphere(pos, 0.62f * s * fade, Fade((Color){200, 230, 255, 255}, 0.30f * fade * wa));
+    DrawSphere(pos, 0.78f * s * fade, Fade(tint, 0.22f * fade));
+    DrawCircle3D(pos, 0.82f * s * fade, (Vector3){n.z, 0.0f, -n.x}, 90.0f,
+                 Fade(WHITE, 0.78f * fade * wa));
+    DrawCircle3D(pos, 1.00f * s * fade, (Vector3){n.z, 0.0f, -n.x}, 90.0f,
+                 Fade(tint, 0.45f * fade));
+    /* Shield face — short spokes so block reads vs hit sparks. */
+    for (int i = 0; i < 6; i++) {
+        float a = (float)i * (PI / 3.0f) + e->life * 8.0f;
+        Vector3 tip = {pos.x + cosf(a) * 0.95f * s * fade, pos.y + 0.08f,
+                       pos.z + sinf(a) * 0.95f * s * fade};
+        DrawLine3D(pos, tip, Fade(WHITE, 0.55f * fade * wa));
+    }
 }
 
 static void md_vfx_draw_clash(const MdVfxEvent *e, float life01, float flash_mul)
 {
-    float s = md_vfx_clampf(e->strength, 0.6f, 3.0f) * 1.35f;
+    float s = md_vfx_clampf(e->strength, 0.6f, 3.0f) * 1.50f;
     float fade = life01;
     float wa = flash_mul;
     Vector3 pos = e->position;
     pos.y += 1.1f;
 
-    DrawSphere(pos, 0.28f * s * fade, Fade(WHITE, 0.80f * fade * wa));
-    DrawSphere(pos, 0.55f * s * fade, Fade(md_vfx_team_hot(true), 0.35f * fade));
-    DrawSphere(pos, 0.70f * s * fade, Fade(md_vfx_team_hot(false), 0.28f * fade));
+    DrawSphere(pos, 0.32f * s * fade, Fade(WHITE, 0.88f * fade * wa));
+    DrawSphere(pos, 0.60f * s * fade, Fade(md_vfx_team_hot(true), 0.42f * fade));
+    DrawSphere(pos, 0.78f * s * fade, Fade(md_vfx_team_hot(false), 0.36f * fade));
+    DrawCircle3D(pos, 1.15f * s * fade, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(WHITE, 0.45f * fade * wa));
 
-    for (int i = 0; i < 10; i++) {
-        float a = (float)i * (2.0f * PI / 10.0f) + e->life * 14.0f;
-        Vector3 tip = {pos.x + cosf(a) * 1.4f * s * fade, pos.y + sinf(a * 2.0f) * 0.35f * s,
-                       pos.z + sinf(a) * 1.4f * s * fade};
+    for (int i = 0; i < 12; i++) {
+        float a = (float)i * (2.0f * PI / 12.0f) + e->life * 16.0f;
+        Vector3 tip = {pos.x + cosf(a) * 1.65f * s * fade, pos.y + sinf(a * 2.0f) * 0.42f * s,
+                       pos.z + sinf(a) * 1.65f * s * fade};
         Color c = (i & 1) ? md_vfx_team_hot(true) : md_vfx_team_hot(false);
-        DrawLine3D(pos, tip, Fade(c, 0.85f * fade));
-        DrawSphere(tip, 0.07f * s * fade, Fade(c, 0.75f * fade));
+        DrawLine3D(pos, tip, Fade(c, 0.90f * fade));
+        DrawSphere(tip, 0.08f * s * fade, Fade(c, 0.80f * fade));
     }
 }
 
@@ -630,15 +643,16 @@ void md_vfx_apply_camera(MdGame *game)
 
     if (zoom > 0.001f) {
         /* Punch in: pull camera toward target and tighten FOV. */
-        pos.x = s_cam_base_pos.x + (target.x - s_cam_base_pos.x) * zoom * 0.35f;
-        pos.y = s_cam_base_pos.y - zoom * 6.5f;
-        pos.z = s_cam_base_pos.z + (target.z - s_cam_base_pos.z) * zoom * 0.35f;
-        if (pos.y < 12.0f) {
-            pos.y = 12.0f;
+        float pull = zoom * 0.42f;
+        pos.x = s_cam_base_pos.x + (target.x - s_cam_base_pos.x) * pull;
+        pos.y = s_cam_base_pos.y - zoom * 7.8f;
+        pos.z = s_cam_base_pos.z + (target.z - s_cam_base_pos.z) * pull;
+        if (pos.y < 11.0f) {
+            pos.y = 11.0f;
         }
-        fovy = MD_CAM_BASE_FOVY * (1.0f - zoom * 0.28f);
-        if (fovy < 28.0f) {
-            fovy = 28.0f;
+        fovy = MD_CAM_BASE_FOVY * (1.0f - zoom * 0.34f);
+        if (fovy < 26.0f) {
+            fovy = 26.0f;
         }
     }
 

@@ -675,13 +675,23 @@ void md_arena_draw(const MdFightState *fight)
 
     /* Staredown: brighter rim so the arena holds the eye before FIGHT. */
     if (fight != NULL && fight->present.phase == MD_PRESENT_STAREDOWN) {
-        float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 2.0f));
-        DrawCylinderWires((Vector3){0.0f, 0.05f, 0.0f}, radius * 1.01f, radius * 1.01f, 0.06f, 64,
-                          Fade(WHITE, 0.35f + 0.40f * breath));
+        float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 2.4f));
+        float zoom_hint = fight->present.cam_zoom;
+        if (zoom_hint < 0.0f) {
+            zoom_hint = 0.0f;
+        }
+        if (zoom_hint > 1.0f) {
+            zoom_hint = 1.0f;
+        }
+        float presence = 0.85f + 0.35f * zoom_hint;
+        DrawCylinderWires((Vector3){0.0f, 0.05f, 0.0f}, radius * 1.01f, radius * 1.01f, 0.08f, 64,
+                          Fade(WHITE, (0.40f + 0.45f * breath) * presence));
         DrawCircle3D((Vector3){0.0f, 0.06f, 0.0f}, radius * 1.005f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                     Fade(kEmberHot, 0.40f + 0.35f * breath));
+                     Fade(kEmberHot, (0.48f + 0.40f * breath) * presence));
         DrawCircle3D((Vector3){0.0f, 0.07f, 0.0f}, radius * 0.98f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                     Fade(kCyan, 0.25f + 0.25f * breath));
+                     Fade(kCyan, (0.32f + 0.30f * breath) * presence));
+        DrawCircle3D((Vector3){0.0f, 0.08f, 0.0f}, radius * 0.72f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                     Fade(WHITE, (0.12f + 0.18f * breath) * presence));
     }
 }
 

@@ -646,6 +646,36 @@ static void md_fight_push_slash_vfx(MdFightState *fight, const MdFighter *f, flo
     md_combat_push_vfx(fight, MD_VFX_SLASH, pos, dir, strength, f->ember_team);
 }
 
+/* Burst at a fallen / KO body — soft-cap friendly (sparks + one spectacle). */
+static void md_fight_push_ceremony_burst(MdFightState *fight, const MdFighter *f, bool ko)
+{
+    if (fight == NULL || f == NULL) {
+        return;
+    }
+    Vector3 pos = {f->position.x, f->position.y + 1.0f, f->position.z};
+    Vector3 up = {0.0f, 1.0f, 0.0f};
+    Vector3 out = {f->position.x, 0.0f, f->position.z};
+    float olen = sqrtf(out.x * out.x + out.z * out.z);
+    if (olen > 0.05f) {
+        out.x /= olen;
+        out.z /= olen;
+    } else {
+        out = (Vector3){1.0f, 0.0f, 0.0f};
+    }
+
+    if (ko) {
+        md_combat_push_vfx(fight, MD_VFX_FINISHER, pos, up, 1.55f, f->ember_team);
+        md_combat_push_vfx(fight, MD_VFX_SPARK, pos, out, 1.6f, f->ember_team);
+        md_combat_push_vfx(fight, MD_VFX_SPARK, pos, (Vector3){-out.x, 0.0f, -out.z}, 1.25f,
+                           f->ember_team);
+    } else {
+        md_combat_push_vfx(fight, MD_VFX_AOE_RING, (Vector3){pos.x, 0.1f, pos.z}, out, 1.35f,
+                           f->ember_team);
+        md_combat_push_vfx(fight, MD_VFX_SPARK, pos, out, 1.45f, f->ember_team);
+        md_combat_push_vfx(fight, MD_VFX_SPARK, pos, up, 1.1f, f->ember_team);
+    }
+}
+
 static void md_fight_award_round_if_needed(MdFightState *fight)
 {
     /* Trial rules: deny illegal outcomes before any score increment. */
@@ -688,6 +718,12 @@ static void md_fight_trigger_ring_out(MdFightState *fight, MdFighterId fallen)
     }
     md_audio_play(MD_SFX_RINGOUT);
     md_input_rumble(fight->rumble_enabled, 0.45f, 0.75f, 0.22f);
+    if (fallen >= 0 && fallen < MD_MAX_FIGHTERS) {
+        md_fight_push_ceremony_burst(fight, &fight->fighters[fallen], false);
+    }
+    if (0.70f > fight->camera_shake) {
+        fight->camera_shake = 0.70f;
+    }
     md_present_begin_ringout(fight, (int)fallen);
 }
 
@@ -768,6 +804,17 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
     static bool s_trained_this_round = false;
 
     fight->rival_awakening = md_rival_awakening();
+
+    /* Mash light/heavy/finisher to skip KO / ring-out cinema (stare uses confirm in game). */
+    {
+        MdPresentPhase phase = fight->present.phase;
+        if (phase == MD_PRESENT_KO_SLOWMO || phase == MD_PRESENT_RINGOUT) {
+            MdPlayerInput skip_in = md_input_poll_player(camera);
+            if (skip_in.intent.light || skip_in.intent.heavy || skip_in.intent.finisher) {
+                md_present_request_skip(&fight->present);
+            }
+        }
+    }
 
     /* Cinematic clock uses wall dt; returns scaled dt for combat sim. */
     float sim_dt = md_present_update(fight, dt);
@@ -966,6 +1013,9 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
             if (focus < 0) {
                 focus = 1 - fight->ko_fighter;
             }
+            if (fight->ko_fighter < MD_MAX_FIGHTERS) {
+                md_fight_push_ceremony_burst(fight, &fight->fighters[fight->ko_fighter], true);
+            }
             md_present_begin_ko(fight, focus);
         }
         md_combat_update_projectiles(fight, sim_dt);
@@ -973,6 +1023,9 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
             int focus = fight->round_winner;
             if (focus < 0) {
                 focus = 1 - fight->ko_fighter;
+            }
+            if (fight->ko_fighter < MD_MAX_FIGHTERS) {
+                md_fight_push_ceremony_burst(fight, &fight->fighters[fight->ko_fighter], true);
             }
             md_present_begin_ko(fight, focus);
         }

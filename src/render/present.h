@@ -18,6 +18,6 @@ float md_present_update(MdFightState *fight, float real_dt);
 bool md_present_blocks_gameplay(const MdPresentState *p); /* no player/AI control */
 bool md_present_should_hold_round(const MdPresentState *p); /* delay award/reset */
 
-void md_present_request_skip(MdPresentState *p);
+void md_present_request_skip(MdPresentState *p); /* stare / reform / KO / ring-out */
 
 #endif /* MIRROR_DUEL_PRESENT_H */

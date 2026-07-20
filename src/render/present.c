@@ -7,21 +7,22 @@
 #include <string.h>
 
 /* Wall-clock beat lengths (seconds). */
-static const float MD_PRESENT_STAREDOWN_DUR = 1.40f;
-static const float MD_PRESENT_KO_DUR = 0.85f;
-static const float MD_PRESENT_RINGOUT_DUR = 1.10f;
+static const float MD_PRESENT_STAREDOWN_DUR = 1.55f;
+static const float MD_PRESENT_KO_DUR = 1.10f;
+static const float MD_PRESENT_RINGOUT_DUR = 1.40f;
 static const float MD_PRESENT_REFORM_DUR = 1.00f;
 static const float MD_PRESENT_BANNER_DUR = 0.60f;
 
-static const float MD_PRESENT_KO_SCALE = 0.28f;
-static const float MD_PRESENT_RINGOUT_SCALE = 0.55f;
+static const float MD_PRESENT_KO_SCALE = 0.22f;
+static const float MD_PRESENT_RINGOUT_SCALE = 0.42f;
 
-static const float MD_PRESENT_KO_ZOOM = 0.55f;
-static const float MD_PRESENT_RINGOUT_ZOOM = 0.35f;
-static const float MD_PRESENT_STARE_ZOOM = 0.12f;
+static const float MD_PRESENT_KO_ZOOM = 0.72f;
+static const float MD_PRESENT_RINGOUT_ZOOM = 0.52f;
+static const float MD_PRESENT_STARE_ZOOM = 0.20f;
 static const float MD_PRESENT_REFORM_ZOOM = 0.18f;
 
-static const float MD_PRESENT_RINGOUT_FALL_SPEED = 7.5f;
+static const float MD_PRESENT_RINGOUT_FALL_SPEED = 10.5f;
+static const float MD_PRESENT_RINGOUT_OUTWARD = 2.6f;
 
 static void md_present_set_fighting(MdPresentState *p)
 {
@@ -176,7 +177,8 @@ void md_present_request_skip(MdPresentState *p)
     if (p == NULL) {
         return;
     }
-    if (p->phase == MD_PRESENT_STAREDOWN || p->phase == MD_PRESENT_REFORM) {
+    if (p->phase == MD_PRESENT_STAREDOWN || p->phase == MD_PRESENT_REFORM ||
+        p->phase == MD_PRESENT_KO_SLOWMO || p->phase == MD_PRESENT_RINGOUT) {
         p->skip_requested = true;
     }
 }
@@ -209,7 +211,7 @@ float md_present_update(MdFightState *fight, float real_dt)
         float hz = fallen->position.z;
         float horiz = sqrtf(hx * hx + hz * hz);
         if (horiz > 0.05f) {
-            float push = 1.8f * real_dt;
+            float push = MD_PRESENT_RINGOUT_OUTWARD * real_dt;
             fallen->position.x += (hx / horiz) * push;
             fallen->position.z += (hz / horiz) * push;
         }
@@ -219,6 +221,10 @@ float md_present_update(MdFightState *fight, float real_dt)
         p->skip_requested = false;
         if (p->phase == MD_PRESENT_STAREDOWN) {
             md_present_set_fighting(p);
+            return real_dt * p->time_scale;
+        }
+        if (p->phase == MD_PRESENT_KO_SLOWMO || p->phase == MD_PRESENT_RINGOUT) {
+            md_present_begin_banner(fight);
             return real_dt * p->time_scale;
         }
         if (p->phase == MD_PRESENT_REFORM) {

@@ -205,6 +205,28 @@ void md_settings_ui_update(MdGame *game)
     }
 }
 
+/* Extra vertical gap inserted before a section's first row (cumulative with row pitch). */
+static int md_settings_row_y(int row_index, int base_y, int row_pitch, int section_gap)
+{
+    int y = base_y + row_index * row_pitch;
+    /* Audio 0–3, Display 4–8, Match 9–11 */
+    if (row_index >= MD_SET_ROW_SHAKE) {
+        y += section_gap;
+    }
+    if (row_index >= MD_SET_ROW_BESTOF) {
+        y += section_gap;
+    }
+    return y;
+}
+
+static void md_settings_draw_section(int sw, int y, const char *label, Color accent)
+{
+    int lw = MeasureText(label, 14);
+    int lx = sw / 2 - 160;
+    DrawText(label, lx, y, 14, accent);
+    DrawRectangle(lx + lw + 12, y + 8, 200, 1, Fade(accent, 0.35f));
+}
+
 void md_settings_ui_draw(const MdGame *game)
 {
     if (game == NULL) {
@@ -213,9 +235,16 @@ void md_settings_ui_draw(const MdGame *game)
     const MdSettings *s = &game->settings;
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
+    float pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 2.0f));
+
     DrawRectangle(0, 0, sw, sh, (Color){8, 9, 12, 230});
     const char *title = "SETTINGS";
-    DrawText(title, (sw - MeasureText(title, 36)) / 2, 48, 36, (Color){255, 175, 90, 255});
+    int title_sz = 36;
+    int tw = MeasureText(title, title_sz);
+    int title_x = (sw - tw) / 2;
+    DrawText(title, title_x + 1, 49, title_sz, Fade(BLACK, 0.40f));
+    DrawText(title, title_x, 48, title_sz, (Color){255, 175, 90, 255});
+    DrawRectangle(title_x, 48 + title_sz + 4, tw, 2, Fade((Color){255, 160, 70, 255}, 0.45f + 0.25f * pulse));
 
     char lines[MD_SET_ROW_COUNT][64];
     snprintf(lines[0], 64, "Master volume    %.0f%%", s->vol_master * 100.0f);
@@ -235,10 +264,30 @@ void md_settings_ui_draw(const MdGame *game)
         snprintf(lines[11], 64, "Round timer      %.0fs", s->time_limit_sec);
     }
 
+    const int base_y = 118;
+    const int row_pitch = 26;
+    const int section_gap = 28;
+    const Color ember = (Color){255, 160, 70, 230};
+    const Color merc = (Color){110, 200, 220, 220};
+    const Color stone = (Color){170, 160, 148, 220};
+
+    md_settings_draw_section(sw, base_y - 22, "AUDIO", ember);
+    md_settings_draw_section(sw, md_settings_row_y(MD_SET_ROW_SHAKE, base_y, row_pitch, section_gap) - 22,
+                             "DISPLAY", stone);
+    md_settings_draw_section(sw, md_settings_row_y(MD_SET_ROW_BESTOF, base_y, row_pitch, section_gap) - 22,
+                             "MATCH", merc);
+
     for (int i = 0; i < MD_SET_ROW_COUNT; ++i) {
         bool sel = (i == s_cursor);
         Color c = sel ? (Color){255, 185, 90, 255} : (Color){180, 170, 160, 220};
-        DrawText(lines[i], sw / 2 - 160, 110 + i * 28, 20, c);
+        int y = md_settings_row_y(i, base_y, row_pitch, section_gap);
+        int lx = sw / 2 - 160;
+        if (sel) {
+            DrawRectangle(lx - 18, y + 2, 4, 16, Fade(ember, 0.80f + 0.20f * pulse));
+            DrawRectangle(lx - 10, y - 2, MeasureText(lines[i], 20) + 20, 24,
+                          Fade((Color){36, 24, 14, 255}, 0.40f));
+        }
+        DrawText(lines[i], lx, y, 20, c);
     }
     DrawText("Up/Down select · Left/Right adjust · Esc back",
              (sw - MeasureText("Up/Down select · Left/Right adjust · Esc back", 16)) / 2, sh - 40, 16,

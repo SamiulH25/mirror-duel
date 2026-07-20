@@ -11,6 +11,7 @@
 #include "render/weapon_select.h"
 #include "render/arena_select.h"
 #include "arena/arena_def.h"
+#include "audio/audio.h"
 #include "core/mastery.h"
 #include "core/profile.h"
 #include "facet/facet.h"
@@ -382,13 +383,18 @@ void md_render_fighter_ex(const MdFighter *f, int awakening_stage, float plating
 
 static void md_render_draw_pips(int x, int y, int filled, int total, Color on, Color off)
 {
-    const int r = 5;
-    const int gap = 16;
+    const int r = 6;
+    const int gap = 20;
     for (int i = 0; i < total; i++) {
         int px = x + i * gap;
-        Color c = (i < filled) ? on : off;
+        bool lit = (i < filled);
+        Color c = lit ? on : off;
+        DrawCircle(px, y, (float)(r + 2), Fade(on, lit ? 0.28f : 0.10f));
         DrawCircle(px, y, (float)r, c);
-        DrawCircleLines(px, y, (float)(r + 1), Fade(on, 0.35f));
+        DrawCircleLines(px, y, (float)(r + 1), Fade(on, lit ? 0.70f : 0.40f));
+        if (lit) {
+            DrawCircle(px - 1, y - 1, 2.0f, Fade(WHITE, 0.35f));
+        }
     }
 }
 
@@ -398,34 +404,35 @@ static void md_render_hud(const MdGame *game)
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
 
-    DrawText("MIRROR DUEL", 24, 18, 24, (Color){230, 222, 210, 245});
+    DrawText("MIRROR DUEL", 24, 16, 22, (Color){230, 222, 210, 245});
 
     /* Round pips — first to fight->rounds_to_win. */
     int rounds = fight->rounds_to_win > 0 ? fight->rounds_to_win : MD_ROUNDS_TO_WIN_DEFAULT;
     char first_to[32];
     snprintf(first_to, sizeof(first_to), "FIRST TO %d", rounds);
-    DrawText(first_to, 24, 48, 16, (Color){170, 158, 145, 220});
+    DrawText(first_to, 24, 44, 15, (Color){185, 172, 158, 230});
 
-    /* Pit name — small diegetic corner whisper during the bout. */
+    /* Pit name — readable corner label during the bout. */
     {
         const char *pit = md_arena_name(md_arena_clamp_id(fight->arena_id));
-        int pw = MeasureText(pit, 14);
-        DrawText(pit, sw - 24 - pw, 48, 14, (Color){140, 132, 122, 175});
+        int pw = MeasureText(pit, 16);
+        DrawText(pit, sw - 24 - pw, 44, 16, (Color){175, 165, 150, 220});
         /* Trial name — quieter second line; no loud badge. */
         if (fight->trial_active && fight->trial_id >= 0 && fight->trial_id < MD_TRIAL_COUNT) {
             const char *tn = md_trial_name((MdTrialId)fight->trial_id);
             int tnw = MeasureText(tn, 13);
-            DrawText(tn, sw - 24 - tnw, 66, 13, (Color){150, 128, 105, 155});
+            DrawText(tn, sw - 24 - tnw, 64, 13, (Color){160, 140, 115, 175});
         }
     }
 
-    Color ember_on = (Color){255, 130, 55, 240};
-    Color ember_off = (Color){50, 36, 30, 180};
-    Color merc_on = (Color){80, 210, 230, 240};
-    Color merc_off = (Color){30, 40, 46, 180};
+    Color ember_on = (Color){255, 140, 55, 245};
+    Color ember_off = (Color){42, 30, 24, 200};
+    Color merc_on = (Color){70, 220, 240, 245};
+    Color merc_off = (Color){24, 34, 40, 200};
 
-    md_render_draw_pips(24, 78, fight->player_wins, rounds, ember_on, ember_off);
-    md_render_draw_pips(sw - 24 - (rounds - 1) * 16, 78, fight->rival_wins, rounds, merc_on, merc_off);
+    md_render_draw_pips(24, 74, fight->player_wins, rounds, ember_on, ember_off);
+    md_render_draw_pips(sw - 24 - (rounds - 1) * 20, 74, fight->rival_wins, rounds, merc_on,
+                        merc_off);
 
     /* Center round timer when enabled in Settings. */
     if (fight->round_time_limit > 0.01f) {
@@ -507,21 +514,34 @@ static void md_render_hud(const MdGame *game)
         b_pct = 1.0f;
     }
 
-    const int bar_w = 200;
-    const int bar_h = 8;
+    const int bar_w = 220;
+    const int bar_h = 11;
     int left_x = 24;
     int right_x = sw - 24 - bar_w;
-    int y = 98;
+    int y = 96;
 
-    DrawRectangle(left_x, y, bar_w, bar_h, (Color){40, 36, 34, 200});
-    DrawRectangle(left_x, y, (int)(bar_w * a_pct), bar_h, (Color){255, 120, 50, 235});
+    /* Ember HP — warm fill against cool-dark track. */
+    DrawRectangle(left_x - 1, y - 1, bar_w + 2, bar_h + 2, (Color){28, 22, 18, 220});
+    DrawRectangle(left_x, y, bar_w, bar_h, (Color){36, 28, 24, 230});
+    DrawRectangle(left_x, y, (int)(bar_w * a_pct), bar_h, (Color){255, 115, 42, 245});
+    if (a_pct > 0.02f) {
+        DrawRectangle(left_x, y, (int)(bar_w * a_pct), 3, Fade((Color){255, 200, 120, 255}, 0.55f));
+    }
+    DrawRectangleLines(left_x, y, bar_w, bar_h, (Color){90, 55, 35, 200});
     /* Ember Legend title — diegetic stage name, not a meter. */
     const char *legend_label = md_legend_name((MdLegendStage)fight->player_legend);
-    DrawText(legend_label, left_x, y + 12, 16, (Color){255, 150, 80, 230});
+    DrawText(legend_label, left_x, y + 14, 16, (Color){255, 155, 75, 235});
 
-    DrawRectangle(right_x, y, bar_w, bar_h, (Color){34, 40, 44, 200});
+    /* Mercury HP — cool fill against warm-dark track; drains from the right. */
+    DrawRectangle(right_x - 1, y - 1, bar_w + 2, bar_h + 2, (Color){16, 24, 28, 220});
+    DrawRectangle(right_x, y, bar_w, bar_h, (Color){22, 32, 38, 230});
     DrawRectangle(right_x + (int)(bar_w * (1.0f - b_pct)), y, (int)(bar_w * b_pct), bar_h,
-                  (Color){80, 210, 230, 235});
+                  (Color){55, 210, 235, 245});
+    if (b_pct > 0.02f) {
+        int bx = right_x + (int)(bar_w * (1.0f - b_pct));
+        DrawRectangle(bx, y, (int)(bar_w * b_pct), 3, Fade((Color){180, 240, 255, 255}, 0.45f));
+    }
+    DrawRectangleLines(right_x, y, bar_w, bar_h, (Color){40, 80, 95, 200});
     /* Facet duel reads as labeled memory (e.g. THE RUSH) — not awakening chrome. */
     char facet_title[40];
     facet_title[0] = '\0';
@@ -533,8 +553,8 @@ static void md_render_hud(const MdGame *game)
     const char *rival_label =
         (facet_title[0] != '\0') ? facet_title : md_awakening_title(fight->rival_awakening);
     int tw = MeasureText(rival_label, 16);
-    DrawText(rival_label, right_x + bar_w - tw, y + 12, 16,
-             (facet_title[0] != '\0') ? (Color){150, 225, 240, 240} : (Color){120, 220, 235, 230});
+    DrawText(rival_label, right_x + bar_w - tw, y + 14, 16,
+             (facet_title[0] != '\0') ? (Color){150, 225, 240, 240} : (Color){110, 225, 240, 235});
 
     /* Memory / Past Self chip near rival — diegetic, no ML jargon on facets. */
     bool frozen_hud = fight->frozen_rival || md_rival_is_frozen();
@@ -618,60 +638,107 @@ static void md_render_hud(const MdGame *game)
         meter = MD_FINISHER_METER_MAX;
     }
     float meter_pct = meter / MD_FINISHER_METER_MAX;
-    const int meter_w = 200;
-    const int meter_h = 10;
-    int meter_y = y + 74;
-    DrawText("FINISHER", left_x, meter_y, 16, (Color){210, 200, 185, 230});
-    DrawRectangle(left_x, meter_y + 20, meter_w, meter_h, (Color){36, 32, 30, 210});
-    Color meter_fill = (meter_pct >= 1.0f) ? (Color){255, 200, 90, 245} : (Color){255, 130, 55, 230};
+    const int meter_w = 220;
+    const int meter_h = 12;
+    int meter_y = y + 76;
+    DrawText("FINISHER", left_x, meter_y, 15, (Color){200, 190, 175, 220});
+    DrawRectangle(left_x - 1, meter_y + 19, meter_w + 2, meter_h + 2, (Color){28, 22, 18, 220});
+    DrawRectangle(left_x, meter_y + 20, meter_w, meter_h, (Color){32, 28, 26, 230});
+    Color meter_fill = (meter_pct >= 1.0f) ? (Color){255, 200, 90, 245} : (Color){255, 125, 50, 235};
     if (meter_pct >= 1.0f) {
         float pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 7.0f));
-        meter_fill = (Color){255, (unsigned char)(180.0f + 60.0f * pulse),
-                             (unsigned char)(70.0f + 50.0f * pulse), 255};
-        DrawRectangle(left_x - 3, meter_y + 17, meter_w + 6, meter_h + 6,
-                      Fade((Color){255, 190, 80, 255}, 0.18f * pulse));
-        DrawText("READY", left_x + meter_w - MeasureText("READY", 16), meter_y, 16,
-                 Fade((Color){255, 210, 120, 255}, 0.65f + 0.35f * pulse));
+        meter_fill = (Color){255, (unsigned char)(185.0f + 55.0f * pulse),
+                             (unsigned char)(75.0f + 55.0f * pulse), 255};
+        DrawRectangle(left_x - 5, meter_y + 15, meter_w + 10, meter_h + 10,
+                      Fade((Color){255, 190, 80, 255}, 0.22f * pulse));
+        DrawRectangleLinesEx(
+            (Rectangle){(float)(left_x - 3), (float)(meter_y + 17), (float)(meter_w + 6),
+                        (float)(meter_h + 6)},
+            1.5f, Fade((Color){255, 210, 120, 255}, 0.55f + 0.40f * pulse));
+        const char *ready = "READY";
+        int rsz = 18;
+        int rw = MeasureText(ready, rsz);
+        int rx = left_x + meter_w - rw;
+        DrawRectangle(rx - 8, meter_y - 2, rw + 16, rsz + 4,
+                      Fade((Color){40, 24, 12, 255}, 0.70f + 0.20f * pulse));
+        DrawText(ready, rx, meter_y, rsz,
+                 Fade((Color){255, 220, 130, 255}, 0.75f + 0.25f * pulse));
     }
     DrawRectangle(left_x, meter_y + 20, (int)(meter_w * meter_pct), meter_h, meter_fill);
+    if (meter_pct > 0.02f) {
+        DrawRectangle(left_x, meter_y + 20, (int)(meter_w * meter_pct), 3,
+                      Fade((Color){255, 220, 160, 255}, meter_pct >= 1.0f ? 0.65f : 0.40f));
+    }
     DrawRectangleLines(left_x, meter_y + 20, meter_w, meter_h,
-                       (meter_pct >= 1.0f) ? (Color){255, 200, 110, 240} : (Color){90, 70, 50, 220});
+                       (meter_pct >= 1.0f) ? (Color){255, 205, 115, 245}
+                                           : (Color){95, 70, 48, 220});
 
+    static bool s_victory_sting_played = false;
+    if (!(fight->match_over || game->scene == MD_SCENE_MATCH_OVER)) {
+        s_victory_sting_played = false;
+    }
     if (fight->match_over || game->scene == MD_SCENE_MATCH_OVER) {
+        /* Victory sting once per results card appearance. */
+        if (!s_victory_sting_played) {
+            s_victory_sting_played = true;
+            md_audio_play(MD_SFX_VICTORY);
+        }
+
         float pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 2.2f));
         const int cy = sh / 2;
         const bool practice = fight->practice_mode;
         const bool past_ok = !practice && md_rival_has_snapshot();
+        const bool player_won = !practice && fight->match_winner == MD_FIGHTER_PLAYER;
+        const bool rival_won = !practice && fight->match_winner == MD_FIGHTER_RIVAL;
 
         /* Dim the arena under a heavy curtain — taller band for the results card. */
-        DrawRectangle(0, 0, sw, sh, (Color){4, 5, 8, 160});
-        DrawRectangle(0, cy - 168, sw, 360, (Color){10, 10, 14, 210});
-        DrawRectangle(0, cy - 168, sw, 3, Fade(ember_on, 0.55f * pulse));
-        DrawRectangle(0, cy + 189, sw, 3, Fade(merc_on, 0.45f * pulse));
+        DrawRectangle(0, 0, sw, sh, (Color){4, 5, 8, 168});
+        DrawRectangle(0, cy - 188, sw, 400, (Color){10, 10, 14, 220});
+        Color top_edge = player_won ? ember_on : (rival_won ? merc_on : ember_on);
+        Color bot_edge = rival_won ? merc_on : (player_won ? ember_on : merc_on);
+        DrawRectangle(0, cy - 188, sw, 4, Fade(top_edge, 0.60f * pulse));
+        DrawRectangle(0, cy + 208, sw, 4, Fade(bot_edge, 0.50f * pulse));
 
         const char *eyebrow = practice ? "PRACTICE" : "MATCH OVER";
-        int ew = MeasureText(eyebrow, 22);
-        DrawText(eyebrow, (sw - ew) / 2, cy - 148, 22, (Color){160, 152, 140, 220});
+        Color eyebrow_c = (Color){165, 156, 145, 225};
+        if (player_won) {
+            eyebrow = "VICTORY";
+            eyebrow_c = Fade((Color){255, 175, 90, 255}, 0.85f + 0.15f * pulse);
+        } else if (rival_won) {
+            eyebrow = "DEFEAT";
+            eyebrow_c = Fade((Color){110, 200, 220, 255}, 0.85f + 0.15f * pulse);
+        }
+        int ew = MeasureText(eyebrow, 20);
+        DrawText(eyebrow, (sw - ew) / 2, cy - 168, 20, eyebrow_c);
 
         const char *headline = "DRAW";
         const char *sub = "Neither held the rift";
-        Color wc = (Color){190, 180, 170, 230};
+        Color wc = (Color){200, 190, 178, 235};
         if (practice) {
             headline = "PRACTICE COMPLETE";
             sub = "No scars · the chronicle sleeps";
-            wc = (Color){210, 200, 185, 240};
-        } else if (fight->match_winner == MD_FIGHTER_PLAYER) {
+            wc = (Color){215, 205, 190, 245};
+        } else if (player_won) {
             headline = "EMBER WINS";
             sub = "The rift remembers your fire";
-            wc = ember_on;
-        } else if (fight->match_winner == MD_FIGHTER_RIVAL) {
+            wc = (Color){255, 150, 60, 255};
+        } else if (rival_won) {
             headline = "MERCURY WINS";
             sub = "The mirror claimed this bout";
-            wc = merc_on;
+            wc = (Color){70, 215, 235, 255};
         }
-        int hw = MeasureText(headline, 42);
-        DrawText(headline, (sw - hw) / 2 + 2, cy - 112, 42, Fade(BLACK, 0.50f));
-        DrawText(headline, (sw - hw) / 2, cy - 114, 42, wc);
+        int hsz = practice ? 44 : 56;
+        int hw = MeasureText(headline, hsz);
+        DrawText(headline, (sw - hw) / 2 + 2, cy - 132, hsz, Fade(BLACK, 0.55f));
+        DrawText(headline, (sw - hw) / 2, cy - 134, hsz, wc);
+        /* Soft glow wash behind the result. */
+        if (!practice) {
+            Color wash = player_won ? (Color){255, 120, 40, 255}
+                                    : (rival_won ? (Color){40, 160, 190, 255}
+                                                 : (Color){140, 130, 120, 255});
+            DrawRectangle((sw - hw) / 2 - 24, cy - 140, hw + 48, hsz + 16,
+                          Fade(wash, 0.08f + 0.04f * pulse));
+        }
         /* Crystallize: tiny mercury glyph flash above the result card. */
         if (game->match_over.crystallize_glyph > 0.01f) {
             float life = game->match_over.crystallize_glyph;
@@ -683,11 +750,11 @@ static void md_render_hud(const MdGame *game)
                 fade *= life / 0.55f;
             }
             float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 5.5f));
-            md_render_draw_mercury_glyph_2d(sw / 2, cy - 152, 1.15f + 0.15f * breath,
+            md_render_draw_mercury_glyph_2d(sw / 2, cy - 172, 1.15f + 0.15f * breath,
                                             fade * (0.55f + 0.40f * breath));
         }
         int swt = MeasureText(sub, 18);
-        DrawText(sub, (sw - swt) / 2, cy - 66, 18, (Color){200, 190, 175, 230});
+        DrawText(sub, (sw - swt) / 2, cy - 70, 18, (Color){205, 195, 180, 235});
 
         /* Legend · Awakening — diegetic titles, not XP chrome. */
         const char *leg = md_legend_name((MdLegendStage)fight->player_legend);
@@ -697,11 +764,11 @@ static void md_render_hud(const MdGame *game)
         int dot_w = MeasureText(dot, 20);
         int awk_w = MeasureText(awk, 20);
         int face_x = (sw - (leg_w + dot_w + awk_w)) / 2;
-        DrawText(leg, face_x, cy - 36, 20, Fade(ember_on, 0.90f));
-        DrawText(dot, face_x + leg_w, cy - 36, 20, (Color){140, 135, 128, 200});
-        DrawText(awk, face_x + leg_w + dot_w, cy - 36, 20, Fade(merc_on, 0.90f));
+        DrawText(leg, face_x, cy - 40, 20, Fade(ember_on, 0.92f));
+        DrawText(dot, face_x + leg_w, cy - 40, 20, (Color){140, 135, 128, 200});
+        DrawText(awk, face_x + leg_w + dot_w, cy - 40, 20, Fade(merc_on, 0.92f));
 
-        /* Arms named — ember left, mercury right. */
+        /* Arms named — ember left, mercury right, with a clear divider. */
         MdWeaponId pw = fight->selected_weapon;
         MdWeaponId rw = fight->rival_weapon;
         if ((int)a->weapon >= 0 && (int)a->weapon < MD_WEAPON_COUNT) {
@@ -712,29 +779,33 @@ static void md_render_hud(const MdGame *game)
         }
         const char *pn = md_hud_weapon_name(pw);
         const char *rn = md_hud_weapon_name(rw);
-        char arms[128];
-        snprintf(arms, sizeof(arms), "%s   vs   %s", pn, rn);
-        int arms_w = MeasureText(arms, 18);
+        const char *vs = "  —  ";
+        int asz = 20;
+        int pn_w = MeasureText(pn, asz);
+        int vs_w = MeasureText(vs, asz);
+        int rn_w = MeasureText(rn, asz);
+        int arms_w = pn_w + vs_w + rn_w;
         int arms_x = (sw - arms_w) / 2;
-        DrawText(pn, arms_x, cy - 8, 18, (Color){255, 165, 90, 240});
-        int vs_w = MeasureText("   vs   ", 18);
-        int pn_w = MeasureText(pn, 18);
-        DrawText("   vs   ", arms_x + pn_w, cy - 8, 18, (Color){140, 135, 128, 200});
-        DrawText(rn, arms_x + pn_w + vs_w, cy - 8, 18, (Color){110, 215, 230, 240});
+        int arms_y = cy - 8;
+        DrawRectangle(arms_x - 16, arms_y - 4, arms_w + 32, asz + 10, (Color){14, 14, 18, 180});
+        DrawRectangle(arms_x - 16, arms_y - 4, 3, asz + 10, Fade(ember_on, 0.75f));
+        DrawRectangle(arms_x + arms_w + 13, arms_y - 4, 3, asz + 10, Fade(merc_on, 0.75f));
+        DrawText(pn, arms_x, arms_y, asz, (Color){255, 170, 90, 250});
+        DrawText(vs, arms_x + pn_w, arms_y, asz, (Color){130, 125, 118, 210});
+        DrawText(rn, arms_x + pn_w + vs_w, arms_y, asz, (Color){100, 220, 235, 250});
 
         /* Round pips — ember left, mercury right, centered. */
-        int pip_gap = 16;
+        int pip_gap = 20;
         int pip_span = (rounds > 1) ? (rounds - 1) * pip_gap : 0;
-        int mid_gap = 36;
+        int mid_gap = 44;
         int total_span = pip_span * 2 + mid_gap;
         int pip_left = (sw - total_span) / 2;
-        md_render_draw_pips(pip_left, cy + 28, fight->player_wins, rounds, ember_on, ember_off);
-        md_render_draw_pips(pip_left + pip_span + mid_gap, cy + 28, fight->rival_wins, rounds,
+        md_render_draw_pips(pip_left, cy + 32, fight->player_wins, rounds, ember_on, ember_off);
+        md_render_draw_pips(pip_left + pip_span + mid_gap, cy + 32, fight->rival_wins, rounds,
                             merc_on, merc_off);
-        DrawText("—", (sw - MeasureText("—", 16)) / 2, cy + 20, 16,
-                 (Color){110, 105, 98, 180});
+        DrawText("·", (sw - MeasureText("·", 18)) / 2, cy + 22, 18, (Color){120, 115, 108, 190});
 
-        /* Results actions — Rematch focused by default (match_over.cursor). */
+        /* Results actions — Rematch stays visually primary (size + ember weight). */
         static const char *acts[MD_MATCH_OVER_COUNT] = {
             "Rematch", "Swap arms", "Past Self", "Change arm", "Rift Hub", "Next Facet"
         };
@@ -749,19 +820,25 @@ static void md_render_hud(const MdGame *game)
                 i != MD_MATCH_OVER_REMATCH && i != MD_MATCH_OVER_HUB) {
                 disabled = true;
             }
+            bool is_rematch = (i == MD_MATCH_OVER_REMATCH);
             Color c;
             if (disabled) {
                 c = (Color){70, 72, 76, 160};
             } else if (sel) {
-                c = Fade((Color){255, 185, 90, 255}, 0.85f + 0.15f * pulse);
+                c = Fade((Color){255, 190, 95, 255}, 0.88f + 0.12f * pulse);
+            } else if (is_rematch) {
+                c = (Color){220, 175, 120, 230};
             } else {
-                c = (Color){170, 165, 158, 210};
+                c = (Color){165, 160, 152, 205};
             }
-            int size = (sel && !disabled) ? 22 : 18;
+            int size = (sel && !disabled) ? 24 : (is_rematch && !disabled ? 20 : 18);
             int aw = MeasureText(acts[i], size);
-            int ay = cy + 52 + i * 26;
+            int ay = cy + 56 + i * 28;
             if (sel && !disabled) {
-                DrawRectangle((sw - aw) / 2 - 16, ay + 4, 4, size - 6, Fade(ember_on, 0.8f));
+                DrawRectangle((sw - aw) / 2 - 18, ay + 2, 5, size - 2,
+                              Fade(ember_on, 0.85f + 0.15f * pulse));
+                DrawRectangle((sw - aw) / 2 - 10, ay - 2, aw + 20, size + 6,
+                              Fade((Color){40, 24, 12, 255}, 0.35f));
             }
             DrawText(acts[i], (sw - aw) / 2, ay, size, c);
         }
@@ -787,6 +864,8 @@ static void md_render_hud(const MdGame *game)
             DrawText(msg, (sw - mw) / 2 + 2, sh / 2 - 28, size, Fade(BLACK, 0.55f));
             DrawText(msg, (sw - mw) / 2, sh / 2 - 30, size, banner);
         }
+    } else {
+        s_victory_sting_played = false;
     }
 
     /* Compact corner legend during live combat only (not match-over). */

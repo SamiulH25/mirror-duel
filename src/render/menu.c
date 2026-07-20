@@ -4,6 +4,7 @@
 #include "core/game.h"
 #include "core/profile.h"
 #include "core/settings.h"
+#include "core/version.h"
 #include "facet/facet.h"
 #include "fight/fight.h"
 #include "fight/input.h"
@@ -30,6 +31,52 @@ static const Color kMercury = {80, 210, 230, 255};
 static const Color kMercurySoft = {140, 220, 235, 255};
 static const Color kStone = {170, 165, 158, 255};
 static const Color kStoneDim = {110, 108, 104, 255};
+
+/* Ceremonial splash — hold the seal, then settle into Hub. */
+static const float kBootSpan = 2.85f;
+static const float kBootRise = 0.55f;
+static const float kBootFadeOut = 0.55f;
+static const float kHubEnterSpan = 0.55f;
+
+static Texture2D s_boot_seal;
+static bool s_boot_seal_ok = false;
+
+static void md_menu_unload_boot_seal(void)
+{
+    if (s_boot_seal_ok) {
+        UnloadTexture(s_boot_seal);
+        s_boot_seal = (Texture2D){0};
+        s_boot_seal_ok = false;
+    }
+}
+
+/* Fail soft — splash still works without the seal. */
+static void md_menu_try_load_boot_seal(void)
+{
+    md_menu_unload_boot_seal();
+    char beside[512];
+    const char *app_dir = GetApplicationDirectory();
+    const char *paths[3];
+    int count = 0;
+    paths[count++] = "assets/icon.png";
+    if (app_dir != NULL && app_dir[0] != '\0') {
+        snprintf(beside, sizeof(beside), "%sassets/icon.png", app_dir);
+        paths[count++] = beside;
+    }
+    paths[count++] = "icon.png";
+    for (int i = 0; i < count; ++i) {
+        if (!FileExists(paths[i])) {
+            continue;
+        }
+        Texture2D tex = LoadTexture(paths[i]);
+        if (tex.id > 0) {
+            s_boot_seal = tex;
+            s_boot_seal_ok = true;
+            return;
+        }
+    }
+}
+
 static float md_menu_boot_alpha(float boot_timer, float boot_span)
 {
     if (boot_span < 0.05f) {
@@ -39,14 +86,14 @@ static float md_menu_boot_alpha(float boot_timer, float boot_span)
     if (elapsed < 0.0f) {
         elapsed = 0.0f;
     }
-    /* Rise quickly, hold, soft settle into hub. */
-    float rise = elapsed / 0.45f;
+    /* Rise, hold the brand, soft settle into hub. */
+    float rise = elapsed / kBootRise;
     if (rise > 1.0f) {
         rise = 1.0f;
     }
     float fade_out = 1.0f;
-    if (boot_timer < 0.35f) {
-        fade_out = boot_timer / 0.35f;
+    if (boot_timer < kBootFadeOut) {
+        fade_out = boot_timer / kBootFadeOut;
         if (fade_out < 0.0f) {
             fade_out = 0.0f;
         }
@@ -71,10 +118,12 @@ static void md_menu_draw_brand_split(int cx, int y, int size, float alpha)
 
     Color ember = Fade(kEmberHot, alpha);
     Color merc = Fade(kMercurySoft, alpha);
-    Color glow_e = Fade(kEmber, alpha * 0.35f);
-    Color glow_m = Fade(kMercury, alpha * 0.30f);
+    Color glow_e = Fade(kEmber, alpha * 0.42f);
+    Color glow_m = Fade(kMercury, alpha * 0.38f);
 
-    /* Soft ember / mercury bloom behind the wordmark */
+    /* Ember / mercury bloom — dual offset for a heavier seal on the wordmark */
+    DrawText(left, x - 3, y + 3, size, Fade(kEmber, alpha * 0.22f));
+    DrawText(right, x + lw + 3, y + 3, size, Fade(kMercury, alpha * 0.20f));
     DrawText(left, x - 2, y + 2, size, glow_e);
     DrawText(right, x + lw + 2, y + 2, size, glow_m);
     DrawText(left, x, y, size, ember);
@@ -82,10 +131,10 @@ static void md_menu_draw_brand_split(int cx, int y, int size, float alpha)
 
     /* Thin rift rule under the brand */
     int rule_y = y + size + 10;
-    int rule_w = total + 24;
+    int rule_w = total + 28;
     int rule_x = cx - rule_w / 2;
-    DrawRectangle(rule_x, rule_y, rule_w / 2, 2, Fade(kEmber, alpha * 0.55f));
-    DrawRectangle(rule_x + rule_w / 2, rule_y, rule_w / 2, 2, Fade(kMercury, alpha * 0.50f));
+    DrawRectangle(rule_x, rule_y, rule_w / 2, 2, Fade(kEmber, alpha * 0.62f));
+    DrawRectangle(rule_x + rule_w / 2, rule_y, rule_w / 2, 2, Fade(kMercury, alpha * 0.58f));
 }
 
 static void md_menu_draw_soft_veil(int sw, int sh, unsigned char alpha)
@@ -95,22 +144,50 @@ static void md_menu_draw_soft_veil(int sw, int sh, unsigned char alpha)
         return;
     }
     Color edge = {4, 5, 8, alpha};
-    int band = sh / 6;
-    if (band < 56) {
-        band = 56;
+    int band = sh / 5;
+    if (band < 64) {
+        band = 64;
     }
     DrawRectangle(0, 0, sw, band, edge);
     DrawRectangle(0, sh - band, sw, band, edge);
-    int side = sw / 10;
-    if (side < 36) {
-        side = 36;
+    int side = sw / 9;
+    if (side < 40) {
+        side = 40;
     }
     DrawRectangle(0, 0, side, sh, edge);
     DrawRectangle(sw - side, 0, side, sh, edge);
 
+    /* Soft corner vignette — denser than the band alone */
+    unsigned char v = (unsigned char)(alpha / 2 + 18);
+    if (v > 8) {
+        int corner = (sw < sh ? sw : sh) / 5;
+        if (corner < 80) {
+            corner = 80;
+        }
+        DrawRectangle(0, 0, corner, corner, (Color){3, 4, 7, v});
+        DrawRectangle(sw - corner, 0, corner, corner, (Color){3, 4, 7, v});
+        DrawRectangle(0, sh - corner, corner, corner, (Color){3, 4, 7, v});
+        DrawRectangle(sw - corner, sh - corner, corner, corner, (Color){3, 4, 7, v});
+    }
+
     /* Bottom CTA reading strip — translucent, leaves mid-frame open for twins */
     int strip_h = sh / 3;
-    DrawRectangle(0, sh - strip_h, sw, strip_h, (Color){6, 7, 10, (unsigned char)(alpha / 2 + 20)});
+    DrawRectangle(0, sh - strip_h, sw, strip_h, (Color){6, 7, 10, (unsigned char)(alpha / 2 + 24)});
+}
+
+/* Boot-only soft radial falloff — keeps the seal centered in darkness. */
+static void md_menu_draw_boot_vignette(int sw, int sh, float alpha)
+{
+    if (alpha <= 0.02f) {
+        return;
+    }
+    unsigned char a = (unsigned char)(55.0f + 70.0f * alpha);
+    int band = sh / 4;
+    DrawRectangle(0, 0, sw, band, (Color){2, 3, 5, a});
+    DrawRectangle(0, sh - band, sw, band, (Color){2, 3, 5, a});
+    int side = sw / 6;
+    DrawRectangle(0, 0, side, sh, (Color){2, 3, 5, (unsigned char)(a * 3 / 4)});
+    DrawRectangle(sw - side, 0, side, sh, (Color){2, 3, 5, (unsigned char)(a * 3 / 4)});
 }
 
 /* Tiny mercury diamond under the brand — mute-test memory when facets exist. */
@@ -304,6 +381,7 @@ void md_menu_init(MdGame *game)
     game->menu.cursor = MD_MENU_DUEL;
     game->menu.shatter_confirm = false;
     game->menu.boot_timer = 0.0f;
+    game->menu.hub_enter = 1.0f; /* instant Hub when not arriving from splash */
     game->fight.rival_awakening = md_rival_awakening();
     game->fight.player_legend = (int)md_profile_legend(&game->profile);
     md_profile_maybe_whisper(game);
@@ -317,7 +395,9 @@ void md_menu_begin_boot(MdGame *game)
     }
     md_menu_init(game);
     game->scene = MD_SCENE_BOOT;
-    game->menu.boot_timer = 1.6f;
+    game->menu.boot_timer = kBootSpan;
+    game->menu.hub_enter = 0.0f;
+    md_menu_try_load_boot_seal();
 }
 
 void md_menu_update(MdGame *game)
@@ -327,12 +407,32 @@ void md_menu_update(MdGame *game)
     }
 
     if (game->scene == MD_SCENE_BOOT) {
+        /* Brand peak after rise completes — fire sting once per boot. */
+        static bool s_splash_sting_played = false;
+        float elapsed = kBootSpan - game->menu.boot_timer;
+        if (game->menu.boot_timer > kBootSpan - 0.05f) {
+            s_splash_sting_played = false;
+        }
+        if (!s_splash_sting_played && elapsed >= kBootRise) {
+            s_splash_sting_played = true;
+            md_audio_play(MD_SFX_SPLASH);
+        }
         game->menu.boot_timer -= GetFrameTime();
         if (game->menu.boot_timer <= 0.0f || md_input_menu_confirm() || IsKeyPressed(KEY_ESCAPE)) {
             game->menu.boot_timer = 0.0f;
+            game->menu.hub_enter = 0.0f; /* soft fade into Hub */
+            md_menu_unload_boot_seal();
             game->scene = MD_SCENE_MENU;
         }
         return;
+    }
+
+    /* Presence fade when Hub arrives from boot (or Credits replay). */
+    if (game->menu.hub_enter < 1.0f) {
+        game->menu.hub_enter += GetFrameTime() / kHubEnterSpan;
+        if (game->menu.hub_enter > 1.0f) {
+            game->menu.hub_enter = 1.0f;
+        }
     }
 
     if (game->menu.whisper_timer > 0.0f) {
@@ -563,38 +663,74 @@ void md_menu_draw(const MdGame *game)
     float t = (float)GetTime();
 
     if (game->scene == MD_SCENE_BOOT) {
-        const float boot_span = 1.6f;
-        float a = md_menu_boot_alpha(game->menu.boot_timer, boot_span);
-        /* Light veil only — rift already fills the frame. */
-        md_menu_draw_soft_veil(sw, sh, (unsigned char)(40.0f + 50.0f * a));
-        int brand_size = (sw > 1400) ? 72 : 56;
-        md_menu_draw_brand_split(cx, sh / 2 - brand_size / 2 - 8, brand_size, a);
-        float pulse = 0.45f + 0.55f * (0.5f + 0.5f * sinf(t * 2.2f));
+        float a = md_menu_boot_alpha(game->menu.boot_timer, kBootSpan);
+        md_menu_draw_soft_veil(sw, sh, (unsigned char)(48.0f + 55.0f * a));
+        md_menu_draw_boot_vignette(sw, sh, a);
+
+        int brand_size = (sw > 1400) ? 80 : 64;
+        int brand_y = sh / 2 - brand_size / 2 - 36;
+        md_menu_draw_brand_split(cx, brand_y, brand_size, a);
+
+        /* Seal under the wordmark — small, ceremonial. */
+        int below = brand_y + brand_size + 18;
+        if (s_boot_seal_ok && a > 0.05f) {
+            float seal_px = (sw > 1400) ? 72.0f : 56.0f;
+            float scale = seal_px / (float)(s_boot_seal.width > 0 ? s_boot_seal.width : 1);
+            float dw = (float)s_boot_seal.width * scale;
+            float dh = (float)s_boot_seal.height * scale;
+            Rectangle src = {0, 0, (float)s_boot_seal.width, (float)s_boot_seal.height};
+            Rectangle dst = {(float)cx - dw * 0.5f, (float)below, dw, dh};
+            DrawTexturePro(s_boot_seal, src, dst, (Vector2){0, 0}, 0.0f,
+                           Fade(WHITE, a * 0.92f));
+            below += (int)dh + 14;
+        } else {
+            below += 10;
+        }
+
+        float pulse = 0.50f + 0.50f * (0.5f + 0.5f * sinf(t * 1.8f));
         const char *tag = "OBSIDIAN RIFT";
-        int tw = MeasureText(tag, 16);
-        DrawText(tag, (sw - tw) / 2, sh / 2 + brand_size / 2 + 28, 16,
-                 Fade((Color){150, 155, 160, 255}, a * 0.55f * pulse));
+        int tw = MeasureText(tag, 18);
+        DrawText(tag, (sw - tw) / 2, below, 18,
+                 Fade((Color){155, 160, 165, 255}, a * 0.62f * pulse));
+
+        char ver[72];
+        snprintf(ver, sizeof(ver), "v%s  ·  %s", MD_VERSION_STRING, MD_VERSION_CODENAME);
+        int vw = MeasureText(ver, 14);
+        DrawText(ver, (sw - vw) / 2, below + 26, 14,
+                 Fade(kMercurySoft, a * 0.42f * (0.75f + 0.25f * pulse)));
         return;
     }
 
+    /* Hub presence — ease in after boot. */
+    float he = game->menu.hub_enter;
+    if (he < 0.0f) {
+        he = 0.0f;
+    }
+    if (he > 1.0f) {
+        he = 1.0f;
+    }
+    float hub_a = he * he * (3.0f - 2.0f * he); /* smoothstep */
+
     /* Shatter scar: darker hub veil (obsidian, not purple). */
-    unsigned char veil = game->profile.shatter_scar ? (unsigned char)92 : (unsigned char)55;
+    unsigned char veil = game->profile.shatter_scar ? (unsigned char)108 : (unsigned char)72;
+    veil = (unsigned char)((float)veil * (0.55f + 0.45f * hub_a));
     md_menu_draw_soft_veil(sw, sh, veil);
     if (game->profile.shatter_scar) {
-        DrawRectangle(0, sh / 5, sw, (sh * 3) / 5, (Color){3, 4, 7, 38});
+        DrawRectangle(0, sh / 5, sw, (sh * 3) / 5, (Color){3, 4, 7, (unsigned char)(42.0f * hub_a)});
     }
 
-    /* Brand — hero signal, nothing louder */
+    /* Brand — breathing hero signal */
+    float brand_breath = 0.88f + 0.12f * (0.5f + 0.5f * sinf(t * 1.35f));
     int brand_size = (sw > 1400) ? 64 : 52;
     int brand_y = (int)(sh * 0.07f);
     if (brand_y < 36) {
         brand_y = 36;
     }
-    md_menu_draw_brand_split(cx, brand_y, brand_size, 1.0f);
+    md_menu_draw_brand_split(cx, brand_y, brand_size, hub_a * brand_breath);
 
     /* Facets owned: mercury glyph under the brand rule (not a text wall). */
     if (md_facet_any_owned(&game->facets)) {
-        md_menu_draw_memory_glyph(cx, brand_y + brand_size + 18, 1.0f, t);
+        md_menu_draw_memory_glyph(cx, brand_y + brand_size + 18, hub_a, t);
     }
 
     /* Chronicle under brand */
@@ -605,7 +741,7 @@ void md_menu_draw(const MdGame *game)
         chron_y += 16;
     }
     int cw = MeasureText(chronicle, 18);
-    DrawText(chronicle, (sw - cw) / 2, chron_y, 18, Fade(kStone, 0.88f));
+    DrawText(chronicle, (sw - cw) / 2, chron_y, 18, Fade(kStone, 0.88f * hub_a));
 
     /* Portrait Wall — owned facets as mercury masks along the left edge (no stats grid). */
     md_menu_draw_portrait_wall(game, sw, sh, t);
@@ -625,16 +761,16 @@ void md_menu_draw(const MdGame *game)
         float breath = 0.70f + 0.30f * (0.5f + 0.5f * sinf(t * 1.8f));
         int ww = MeasureText(game->menu.whisper, 20);
         DrawText(game->menu.whisper, (sw - ww) / 2, chron_y + 28, 20,
-                 Fade(kMercurySoft, fade * breath));
+                 Fade(kMercurySoft, fade * breath * hub_a));
     }
 
-    /* Soft first-boot tutorial invite — gone once tutorial_done. */
+    /* Soft first-run hint — one line near the menu, never blocks. */
     if (!game->profile.tutorial_done) {
         float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.7f));
-        const char *tip = "New to the rift?  DUEL starts a short tutorial  ·  wait for tips, or skip in stare";
+        const char *tip = "New to the rift?  DUEL opens a short lesson  ·  Esc in stare skips";
         int tip_w = MeasureText(tip, 16);
         int tip_y = chron_y + ((game->menu.whisper_timer > 0.0f) ? 56 : 30);
-        DrawText(tip, (sw - tip_w) / 2, tip_y, 16, Fade(kEmber, 0.55f + 0.35f * breath));
+        DrawText(tip, (sw - tip_w) / 2, tip_y, 16, Fade(kEmber, (0.50f + 0.35f * breath) * hub_a));
     }
 
     /* Menu stack — bottom-anchored so rows clear the mid-frame twins. */
@@ -685,40 +821,41 @@ void md_menu_draw(const MdGame *game)
 
         Color c;
         if (disabled) {
-            c = (Color){70, 72, 76, 160};
+            c = Fade((Color){70, 72, 76, 160}, hub_a);
         } else if (i == MD_MENU_FACE_FACET && facet_invite) {
             /* Subtle ember glow on invite row only — never auto-starts a fight. */
             float glow = facet_fresh ? (0.40f + 0.30f * cta_pulse) : (0.22f + 0.14f * cta_pulse);
             if (sel) {
                 glow = facet_fresh ? (0.55f + 0.35f * cta_pulse) : (0.38f + 0.22f * cta_pulse);
             }
-            DrawText(label, x - 1, y + 1, size, Fade(kEmber, glow * 0.55f));
+            DrawText(label, x - 1, y + 1, size, Fade(kEmber, glow * 0.55f * hub_a));
             if (sel) {
-                DrawRectangle(x - 14, y + size / 2 - 1, 6, 3, Fade(kEmber, 0.55f + 0.25f * cta_pulse));
+                DrawRectangle(x - 14, y + size / 2 - 1, 6, 3,
+                              Fade(kEmber, (0.55f + 0.25f * cta_pulse) * hub_a));
             }
-            c = Fade(facet_fresh ? kEmberHot : kEmber, 0.72f + glow * 0.35f);
+            c = Fade(facet_fresh ? kEmberHot : kEmber, (0.72f + glow * 0.35f) * hub_a);
             if (sel && md_facet_owned_count(&game->facets) > 1) {
                 const char *hint = "< >";
                 int hw = MeasureText(hint, 14);
-                DrawText(hint, x + lw + 10, y + (size - 14) / 2, 14, Fade(kStoneDim, 0.65f));
+                DrawText(hint, x + lw + 10, y + (size - 14) / 2, 14, Fade(kStoneDim, 0.65f * hub_a));
                 (void)hw;
             }
         } else if (i == MD_MENU_SHATTER && game->menu.shatter_confirm) {
-            c = (Color){255, 120, 95, 255};
+            c = Fade((Color){255, 120, 95, 255}, hub_a);
         } else if (primary) {
             float glow = sel ? (0.75f + 0.25f * cta_pulse) : (0.55f + 0.20f * cta_pulse);
-            c = Fade(kEmberHot, glow);
+            c = Fade(kEmberHot, glow * hub_a);
             if (sel) {
                 /* Ember halo behind DUEL */
-                DrawText(label, x - 1, y + 1, size, Fade(kEmber, 0.35f + 0.25f * cta_pulse));
+                DrawText(label, x - 1, y + 1, size, Fade(kEmber, (0.35f + 0.25f * cta_pulse) * hub_a));
                 DrawRectangle(x - 18, y + size + 6, lw + 36, 2,
-                              Fade(kEmber, 0.40f + 0.35f * cta_pulse));
+                              Fade(kEmber, (0.40f + 0.35f * cta_pulse) * hub_a));
             }
         } else if (sel) {
-            c = Fade(kStone, 0.95f);
-            DrawRectangle(x - 14, y + size / 2 - 1, 6, 3, Fade(kMercury, 0.70f));
+            c = Fade(kStone, 0.95f * hub_a);
+            DrawRectangle(x - 14, y + size / 2 - 1, 6, 3, Fade(kMercury, 0.70f * hub_a));
         } else {
-            c = Fade(kStoneDim, 0.75f);
+            c = Fade(kStoneDim, 0.75f * hub_a);
         }
 
         DrawText(label, x, y, size, c);

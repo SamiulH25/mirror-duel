@@ -17,6 +17,9 @@ typedef enum MdSfxId {
     MD_SFX_UI_CONFIRM,
     MD_SFX_UI_MOVE,
     MD_SFX_REFORM,
+    MD_SFX_VICTORY,
+    MD_SFX_SPLASH,
+    MD_SFX_CRYSTALLIZE,
     MD_SFX_COUNT
 } MdSfxId;
 
@@ -30,6 +33,9 @@ bool md_audio_is_muted(void);
 
 /* Soft loop bed while fighting (volume 0..1 request; scaled by settings). */
 void md_audio_set_bed(float volume);
+
+/* Quieter hub ambience when not in a duel (mutually exclusive with fight bed). */
+void md_audio_set_hub_bed(bool active);
 
 /* P8: apply MdSettings volume channels (master/sfx/bed/ui). */
 void md_audio_apply_volumes(const MdSettings *s);

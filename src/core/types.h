@@ -310,6 +310,7 @@ typedef struct MdMenuState {
     int cursor;              /* MdMenuEntry */
     bool shatter_confirm;    /* second press required for Shatter */
     float boot_timer;        /* splash countdown when arriving from BOOT */
+    float hub_enter;         /* 0→1 soft fade when Hub arrives from boot */
     float whisper_timer;     /* one-shot hub whisper display */
     char whisper[96];
 } MdMenuState;

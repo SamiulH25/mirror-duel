@@ -45,18 +45,18 @@ Outputs land under `dist/` (gitignored).
 **Linux (native):**
 ```bash
 make
-mkdir -p dist/linux/assets
-cp mirror_duel dist/linux/ && strip dist/linux/mirror_duel
-cp assets/icon.png dist/linux/assets/
+./scripts/package_dist.sh
+# → dist/linux/mirror_duel + assets/ + Mirror Duel.zip
 ```
 
 **Windows x86_64 (cross-compile):** needs a portable llvm-mingw under `third_party/toolchains/` (also gitignored), then:
 ```bash
 ./scripts/build_windows.sh
-# → dist/windows/MirrorDuel.exe (+ runtime DLLs + assets/icon)
+./scripts/package_dist.sh
+# → dist/windows/MirrorDuel.exe (+ runtime DLLs + assets/icon + Mirror Duel.zip)
 ```
 
-App icon lives in `assets/` (`icon.png` for the window, `icon.ico` embedded in the Windows exe).
+App icon lives in `assets/` (`icon.png` for the window, `icon.ico` embedded in the Windows exe). Run packages from their `dist/` folder so `assets/` stays beside the binary.
 
 ## Controls
 

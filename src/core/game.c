@@ -241,6 +241,7 @@ void md_game_fixed_update(MdGame *game, float dt)
 
         md_fight_update(&game->fight, dt, &game->camera);
         md_trial_tick(game, dt);
+        md_audio_set_hub_bed(false);
         float bed = 0.12f * game->settings.vol_bed;
         md_audio_set_bed(bed);
 
@@ -303,6 +304,7 @@ void md_game_fixed_update(MdGame *game, float dt)
                                  md_facet_archetype_whisper(born));
                         game->menu.whisper_timer = 5.0f;
                         game->match_over.crystallize_glyph = 2.6f;
+                        md_audio_play(MD_SFX_CRYSTALLIZE);
                         if (game->facets.first_crack && !game->profile.remembers_first_crack) {
                             game->profile.remembers_first_crack = true;
                             md_profile_save(&game->profile);
@@ -320,9 +322,15 @@ void md_game_fixed_update(MdGame *game, float dt)
             game->fight.rival_awakening = md_rival_awakening();
             game->scene = MD_SCENE_MATCH_OVER;
             md_audio_set_bed(0.0f);
+            md_audio_set_hub_bed(false);
         }
-    } else {
+    } else if (game->scene == MD_SCENE_PAUSE || game->scene == MD_SCENE_MATCH_OVER) {
         md_audio_set_bed(0.0f);
+        md_audio_set_hub_bed(false);
+    } else {
+        /* Hub / menus / selects — soft ambience, no fight tension. */
+        md_audio_set_bed(0.0f);
+        md_audio_set_hub_bed(true);
     }
 
     game->tick += 1;

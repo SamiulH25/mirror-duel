@@ -119,29 +119,52 @@ void md_pause_draw(const MdGame *game)
     }
 
     if (game->pause.show_moves) {
-        DrawRectangle(sw / 2 - 220, sh / 2 - 140, 440, 280, (Color){10, 11, 14, 245});
-        DrawRectangleLinesEx((Rectangle){(float)(sw / 2 - 220), (float)(sh / 2 - 140), 440, 280}, 1.5f,
-                             kEmber);
-        DrawText("MOVES", sw / 2 - MeasureText("MOVES", 28) / 2, sh / 2 - 120, 28, kEmberHot);
+        const int panel_w = 480;
+        const int panel_h = 320;
+        const int px = sw / 2 - panel_w / 2;
+        const int py = sh / 2 - panel_h / 2;
+        DrawRectangle(px, py, panel_w, panel_h, (Color){10, 11, 14, 250});
+        DrawRectangleLinesEx((Rectangle){(float)px, (float)py, (float)panel_w, (float)panel_h}, 2.0f,
+                             Fade(kEmber, 0.85f));
+        DrawRectangle(px, py, panel_w, 3, Fade(kEmberHot, 0.55f + 0.30f * pulse));
+
+        DrawText("MOVES", sw / 2 - MeasureText("MOVES", 26) / 2, py + 18, 26, kEmberHot);
+
         const MdFighter *pf = &game->fight.fighters[MD_FIGHTER_PLAYER];
-        const char *wname = "Weapon";
-        /* Keep self-contained — names mirrored from kits. */
         static const char *wn[4] = {"Ember Blades", "Rift Glaive", "Cinder Bow", "Mercury Shield"};
-        static const char *hints[4] = {
-            "Light slash · Heavy cross · Finisher spiral",
-            "Light thrust · Heavy sweep · Finisher vault",
-            "Light shot · Hold heavy charge · Finisher rain",
-            "Light bash · Heavy stab · Strong block · Finisher blast",
+        /* Per-move blurbs — one line each for scanability. */
+        static const char *moves[4][4] = {
+            {"Light — slash", "Heavy — cross cut", "Finisher — spiral", NULL},
+            {"Light — thrust", "Heavy — sweep", "Finisher — vault", NULL},
+            {"Light — shot", "Heavy — hold to charge", "Finisher — rain", NULL},
+            {"Light — bash", "Heavy — stab", "Block — strong guard", "Finisher — blast"},
         };
         int wi = (int)pf->weapon;
         if (wi < 0 || wi >= 4) {
             wi = 0;
         }
-        wname = wn[wi];
-        DrawText(wname, sw / 2 - MeasureText(wname, 22) / 2, sh / 2 - 70, 22, kTitle);
-        DrawText(hints[wi], sw / 2 - MeasureText(hints[wi], 16) / 2, sh / 2 - 30, 16, kMuted);
-        DrawText("Esc closes moves", sw / 2 - MeasureText("Esc closes moves", 16) / 2, sh / 2 + 100, 16,
-                 Fade(kMuted, 0.9f));
+        const char *wname = wn[wi];
+        int wn_sz = 24;
+        int wn_w = MeasureText(wname, wn_sz);
+        int wn_x = (sw - wn_w) / 2;
+        int wn_y = py + 56;
+        DrawRectangle(wn_x - 14, wn_y - 4, wn_w + 28, wn_sz + 10, (Color){22, 18, 14, 230});
+        DrawRectangle(wn_x - 14, wn_y - 4, 3, wn_sz + 10, Fade(kEmber, 0.80f));
+        DrawText(wname, wn_x, wn_y, wn_sz, kTitle);
+
+        int line_y = py + 108;
+        for (int m = 0; m < 4; ++m) {
+            const char *blurb = moves[wi][m];
+            if (blurb == NULL) {
+                break;
+            }
+            int bw = MeasureText(blurb, 18);
+            DrawText(blurb, (sw - bw) / 2, line_y, 18, (Color){195, 185, 170, 235});
+            line_y += 32;
+        }
+
+        DrawText("Esc closes moves", sw / 2 - MeasureText("Esc closes moves", 15) / 2, py + panel_h - 36,
+                 15, Fade(kMuted, 0.90f));
     }
 
     const char *hint = "Esc · Back  resume";
