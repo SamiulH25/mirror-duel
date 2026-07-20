@@ -1,0 +1,601 @@
+#include "fight/fight.h"
+
+#include "fight/combat.h"
+#include "fight/aim.h"
+#include "fight/input.h"
+#include "weapons/weapons.h"
+
+#include "raymath.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* --- Movement / dash tuning ---------------------------------------------- */
+static const float MD_FIGHTER_RADIUS = 0.6f;
+static const float MD_FIGHTER_HP = 100.0f;
+static const float MD_MAX_SPEED = 8.0f;
+static const float MD_ACCEL = 48.0f;
+static const float MD_FRICTION = 28.0f;
+static const float MD_DASH_SPEED = 22.0f;
+static const float MD_DASH_DURATION = 0.2f;
+static const float MD_DASH_COOLDOWN = 0.7f;
+static const float MD_RING_OUT_MARGIN = 0.35f;
+static const float MD_MOVE_EPS = 0.01f;
+static const float MD_FACING_TURN_RATE = 14.0f;
+static const float MD_ROUND_END_DELAY = 1.5f;
+static const float MD_LOCKED_ACCEL_SCALE = 0.0f;
+static const float MD_BOW_CHARGE_MOVE_MUL = 0.35f;
+
+/* Rival AI ranges */
+static const float MD_AI_LIGHT_RANGE = 2.0f;
+static const float MD_AI_HEAVY_RANGE = 3.2f;
+static const float MD_AI_BLOCK_RANGE = 2.6f;
+static const float MD_AI_BOW_IDEAL_MIN = 5.0f;
+static const float MD_AI_BOW_IDEAL_MAX = 8.0f;
+static const float MD_AI_SHIELD_BASH_RANGE = 1.8f;
+
+static float md_approach_angle(float current, float target, float max_delta)
+{
+    float diff = target - current;
+    while (diff > PI) {
+        diff -= 2.0f * PI;
+    }
+    while (diff < -PI) {
+        diff += 2.0f * PI;
+    }
+    if (diff > max_delta) {
+        diff = max_delta;
+    } else if (diff < -max_delta) {
+        diff = -max_delta;
+    }
+    return current + diff;
+}
+
+static bool md_fighter_attacking(const MdFighter *f)
+{
+    return f->attack.phase != MD_PHASE_NONE && f->attack.phase != MD_PHASE_CHARGE;
+}
+
+static bool md_fighter_action_locked(const MdFighter *f)
+{
+    if (f->hit_stun > 0.0f || f->block_stun > 0.0f) {
+        return true;
+    }
+    /* Charge allows slowed movement; other attack phases lock steer. */
+    return md_fighter_attacking(f);
+}
+
+static void md_fighter_reset(MdFighter *f, MdFighterId id, Vector3 position, float facing_yaw,
+                             bool ember_team)
+{
+    memset(f, 0, sizeof(*f));
+    f->id = id;
+    f->position = position;
+    f->velocity = (Vector3){0.0f, 0.0f, 0.0f};
+    f->facing_yaw = facing_yaw;
+    f->radius = MD_FIGHTER_RADIUS;
+    f->hp = MD_FIGHTER_HP;
+    f->hp_max = MD_FIGHTER_HP;
+    f->move_speed_mul = 1.0f;
+    f->dash_speed_mul = 1.0f;
+    f->block_strength = 1.0f;
+    f->finisher_meter = 0.0f;
+    f->dash_cooldown = 0.0f;
+    f->dash_timer = 0.0f;
+    f->hit_stun = 0.0f;
+    f->block_stun = 0.0f;
+    f->blocking = false;
+    f->on_arena = true;
+    f->ember_team = ember_team;
+    memset(&f->attack, 0, sizeof(f->attack));
+}
+
+void md_fight_reset_round(MdFightState *fight)
+{
+    int player_wins = fight->player_wins;
+    int rival_wins = fight->rival_wins;
+    bool match_over = fight->match_over;
+    int match_winner = fight->match_winner;
+    MdWeaponId selected = fight->selected_weapon;
+
+    md_fighter_reset(&fight->fighters[MD_FIGHTER_PLAYER], MD_FIGHTER_PLAYER,
+                     (Vector3){-5.0f, 0.0f, 0.0f}, 0.0f, true);
+    md_fighter_reset(&fight->fighters[MD_FIGHTER_RIVAL], MD_FIGHTER_RIVAL,
+                     (Vector3){5.0f, 0.0f, 0.0f}, PI, false);
+
+    fight->selected_weapon = selected;
+    md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_PLAYER], selected);
+    md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_RIVAL], selected);
+
+    fight->arena_radius = MD_ARENA_RADIUS;
+    fight->round_over = false;
+    fight->ring_out_fighter = -1;
+    fight->ko_fighter = -1;
+    fight->round_winner = -1;
+    fight->hitstop_timer = 0.0f;
+    fight->camera_shake = 0.0f;
+    fight->round_end_timer = 0.0f;
+    fight->vfx_count = 0;
+    memset(fight->vfx, 0, sizeof(fight->vfx));
+    memset(fight->projectiles, 0, sizeof(fight->projectiles));
+
+    fight->player_wins = player_wins;
+    fight->rival_wins = rival_wins;
+    fight->match_over = match_over;
+    fight->match_winner = match_winner;
+}
+
+void md_fight_reset_match(MdFightState *fight)
+{
+    fight->player_wins = 0;
+    fight->rival_wins = 0;
+    fight->match_over = false;
+    fight->match_winner = -1;
+    md_fight_reset_round(fight);
+}
+
+void md_fight_init(MdFightState *fight)
+{
+    memset(fight, 0, sizeof(*fight));
+    fight->selected_weapon = MD_WEAPON_EMBER_BLADES;
+    md_fight_reset_match(fight);
+}
+
+MdIntent md_intent_idle(void)
+{
+    MdIntent intent;
+    memset(&intent, 0, sizeof(intent));
+    return intent;
+}
+
+void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *intent, float dt)
+{
+    Vector2 move = intent->move;
+    float move_len = Vector2Length(move);
+    if (move_len > 1.0f) {
+        move = Vector2Scale(move, 1.0f / move_len);
+        move_len = 1.0f;
+    }
+
+    bool locked = md_fighter_action_locked(f);
+    bool charging = (f->attack.phase == MD_PHASE_CHARGE);
+
+    /* Block while held and not attacking / in hitstun. */
+    if (!locked && !charging && intent->block) {
+        f->blocking = true;
+    } else if (f->attack.phase == MD_PHASE_NONE && f->hit_stun <= 0.0f) {
+        f->blocking = intent->block && f->block_stun <= 0.0f;
+    } else {
+        f->blocking = false;
+    }
+
+    /* Attacks / dash cannot start while locked, charging, or blocking. */
+    if (!locked && !charging && !f->blocking) {
+        if (intent->finisher) {
+            md_combat_try_start_attack(fight, f, MD_ATK_FINISHER);
+        } else if (intent->light) {
+            md_combat_try_start_attack(fight, f, MD_ATK_LIGHT);
+        } else if (intent->heavy) {
+            md_combat_try_start_attack(fight, f, MD_ATK_HEAVY);
+        }
+    }
+
+    /* Bow charge release: signal via hit_landed before update_attack. */
+    if (f->attack.phase == MD_PHASE_CHARGE && !intent->heavy_held) {
+        f->attack.hit_landed = true;
+    }
+
+    locked = md_fighter_action_locked(f);
+    charging = (f->attack.phase == MD_PHASE_CHARGE);
+
+    float move_mul = f->move_speed_mul;
+    if (move_mul < 0.05f) {
+        move_mul = 1.0f;
+    }
+    if (charging) {
+        move_mul *= MD_BOW_CHARGE_MOVE_MUL;
+    }
+    float dash_mul = f->dash_speed_mul;
+    if (dash_mul < 0.05f) {
+        dash_mul = 1.0f;
+    }
+    float max_speed = MD_MAX_SPEED * move_mul;
+    float dash_speed = MD_DASH_SPEED * dash_mul;
+
+    /* Start dash if requested and available. */
+    if (!locked && !charging && intent->dash && f->dash_cooldown <= 0.0f && f->dash_timer <= 0.0f) {
+        Vector2 dash_dir;
+        if (move_len > MD_MOVE_EPS) {
+            dash_dir = move;
+        } else {
+            dash_dir.x = cosf(f->facing_yaw);
+            dash_dir.y = sinf(f->facing_yaw);
+        }
+        f->velocity.x = dash_dir.x * dash_speed;
+        f->velocity.y = 0.0f;
+        f->velocity.z = dash_dir.y * dash_speed;
+        f->dash_timer = MD_DASH_DURATION;
+        f->dash_cooldown = MD_DASH_COOLDOWN;
+        f->facing_yaw = atan2f(dash_dir.y, dash_dir.x);
+        f->blocking = false;
+    }
+
+    if (f->dash_timer > 0.0f) {
+        Vector2 dash_vel = {f->velocity.x, f->velocity.z};
+        float dash_len = Vector2Length(dash_vel);
+        if (dash_len > MD_MOVE_EPS) {
+            dash_vel = Vector2Scale(Vector2Normalize(dash_vel), dash_speed);
+            f->velocity.x = dash_vel.x;
+            f->velocity.z = dash_vel.y;
+        }
+        f->dash_timer -= dt;
+        if (f->dash_timer < 0.0f) {
+            f->dash_timer = 0.0f;
+        }
+    } else {
+        float accel = MD_ACCEL;
+        if (locked) {
+            accel *= MD_LOCKED_ACCEL_SCALE;
+            move_len = 0.0f;
+        }
+
+        if (move_len > MD_MOVE_EPS) {
+            Vector2 desired = Vector2Scale(move, max_speed);
+            Vector2 vel_xz = {f->velocity.x, f->velocity.z};
+            Vector2 delta = Vector2Subtract(desired, vel_xz);
+            float delta_len = Vector2Length(delta);
+            float max_step = accel * dt;
+            if (delta_len > max_step && delta_len > 0.0f) {
+                delta = Vector2Scale(delta, max_step / delta_len);
+            }
+            f->velocity.x += delta.x;
+            f->velocity.z += delta.y;
+
+            /* Player facing handled by aim module; rivals still turn with movement. */
+            if (f->id != MD_FIGHTER_PLAYER) {
+                float target_yaw = atan2f(move.y, move.x);
+                f->facing_yaw = md_approach_angle(f->facing_yaw, target_yaw, MD_FACING_TURN_RATE * dt);
+            }
+        } else {
+            Vector2 vel_xz = {f->velocity.x, f->velocity.z};
+            float speed = Vector2Length(vel_xz);
+            float friction_step = MD_FRICTION * dt;
+            if (locked) {
+                friction_step *= 1.35f;
+            }
+            if (speed <= friction_step) {
+                f->velocity.x = 0.0f;
+                f->velocity.z = 0.0f;
+            } else {
+                float scale = (speed - friction_step) / speed;
+                f->velocity.x *= scale;
+                f->velocity.z *= scale;
+            }
+        }
+    }
+
+    f->velocity.y = 0.0f;
+}
+
+static bool md_facing_toward(const MdFighter *from, const MdFighter *to)
+{
+    Vector2 to_other = {
+        to->position.x - from->position.x,
+        to->position.z - from->position.z
+    };
+    float dist = Vector2Length(to_other);
+    if (dist < MD_MOVE_EPS) {
+        return true;
+    }
+    to_other = Vector2Normalize(to_other);
+    Vector2 face = {cosf(from->facing_yaw), sinf(from->facing_yaw)};
+    return Vector2DotProduct(face, to_other) > 0.25f;
+}
+
+static MdIntent md_rival_combat_intent(const MdFightState *fight)
+{
+    const MdFighter *rival = &fight->fighters[MD_FIGHTER_RIVAL];
+    const MdFighter *player = &fight->fighters[MD_FIGHTER_PLAYER];
+    MdIntent intent = md_intent_idle();
+    MdWeaponId weapon = rival->weapon;
+
+    Vector2 to_player = {
+        player->position.x - rival->position.x,
+        player->position.z - rival->position.z
+    };
+    float dist = Vector2Length(to_player);
+    Vector2 away = {0.0f, 0.0f};
+    if (dist > MD_MOVE_EPS) {
+        intent.move = Vector2Normalize(to_player);
+        away = Vector2Scale(intent.move, -1.0f);
+    }
+
+    if (md_fighter_action_locked(rival) || rival->attack.phase == MD_PHASE_CHARGE) {
+        /* Keep aiming / continue charge hold. */
+        if (rival->attack.phase == MD_PHASE_CHARGE) {
+            intent.heavy_held = true;
+            if (dist < MD_AI_BOW_IDEAL_MIN && dist > MD_MOVE_EPS) {
+                intent.move = away;
+            }
+        }
+        return intent;
+    }
+
+    bool player_swinging_at_me =
+        player->attack.phase == MD_PHASE_ACTIVE &&
+        md_facing_toward(player, rival) &&
+        dist < MD_AI_BLOCK_RANGE;
+
+    int roll = rand() % 100;
+
+    /* Finisher when meter full and in a reasonable window. */
+    if (rival->finisher_meter >= MD_FINISHER_METER_MAX && roll < 12 && dist < 6.5f) {
+        intent.finisher = true;
+        return intent;
+    }
+
+    if (weapon == MD_WEAPON_CINDER_BOW) {
+        if (dist < MD_AI_BOW_IDEAL_MIN) {
+            intent.move = away;
+            if (roll < 35) {
+                intent.dash = true;
+            } else if (roll < 50) {
+                intent.light = true;
+            }
+        } else if (dist > MD_AI_BOW_IDEAL_MAX) {
+            /* Close the gap a bit, then shoot. */
+            if (roll < 40) {
+                intent.light = true;
+            } else if (roll < 48) {
+                intent.heavy = true;
+                intent.heavy_held = true;
+            }
+        } else {
+            /* Ideal band: prefer light shots, sometimes charge. */
+            intent.move = (roll < 40) ? away : intent.move;
+            if (roll < 32) {
+                intent.light = true;
+            } else if (roll < 42) {
+                intent.heavy = true;
+                intent.heavy_held = true;
+            } else if (roll < 48) {
+                intent.dash = true;
+                intent.move = away;
+            }
+        }
+        return intent;
+    }
+
+    if (weapon == MD_WEAPON_MERCURY_SHIELD) {
+        if (player_swinging_at_me && roll < 62) {
+            intent.block = true;
+            return intent;
+        }
+        if (player->attack.phase == MD_PHASE_STARTUP && dist < MD_AI_BLOCK_RANGE && roll < 40) {
+            intent.block = true;
+            return intent;
+        }
+        if (dist < MD_AI_SHIELD_BASH_RANGE) {
+            if (roll < 30) {
+                intent.light = true;
+            } else if (roll < 40) {
+                intent.heavy = true;
+            } else if (roll < 55) {
+                intent.block = true;
+            }
+        } else if (dist < MD_AI_HEAVY_RANGE) {
+            if (roll < 16) {
+                intent.heavy = true;
+            } else if (roll < 28) {
+                intent.light = true;
+            } else if (roll < 40) {
+                intent.block = true;
+            }
+        } else if (dist > 5.5f && roll < 8) {
+            intent.dash = true;
+        }
+        return intent;
+    }
+
+    /* Blades / glaive: range-based like M2 (glaive prefers slightly farther). */
+    float light_range = MD_AI_LIGHT_RANGE;
+    float heavy_range = MD_AI_HEAVY_RANGE;
+    if (weapon == MD_WEAPON_RIFT_GLAIVE) {
+        light_range = 3.0f;
+        heavy_range = 4.0f;
+    }
+
+    if (player_swinging_at_me && roll < 45) {
+        intent.block = true;
+        return intent;
+    }
+
+    if (dist < light_range) {
+        if (roll < 28) {
+            intent.light = true;
+        } else if (roll < 34) {
+            intent.block = true;
+        }
+    } else if (dist < heavy_range) {
+        if (roll < 14) {
+            intent.heavy = true;
+        } else if (roll < 22) {
+            intent.light = true;
+        }
+    } else if (dist > 5.5f && roll < 8) {
+        intent.dash = true;
+    }
+
+    return intent;
+}
+
+static void md_fight_push_slash_vfx(MdFightState *fight, const MdFighter *f, float strength)
+{
+    Vector3 dir = {cosf(f->facing_yaw), 0.0f, sinf(f->facing_yaw)};
+    float reach = f->attack.reach > 0.1f ? f->attack.reach : 1.8f;
+    Vector3 pos = {
+        f->position.x + dir.x * reach * 0.45f,
+        f->position.y + 1.0f,
+        f->position.z + dir.z * reach * 0.45f
+    };
+    md_combat_push_vfx(fight, MD_VFX_SLASH, pos, dir, strength, f->ember_team);
+}
+
+static void md_fight_award_round_if_needed(MdFightState *fight)
+{
+    if (fight->round_winner == (int)MD_FIGHTER_PLAYER) {
+        fight->player_wins += 1;
+        if (fight->player_wins >= MD_ROUNDS_TO_WIN) {
+            fight->match_over = true;
+            fight->match_winner = (int)MD_FIGHTER_PLAYER;
+            return;
+        }
+    } else if (fight->round_winner == (int)MD_FIGHTER_RIVAL) {
+        fight->rival_wins += 1;
+        if (fight->rival_wins >= MD_ROUNDS_TO_WIN) {
+            fight->match_over = true;
+            fight->match_winner = (int)MD_FIGHTER_RIVAL;
+            return;
+        }
+    }
+
+    md_fight_reset_round(fight);
+}
+
+static void md_fight_trigger_ring_out(MdFightState *fight, MdFighterId fallen)
+{
+    if (fight->round_over) {
+        return;
+    }
+    fight->round_over = true;
+    fight->ring_out_fighter = (int)fallen;
+    fight->round_winner = (int)(1 - fallen);
+    fight->round_end_timer = MD_ROUND_END_DELAY;
+}
+
+void md_fight_update(MdFightState *fight, float dt)
+{
+    /* Hitstop: pause sim, only age VFX. */
+    if (fight->hitstop_timer > 0.0f) {
+        fight->hitstop_timer -= dt;
+        if (fight->hitstop_timer < 0.0f) {
+            fight->hitstop_timer = 0.0f;
+        }
+        md_combat_update_vfx(fight, dt);
+        return;
+    }
+
+    if (fight->round_over) {
+        md_combat_update_vfx(fight, dt);
+        if (fight->match_over) {
+            return;
+        }
+        if (fight->round_end_timer > 0.0f) {
+            fight->round_end_timer -= dt;
+            if (fight->round_end_timer <= 0.0f) {
+                fight->round_end_timer = 0.0f;
+                md_fight_award_round_if_needed(fight);
+            }
+        }
+        return;
+    }
+
+    MdPlayerInput player_in = md_input_poll_player();
+    MdIntent intents[MD_MAX_FIGHTERS];
+    intents[MD_FIGHTER_PLAYER] = player_in.intent;
+    intents[MD_FIGHTER_RIVAL] = md_rival_combat_intent(fight);
+
+    MdFighter *player = &fight->fighters[MD_FIGHTER_PLAYER];
+    MdFighter *rival = &fight->fighters[MD_FIGHTER_RIVAL];
+
+  /* Keyboard-only aim assist before attacks. */
+    md_aim_update_facing(player, fight, &player_in, dt);
+    if (player_in.device == MD_INPUT_DEVICE_KEYBOARD) {
+        if (player_in.intent.finisher) {
+            md_aim_assist_on_attack(player, rival, MD_ATK_FINISHER);
+        } else if (player_in.intent.light) {
+            md_aim_assist_on_attack(player, rival, MD_ATK_LIGHT);
+        } else if (player_in.intent.heavy) {
+            md_aim_assist_on_attack(player, rival, MD_ATK_HEAVY);
+        }
+    }
+
+    /* Rival continuing a charge: keep heavy_held while AI wants it. */
+    if (fight->fighters[MD_FIGHTER_RIVAL].attack.phase == MD_PHASE_CHARGE) {
+        intents[MD_FIGHTER_RIVAL].heavy_held = true;
+        /* Occasionally release early. */
+        if ((rand() % 100) < 4) {
+            intents[MD_FIGHTER_RIVAL].heavy_held = false;
+        }
+    }
+
+    MdAttackPhase prev_phase[MD_MAX_FIGHTERS];
+    for (int i = 0; i < MD_MAX_FIGHTERS; ++i) {
+        prev_phase[i] = fight->fighters[i].attack.phase;
+    }
+
+    for (int i = 0; i < MD_MAX_FIGHTERS; ++i) {
+        MdFighter *f = &fight->fighters[i];
+        md_fight_apply_intent(fight, f, &intents[i], dt);
+
+        if (prev_phase[i] == MD_PHASE_NONE &&
+            (f->attack.phase == MD_PHASE_STARTUP || f->attack.phase == MD_PHASE_CHARGE)) {
+            float strength = (f->attack.kind == MD_ATK_HEAVY || f->attack.kind == MD_ATK_FINISHER)
+                                 ? 1.1f
+                                 : 0.75f;
+            if (!f->attack.is_projectile || f->attack.phase == MD_PHASE_STARTUP) {
+                md_fight_push_slash_vfx(fight, f, strength);
+            }
+        }
+
+        if (f->dash_cooldown > 0.0f) {
+            f->dash_cooldown -= dt;
+            if (f->dash_cooldown < 0.0f) {
+                f->dash_cooldown = 0.0f;
+            }
+        }
+
+        if (f->hit_stun > 0.0f) {
+            f->hit_stun -= dt;
+            if (f->hit_stun < 0.0f) {
+                f->hit_stun = 0.0f;
+            }
+        }
+        if (f->block_stun > 0.0f) {
+            f->block_stun -= dt;
+            if (f->block_stun < 0.0f) {
+                f->block_stun = 0.0f;
+            }
+        }
+
+        /* Update attacks before integrate so finisher lunge / charge release apply this tick. */
+        MdAttackPhase before = f->attack.phase;
+        md_combat_update_attack(fight, f, dt);
+        if (before == MD_PHASE_STARTUP && f->attack.phase == MD_PHASE_ACTIVE) {
+            float strength = (f->attack.kind == MD_ATK_HEAVY || f->attack.kind == MD_ATK_FINISHER)
+                                 ? 1.0f
+                                 : 0.7f;
+            md_fight_push_slash_vfx(fight, f, strength);
+        }
+
+        f->position.x += f->velocity.x * dt;
+        f->position.y = 0.0f;
+        f->position.z += f->velocity.z * dt;
+
+        float horiz = sqrtf(f->position.x * f->position.x + f->position.z * f->position.z);
+        float limit = fight->arena_radius - MD_RING_OUT_MARGIN;
+        if (horiz > limit) {
+            f->on_arena = false;
+            md_fight_trigger_ring_out(fight, f->id);
+            break;
+        }
+    }
+
+    if (!fight->round_over) {
+        md_combat_resolve_hits(fight);
+        md_combat_update_projectiles(fight, dt);
+    }
+
+    md_combat_update_vfx(fight, dt);
+}

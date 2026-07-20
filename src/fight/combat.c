@@ -1,0 +1,692 @@
+#include "fight/combat.h"
+#include "fight/aim.h"
+
+#include "weapons/weapons.h"
+
+#include "raymath.h"
+
+#include <math.h>
+#include <string.h>
+
+/* Declared in weapons.c — phase timing source of truth. */
+float md_weapon_phase_duration(MdWeaponId weapon, MdAttackKind kind, MdAttackPhase phase);
+
+static const float MD_BLOCK_DAMAGE_SCALE = 0.35f;
+static const float MD_GUARD_BREAK_BLOCK_SCALE = 0.70f; /* mercury heavy vs block */
+static const float MD_HITBOX_FORWARD = 0.65f;
+static const float MD_ROUND_END_DELAY = 1.5f;
+static const float MD_BOW_MAX_CHARGE = 0.85f;
+static const float MD_BOW_LIGHT_SPEED = 18.0f;
+static const float MD_BOW_HEAVY_SPEED_MIN = 20.0f;
+static const float MD_BOW_HEAVY_SPEED_MAX = 28.0f;
+static const float MD_BOW_PROJ_LIFE = 0.9f;
+static const float MD_BOW_PROJ_RADIUS = 0.25f;
+static const float MD_BLADES_FINISHER_LUNGE = 16.0f;
+static const float MD_GLAIVE_PULL_SPEED = 18.0f;
+static const float MD_LIGHT_BLOCK_STUN = 0.10f;
+static const float MD_HEAVY_BLOCK_STUN = 0.18f;
+static const float MD_FINISHER_BLOCK_STUN = 0.22f;
+
+static const float MD_VFX_SPARK_LIFE = 0.22f;
+static const float MD_VFX_SLASH_LIFE = 0.16f;
+static const float MD_VFX_BLOCK_LIFE = 0.20f;
+static const float MD_VFX_CLASH_LIFE = 0.18f;
+static const float MD_VFX_TRAIL_LIFE = 0.20f;
+static const float MD_VFX_FINISHER_LIFE = 0.45f;
+static const float MD_VFX_AOE_LIFE = 0.40f;
+
+static Vector3 md_attack_facing_dir(const MdFighter *f)
+{
+    return (Vector3){cosf(f->facing_yaw), 0.0f, sinf(f->facing_yaw)};
+}
+
+static Vector3 md_attack_hitbox_center(const MdFighter *f)
+{
+    Vector3 dir = md_attack_facing_dir(f);
+    float dist = f->attack.reach * MD_HITBOX_FORWARD;
+    return (Vector3){
+        f->position.x + dir.x * dist,
+        f->position.y + 0.9f,
+        f->position.z + dir.z * dist
+    };
+}
+
+static Vector3 md_aoe_center(const MdFighter *f)
+{
+    if (f->weapon == MD_WEAPON_CINDER_BOW) {
+        Vector3 dir = md_attack_facing_dir(f);
+        float dist = (f->attack.reach > 0.1f) ? f->attack.reach : 4.0f;
+        return (Vector3){
+            f->position.x + dir.x * dist,
+            f->position.y + 0.5f,
+            f->position.z + dir.z * dist
+        };
+    }
+    /* Mercury blast (and any self-centered AoE): centered on self. */
+    return (Vector3){f->position.x, f->position.y + 0.5f, f->position.z};
+}
+
+static Vector3 md_fighter_hurt_center(const MdFighter *f)
+{
+    return (Vector3){f->position.x, f->position.y + 0.9f, f->position.z};
+}
+
+static bool md_spheres_overlap(Vector3 a, float ra, Vector3 b, float rb)
+{
+    float dx = a.x - b.x;
+    float dy = a.y - b.y;
+    float dz = a.z - b.z;
+    float r = ra + rb;
+    return (dx * dx + dy * dy + dz * dz) <= (r * r);
+}
+
+static float md_xz_dist(Vector3 a, Vector3 b)
+{
+    float dx = a.x - b.x;
+    float dz = a.z - b.z;
+    return sqrtf(dx * dx + dz * dz);
+}
+
+static MdProjectile *md_combat_alloc_projectile(MdFightState *fight)
+{
+    for (int i = 0; i < MD_MAX_PROJECTILES; ++i) {
+        if (!fight->projectiles[i].alive) {
+            return &fight->projectiles[i];
+        }
+    }
+    return NULL;
+}
+
+static void md_combat_spawn_projectile(MdFightState *fight, MdFighter *f, float speed, bool heavy)
+{
+    MdProjectile *p = md_combat_alloc_projectile(fight);
+    if (p == NULL) {
+        return;
+    }
+
+    Vector3 dir = md_attack_facing_dir(f);
+    memset(p, 0, sizeof(*p));
+    p->alive = true;
+    p->position = (Vector3){
+        f->position.x + dir.x * 1.1f,
+        f->position.y + 1.05f,
+        f->position.z + dir.z * 1.1f
+    };
+    p->velocity = (Vector3){dir.x * speed, 0.0f, dir.z * speed};
+    p->radius = heavy ? (MD_BOW_PROJ_RADIUS + 0.08f) : MD_BOW_PROJ_RADIUS;
+    p->damage = f->attack.damage;
+    p->life = MD_BOW_PROJ_LIFE;
+    p->knockback = f->attack.knockback;
+    p->hit_stun = f->attack.hit_stun;
+    p->owner = (int)f->id;
+    p->ember = f->ember_team;
+    p->heavy = heavy;
+
+    md_combat_push_vfx(fight, MD_VFX_PROJECTILE_TRAIL, p->position, dir,
+                       heavy ? 1.0f : 0.65f, f->ember_team);
+}
+
+void md_combat_add_meter(MdFighter *f, float amount)
+{
+    if (f == NULL || amount <= 0.0f) {
+        return;
+    }
+    f->finisher_meter += amount;
+    if (f->finisher_meter > MD_FINISHER_METER_MAX) {
+        f->finisher_meter = MD_FINISHER_METER_MAX;
+    }
+}
+
+void md_combat_push_vfx(MdFightState *fight, MdVfxKind kind, Vector3 pos, Vector3 dir,
+                        float strength, bool ember)
+{
+    if (fight == NULL) {
+        return;
+    }
+
+    float life = MD_VFX_SPARK_LIFE;
+    switch (kind) {
+    case MD_VFX_SLASH:
+        life = MD_VFX_SLASH_LIFE;
+        break;
+    case MD_VFX_BLOCK_FLASH:
+        life = MD_VFX_BLOCK_LIFE;
+        break;
+    case MD_VFX_CLASH:
+        life = MD_VFX_CLASH_LIFE;
+        break;
+    case MD_VFX_PROJECTILE_TRAIL:
+        life = MD_VFX_TRAIL_LIFE;
+        break;
+    case MD_VFX_FINISHER:
+        life = MD_VFX_FINISHER_LIFE;
+        break;
+    case MD_VFX_AOE_RING:
+        life = MD_VFX_AOE_LIFE;
+        break;
+    case MD_VFX_SPARK:
+    default:
+        life = MD_VFX_SPARK_LIFE;
+        break;
+    }
+
+    MdVfxEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = kind;
+    ev.position = pos;
+    ev.direction = dir;
+    ev.life = life;
+    ev.strength = strength;
+    ev.ember = ember;
+
+    if (fight->vfx_count < MD_MAX_VFX) {
+        fight->vfx[fight->vfx_count++] = ev;
+        return;
+    }
+
+    int worst = 0;
+    for (int i = 1; i < MD_MAX_VFX; ++i) {
+        if (fight->vfx[i].life < fight->vfx[worst].life) {
+            worst = i;
+        }
+    }
+    fight->vfx[worst] = ev;
+}
+
+void md_combat_update_vfx(MdFightState *fight, float dt)
+{
+    if (fight == NULL || fight->vfx_count <= 0) {
+        return;
+    }
+
+    int write = 0;
+    for (int i = 0; i < fight->vfx_count; ++i) {
+        fight->vfx[i].life -= dt;
+        if (fight->vfx[i].life > 0.0f) {
+            if (write != i) {
+                fight->vfx[write] = fight->vfx[i];
+            }
+            write += 1;
+        }
+    }
+    fight->vfx_count = write;
+}
+
+bool md_combat_get_active_hitbox(const MdFighter *f, Vector3 *out_center, float *out_radius)
+{
+    if (f == NULL || f->attack.phase != MD_PHASE_ACTIVE || f->attack.kind == MD_ATK_NONE) {
+        return false;
+    }
+    if (f->attack.is_projectile) {
+        return false;
+    }
+    if (f->attack.is_aoe) {
+        if (out_center != NULL) {
+            *out_center = md_aoe_center(f);
+        }
+        if (out_radius != NULL) {
+            *out_radius = f->attack.aoe_radius;
+        }
+        return true;
+    }
+    if (out_center != NULL) {
+        *out_center = md_attack_hitbox_center(f);
+    }
+    if (out_radius != NULL) {
+        *out_radius = f->attack.hitbox_radius;
+    }
+    return true;
+}
+
+void md_combat_try_start_attack(MdFightState *fight, MdFighter *f, MdAttackKind kind)
+{
+    (void)fight;
+    if (f == NULL || kind == MD_ATK_NONE) {
+        return;
+    }
+    if (f->attack.phase != MD_PHASE_NONE) {
+        return;
+    }
+    if (f->hit_stun > 0.0f || f->block_stun > 0.0f) {
+        return;
+    }
+    if (f->blocking) {
+        return;
+    }
+
+    if (kind == MD_ATK_FINISHER) {
+        if (f->finisher_meter < MD_FINISHER_METER_MAX) {
+            return;
+        }
+    }
+
+    MdAttackState built;
+    if (!md_weapon_build_attack(f->weapon, kind, &built)) {
+        return;
+    }
+
+    if (kind == MD_ATK_FINISHER) {
+        f->finisher_meter = 0.0f;
+    }
+
+    f->attack = built;
+    f->attack.hit_landed = false;
+    f->blocking = false;
+
+    if (f->weapon == MD_WEAPON_CINDER_BOW && kind == MD_ATK_HEAVY) {
+        f->attack.phase = MD_PHASE_CHARGE;
+        f->attack.phase_timer = 0.0f; /* charge elapsed */
+        return;
+    }
+
+    f->attack.phase = MD_PHASE_STARTUP;
+    f->attack.phase_timer = md_weapon_phase_duration(f->weapon, kind, MD_PHASE_STARTUP);
+
+    if (kind == MD_ATK_FINISHER) {
+        Vector3 dir = md_attack_facing_dir(f);
+        Vector3 pos = {
+            f->position.x + dir.x * 1.2f,
+            f->position.y + 1.0f,
+            f->position.z + dir.z * 1.2f
+        };
+        if (fight != NULL) {
+            md_combat_push_vfx(fight, MD_VFX_FINISHER, pos, dir, 1.2f, f->ember_team);
+        }
+    }
+}
+
+static void md_combat_enter_active(MdFightState *fight, MdFighter *f)
+{
+    f->attack.phase = MD_PHASE_ACTIVE;
+    f->attack.phase_timer = md_weapon_phase_duration(f->weapon, f->attack.kind, MD_PHASE_ACTIVE);
+    f->attack.hit_landed = false;
+
+    if (f->attack.is_projectile) {
+        float speed = MD_BOW_LIGHT_SPEED;
+        bool heavy = (f->attack.kind == MD_ATK_HEAVY);
+        if (heavy) {
+            float t = f->attack.damage; /* already scaled on release */
+            float u = (t - 7.0f) / (20.0f - 7.0f);
+            if (u < 0.0f) {
+                u = 0.0f;
+            }
+            if (u > 1.0f) {
+                u = 1.0f;
+            }
+            speed = MD_BOW_HEAVY_SPEED_MIN + u * (MD_BOW_HEAVY_SPEED_MAX - MD_BOW_HEAVY_SPEED_MIN);
+        }
+        md_combat_spawn_projectile(fight, f, speed, heavy);
+        f->attack.hit_landed = true; /* melee resolve skips */
+    }
+
+    if (f->attack.is_aoe && fight != NULL) {
+        Vector3 center = md_aoe_center(f);
+        Vector3 dir = md_attack_facing_dir(f);
+        md_combat_push_vfx(fight, MD_VFX_AOE_RING, center, dir,
+                           f->attack.aoe_radius * 0.35f, f->ember_team);
+    }
+}
+
+static void md_combat_release_bow_charge(MdFightState *fight, MdFighter *f)
+{
+    float t = f->attack.phase_timer / MD_BOW_MAX_CHARGE;
+    if (t < 0.0f) {
+        t = 0.0f;
+    }
+    if (t > 1.0f) {
+        t = 1.0f;
+    }
+    f->attack.damage = 7.0f + t * (20.0f - 7.0f);
+    f->attack.knockback = 4.0f + t * 4.0f;
+    f->attack.hit_stun = 0.16f + t * 0.18f;
+    f->attack.hitstop = 0.06f + t * 0.06f;
+    f->attack.shake = 0.12f + t * 0.22f;
+    md_combat_enter_active(fight, f);
+}
+
+void md_combat_update_attack(MdFightState *fight, MdFighter *f, float dt)
+{
+    if (f == NULL || f->attack.phase == MD_PHASE_NONE) {
+        return;
+    }
+
+    /* Bow heavy charge: phase_timer = elapsed. Release when fight sets hit_landed
+     * (button up) or when charge hits MD_BOW_MAX_CHARGE. */
+    if (f->attack.phase == MD_PHASE_CHARGE) {
+        /* Blades-style lunge N/A. Charge tick is owned here; release signaled by hit_landed. */
+        if (f->attack.hit_landed) {
+            f->attack.hit_landed = false;
+            md_combat_release_bow_charge(fight, f);
+            return;
+        }
+        f->attack.phase_timer += dt;
+        if (f->attack.phase_timer >= MD_BOW_MAX_CHARGE) {
+            f->attack.phase_timer = MD_BOW_MAX_CHARGE;
+            md_combat_release_bow_charge(fight, f);
+        }
+        return;
+    }
+
+    /* Ember blades finisher: rush forward during startup. */
+    if (f->weapon == MD_WEAPON_EMBER_BLADES && f->attack.kind == MD_ATK_FINISHER &&
+        f->attack.phase == MD_PHASE_STARTUP) {
+        Vector3 dir = md_attack_facing_dir(f);
+        f->velocity.x = dir.x * MD_BLADES_FINISHER_LUNGE;
+        f->velocity.z = dir.z * MD_BLADES_FINISHER_LUNGE;
+    }
+
+    f->attack.phase_timer -= dt;
+    while (f->attack.phase_timer <= 0.0f && f->attack.phase != MD_PHASE_NONE &&
+           f->attack.phase != MD_PHASE_CHARGE) {
+        float leftover = -f->attack.phase_timer;
+
+        switch (f->attack.phase) {
+        case MD_PHASE_STARTUP:
+            md_combat_enter_active(fight, f);
+            break;
+        case MD_PHASE_ACTIVE:
+            f->attack.phase = MD_PHASE_RECOVERY;
+            f->attack.phase_timer =
+                md_weapon_phase_duration(f->weapon, f->attack.kind, MD_PHASE_RECOVERY);
+            break;
+        case MD_PHASE_RECOVERY:
+        default:
+            memset(&f->attack, 0, sizeof(f->attack));
+            return;
+        }
+
+        f->attack.phase_timer -= leftover;
+    }
+}
+
+static bool md_combat_is_guard_break(const MdFighter *attacker)
+{
+    return attacker->weapon == MD_WEAPON_MERCURY_SHIELD && attacker->attack.kind == MD_ATK_HEAVY;
+}
+
+static bool md_combat_is_pull_finisher(const MdFighter *attacker)
+{
+    return attacker->weapon == MD_WEAPON_RIFT_GLAIVE && attacker->attack.kind == MD_ATK_FINISHER;
+}
+
+static Vector3 md_combat_knockback_dir(const MdFighter *attacker, const MdFighter *defender)
+{
+    Vector3 dir = md_attack_facing_dir(attacker);
+
+    /* Glaive heavy: push sideways + slight toward arena edge (outward from origin). */
+    if (attacker->weapon == MD_WEAPON_RIFT_GLAIVE && attacker->attack.kind == MD_ATK_HEAVY) {
+        Vector3 outward = {defender->position.x, 0.0f, defender->position.z};
+        float olen = sqrtf(outward.x * outward.x + outward.z * outward.z);
+        if (olen > 0.15f) {
+            outward.x /= olen;
+            outward.z /= olen;
+        } else {
+            outward = dir;
+        }
+        /* Prefer a lateral component relative to facing. */
+        Vector3 side = {-dir.z, 0.0f, dir.x};
+        float side_dot = side.x * (defender->position.x - attacker->position.x) +
+                         side.z * (defender->position.z - attacker->position.z);
+        if (side_dot < 0.0f) {
+            side.x = -side.x;
+            side.z = -side.z;
+        }
+        dir.x = dir.x * 0.35f + side.x * 0.45f + outward.x * 0.35f;
+        dir.z = dir.z * 0.35f + side.z * 0.45f + outward.z * 0.35f;
+        float len = sqrtf(dir.x * dir.x + dir.z * dir.z);
+        if (len > 1e-4f) {
+            dir.x /= len;
+            dir.z /= len;
+        }
+    }
+
+    return dir;
+}
+
+static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker, MdFighter *defender,
+                                       float damage, float knockback, float hit_stun, float hitstop,
+                                       float shake, Vector3 dir, Vector3 contact, bool from_projectile)
+{
+    attacker->attack.hit_landed = true;
+
+    bool blocked = defender->blocking;
+    bool guard_break = !from_projectile && md_combat_is_guard_break(attacker);
+
+    if (blocked) {
+        float block_scale = MD_BLOCK_DAMAGE_SCALE;
+        if (defender->block_strength > 0.01f) {
+            block_scale = MD_BLOCK_DAMAGE_SCALE / defender->block_strength;
+        }
+        if (guard_break) {
+            block_scale = MD_GUARD_BREAK_BLOCK_SCALE;
+        }
+        damage *= block_scale;
+
+        if (attacker->attack.kind == MD_ATK_FINISHER) {
+            defender->block_stun = MD_FINISHER_BLOCK_STUN;
+        } else if (attacker->attack.kind == MD_ATK_HEAVY || (from_projectile && knockback > 5.0f)) {
+            defender->block_stun = MD_HEAVY_BLOCK_STUN;
+        } else {
+            defender->block_stun = MD_LIGHT_BLOCK_STUN;
+        }
+
+        if (!from_projectile && attacker->attack.phase == MD_PHASE_ACTIVE) {
+            attacker->attack.phase = MD_PHASE_RECOVERY;
+            attacker->attack.phase_timer =
+                md_weapon_phase_duration(attacker->weapon, attacker->attack.kind, MD_PHASE_RECOVERY) *
+                0.85f;
+        }
+
+        md_combat_push_vfx(fight, MD_VFX_BLOCK_FLASH, contact, dir,
+                           shake > 0.25f ? 1.0f : 0.7f, attacker->ember_team);
+
+        /* Shield (and any high meter_on_block) gains meter on blocked incoming. */
+        const MdWeaponDef *ddef = md_weapon_def(defender->weapon);
+        md_combat_add_meter(defender, ddef->meter_on_block);
+    } else {
+        defender->hit_stun = hit_stun;
+        defender->blocking = false;
+
+        if (md_combat_is_pull_finisher(attacker) && !from_projectile) {
+            Vector3 toward = {
+                attacker->position.x - defender->position.x,
+                0.0f,
+                attacker->position.z - defender->position.z
+            };
+            float len = sqrtf(toward.x * toward.x + toward.z * toward.z);
+            if (len > 1e-3f) {
+                toward.x = (toward.x / len) * MD_GLAIVE_PULL_SPEED;
+                toward.z = (toward.z / len) * MD_GLAIVE_PULL_SPEED;
+            } else {
+                toward = (Vector3){-dir.x * MD_GLAIVE_PULL_SPEED, 0.0f, -dir.z * MD_GLAIVE_PULL_SPEED};
+            }
+            defender->velocity.x = toward.x;
+            defender->velocity.z = toward.z;
+        } else {
+            defender->velocity.x += dir.x * knockback;
+            defender->velocity.z += dir.z * knockback;
+        }
+
+        memset(&defender->attack, 0, sizeof(defender->attack));
+    }
+
+    defender->hp -= damage;
+    if (defender->hp < 0.0f) {
+        defender->hp = 0.0f;
+    }
+
+    /* Attacker meter on dealt hit (including chip). */
+    const MdWeaponDef *adef = md_weapon_def(attacker->weapon);
+    float meter_gain = adef->meter_on_hit;
+    if (attacker->attack.kind == MD_ATK_FINISHER) {
+        meter_gain = 0.0f; /* already spent */
+    }
+    md_combat_add_meter(attacker, meter_gain);
+
+    md_combat_push_vfx(fight, MD_VFX_SPARK, contact, dir,
+                       shake > 0.25f ? 1.2f : 0.8f, attacker->ember_team);
+
+    fight->hitstop_timer = hitstop;
+    if (blocked) {
+        shake *= 0.55f;
+        fight->hitstop_timer *= 0.75f;
+    }
+    if (shake > fight->camera_shake) {
+        fight->camera_shake = shake;
+    }
+
+    if (defender->hp <= 0.0f && !fight->round_over) {
+        fight->ko_fighter = (int)defender->id;
+        fight->round_winner = (int)attacker->id;
+        fight->round_over = true;
+        fight->round_end_timer = MD_ROUND_END_DELAY;
+    }
+}
+
+static void md_combat_apply_melee_hit(MdFightState *fight, MdFighter *attacker, MdFighter *defender)
+{
+    Vector3 dir = md_combat_knockback_dir(attacker, defender);
+    Vector3 hitbox = attacker->attack.is_aoe ? md_aoe_center(attacker) : md_attack_hitbox_center(attacker);
+    Vector3 contact = {
+        (hitbox.x + defender->position.x) * 0.5f,
+        0.9f,
+        (hitbox.z + defender->position.z) * 0.5f
+    };
+
+    md_combat_apply_damage_hit(fight, attacker, defender, attacker->attack.damage,
+                               attacker->attack.knockback, attacker->attack.hit_stun,
+                               attacker->attack.hitstop, attacker->attack.shake, dir, contact, false);
+}
+
+void md_combat_resolve_hits(MdFightState *fight)
+{
+    if (fight == NULL || fight->round_over) {
+        return;
+    }
+
+    for (int i = 0; i < MD_MAX_FIGHTERS; ++i) {
+        MdFighter *attacker = &fight->fighters[i];
+        if (attacker->attack.phase != MD_PHASE_ACTIVE || attacker->attack.hit_landed) {
+            continue;
+        }
+        if (attacker->attack.is_projectile) {
+            continue;
+        }
+
+        MdFighter *defender = &fight->fighters[1 - i];
+        Vector3 body = md_fighter_hurt_center(defender);
+
+        if (attacker->attack.is_aoe) {
+            Vector3 center = md_aoe_center(attacker);
+            float dist = md_xz_dist(center, defender->position);
+            if (dist <= attacker->attack.aoe_radius + defender->radius) {
+                md_combat_apply_melee_hit(fight, attacker, defender);
+                if (fight->round_over) {
+                    return;
+                }
+            }
+            continue;
+        }
+
+        Vector3 center = md_attack_hitbox_center(attacker);
+        float radius = attacker->attack.hitbox_radius;
+        if (attacker->id == MD_FIGHTER_PLAYER) {
+            radius += md_aim_melee_forgiveness_radius(attacker, defender);
+        }
+        if (md_spheres_overlap(center, radius, body, defender->radius)) {
+            md_combat_apply_melee_hit(fight, attacker, defender);
+            if (fight->round_over) {
+                return;
+            }
+        }
+    }
+}
+
+void md_combat_update_projectiles(MdFightState *fight, float dt)
+{
+    if (fight == NULL) {
+        return;
+    }
+
+    for (int i = 0; i < MD_MAX_PROJECTILES; ++i) {
+        MdProjectile *p = &fight->projectiles[i];
+        if (!p->alive) {
+            continue;
+        }
+
+        p->position.x += p->velocity.x * dt;
+        p->position.y += p->velocity.y * dt;
+        p->position.z += p->velocity.z * dt;
+        p->life -= dt;
+
+        if (p->owner == MD_FIGHTER_PLAYER && !fight->round_over) {
+            int enemy_id = 1 - p->owner;
+            if (enemy_id >= 0 && enemy_id < MD_MAX_FIGHTERS) {
+                md_aim_projectile_homing(p, &fight->fighters[enemy_id], dt);
+            }
+        }
+
+        if (p->life <= 0.0f) {
+            p->alive = false;
+            continue;
+        }
+
+        /* Soft trail while flying. */
+        if (((int)(p->life * 60.0f) % 3) == 0) {
+            Vector3 dir = p->velocity;
+            float len = sqrtf(dir.x * dir.x + dir.z * dir.z);
+            if (len > 1e-3f) {
+                dir.x /= len;
+                dir.z /= len;
+            }
+            md_combat_push_vfx(fight, MD_VFX_PROJECTILE_TRAIL, p->position, dir, 0.35f, p->ember);
+        }
+
+        if (fight->round_over) {
+            continue;
+        }
+
+        int enemy_id = 1 - p->owner;
+        if (enemy_id < 0 || enemy_id >= MD_MAX_FIGHTERS) {
+            continue;
+        }
+        MdFighter *defender = &fight->fighters[enemy_id];
+        MdFighter *attacker = &fight->fighters[p->owner];
+        Vector3 body = md_fighter_hurt_center(defender);
+
+        if (md_spheres_overlap(p->position, p->radius, body, defender->radius)) {
+            Vector3 dir = {p->velocity.x, 0.0f, p->velocity.z};
+            float len = sqrtf(dir.x * dir.x + dir.z * dir.z);
+            if (len > 1e-3f) {
+                dir.x /= len;
+                dir.z /= len;
+            } else {
+                dir = md_attack_facing_dir(attacker);
+            }
+            Vector3 contact = {
+                (p->position.x + defender->position.x) * 0.5f,
+                0.9f,
+                (p->position.z + defender->position.z) * 0.5f
+            };
+
+            /* Temporarily stamp attack kind for meter / block stun heuristics. */
+            MdAttackKind saved_kind = attacker->attack.kind;
+            bool saved_landed = attacker->attack.hit_landed;
+            attacker->attack.kind = p->heavy ? MD_ATK_HEAVY : MD_ATK_LIGHT;
+            attacker->attack.hit_landed = false;
+
+            float hitstop = p->heavy ? 0.10f : 0.05f;
+            float shake = p->heavy ? 0.28f : 0.10f;
+            md_combat_apply_damage_hit(fight, attacker, defender, p->damage, p->knockback,
+                                       p->hit_stun, hitstop, shake, dir, contact, true);
+
+            attacker->attack.kind = saved_kind;
+            attacker->attack.hit_landed = saved_landed;
+            p->alive = false;
+
+            if (fight->round_over) {
+                return;
+            }
+        }
+    }
+}

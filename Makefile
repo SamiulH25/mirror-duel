@@ -1,0 +1,61 @@
+# Mirror Duel — Makefile fallback (no CMake required)
+# Builds against vendored third_party/raylib (PLATFORM_DESKTOP).
+
+CC       ?= gcc
+CFLAGS   ?= -std=c11 -O2 -Wall -Wextra
+# Ensure NULL is available even if a TU forgets <stddef.h>
+CFLAGS   += -I./src -I./third_party/raylib/src -include stddef.h
+
+RAYLIB_DIR := third_party/raylib
+RAYLIB_SRC := $(RAYLIB_DIR)/src
+RAYLIB_A   := $(RAYLIB_SRC)/libraylib.a
+RAYLIB_TAG := 5.5
+
+SRC := \
+	src/main.c \
+	src/core/game.c \
+	src/fight/fight.c \
+	src/fight/combat.c \
+	src/fight/input.c \
+	src/fight/aim.c \
+	src/weapons/weapons.c \
+	src/render/render.c \
+	src/render/arena.c \
+	src/render/vfx.c \
+	src/render/weapon_select.c
+
+OBJ := $(SRC:.c=.o)
+
+# Linux desktop (X11) link line matching raylib PLATFORM_DESKTOP defaults
+LDLIBS := -L$(RAYLIB_SRC) -lraylib -lGL -lm -lpthread -ldl -lrt -lX11
+
+.PHONY: all raylib setup clean run test
+
+all: mirror_duel
+
+setup:
+	@mkdir -p third_party
+	@if [ ! -f "$(RAYLIB_SRC)/raylib.h" ]; then \
+		echo "Cloning raylib $(RAYLIB_TAG)..."; \
+		git clone --depth 1 --branch $(RAYLIB_TAG) https://github.com/raysan5/raylib.git $(RAYLIB_DIR); \
+	else \
+		echo "raylib already present."; \
+	fi
+
+raylib: setup $(RAYLIB_A)
+
+$(RAYLIB_A):
+	$(MAKE) -C $(RAYLIB_SRC) PLATFORM=PLATFORM_DESKTOP
+
+mirror_duel: $(OBJ) $(RAYLIB_A)
+	$(CC) $(CFLAGS) -o $@ $(OBJ) $(LDLIBS)
+
+src/%.o: src/%.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+run: mirror_duel
+	./mirror_duel
+
+clean:
+	rm -f $(OBJ) mirror_duel
+	@if [ -d "$(RAYLIB_SRC)" ]; then $(MAKE) -C $(RAYLIB_SRC) clean; fi

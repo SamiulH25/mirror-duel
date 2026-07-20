@@ -1,0 +1,27 @@
+# Build artifacts
+mirror_duel
+*.o
+*.a
+*.so
+*.dylib
+build/
+cmake-build-*/
+
+# Vendored raylib (cloned by `make setup`)
+third_party/raylib/
+
+# Runtime / saves (M4 rival weights)
+saves/
+*.mdweights
+*.bin
+
+# Editor / OS
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/
+
+# Test binaries
+tests/nn_selftest
+tests/obs_selftest
