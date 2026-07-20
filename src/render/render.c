@@ -1,13 +1,21 @@
 #include "render/render.h"
 #include "render/arena.h"
+#include "render/controls.h"
+#include "render/menu.h"
+#include "render/pause.h"
 #include "render/vfx.h"
 #include "render/weapon_select.h"
+#include "core/profile.h"
 #include "fight/input.h"
+#include "rival/rival.h"
 
 #include "raylib.h"
 
 #include <math.h>
 #include <stddef.h>
+#include <stdio.h>
+
+/* Present overlays read fight->present only — no link dep on present.c. */
 
 /* Local names matching MdWeaponId — self-contained if weapons.c is absent. */
 static const char *md_hud_weapon_name(MdWeaponId id)
@@ -127,6 +135,11 @@ void md_render_arena(const MdFightState *fight)
 
 void md_render_fighter(const MdFighter *f, int awakening_stage)
 {
+    md_render_fighter_ex(f, awakening_stage, 0.0f);
+}
+
+void md_render_fighter_ex(const MdFighter *f, int awakening_stage, float plating_pulse)
+{
     if (f == NULL) {
         return;
     }
@@ -136,9 +149,6 @@ void md_render_fighter(const MdFighter *f, int awakening_stage)
     float cx = f->position.x;
     float cz = f->position.z;
     float base_y = f->position.y;
-    if (base_y < 0.0f) {
-        base_y = 0.0f;
-    }
 
     int stage = awakening_stage;
     if (stage < 0) {
@@ -147,15 +157,35 @@ void md_render_fighter(const MdFighter *f, int awakening_stage)
     if (stage > 3) {
         stage = 3;
     }
+    if (plating_pulse < 0.0f) {
+        plating_pulse = 0.0f;
+    }
+    if (plating_pulse > 1.0f) {
+        plating_pulse = 1.0f;
+    }
 
-    /* Team materials: ember (warm) vs mercury (cold). */
+    /* Team materials: ember (warm Legend) vs mercury (cold Awakening). */
     Color body;
     Color rim;
     Color accent;
     if (f->ember_team) {
-        body = (Color){72, 38, 28, 255};
-        rim = (Color){255, 130, 55, 255};
-        accent = (Color){255, 190, 90, 255};
+        /* SPARK soft → INFERNO full heat — stage scales body/rim like mercury. */
+        body = (Color){(unsigned char)(58 + stage * 10), (unsigned char)(30 + stage * 6),
+                       (unsigned char)(22 + stage * 3), 255};
+        rim = (Color){(unsigned char)(230 + stage * 8), (unsigned char)(100 + stage * 20),
+                      (unsigned char)(40 + stage * 10), 255};
+        accent = (Color){255, (unsigned char)(155 + stage * 22), (unsigned char)(70 + stage * 18),
+                         255};
+        if (plating_pulse > 0.01f) {
+            rim = (Color){(unsigned char)((float)rim.r + (255.0f - (float)rim.r) * plating_pulse * 0.45f),
+                          (unsigned char)((float)rim.g + (255.0f - (float)rim.g) * plating_pulse * 0.40f),
+                          (unsigned char)((float)rim.b + (255.0f - (float)rim.b) * plating_pulse * 0.30f),
+                          255};
+            accent = (Color){(unsigned char)((float)accent.r + (255.0f - (float)accent.r) * plating_pulse * 0.5f),
+                             (unsigned char)((float)accent.g + (255.0f - (float)accent.g) * plating_pulse * 0.45f),
+                             (unsigned char)((float)accent.b + (255.0f - (float)accent.b) * plating_pulse * 0.35f),
+                             255};
+        }
     } else {
         body = (Color){(unsigned char)(18 + stage * 6), (unsigned char)(28 + stage * 8),
                        (unsigned char)(36 + stage * 10), 255};
@@ -163,6 +193,15 @@ void md_render_fighter(const MdFighter *f, int awakening_stage)
                       (unsigned char)(200 + stage * 12), 255};
         accent = (Color){(unsigned char)(140 + stage * 20), (unsigned char)(210 + stage * 10),
                          (unsigned char)(220 + stage * 8), 255};
+        if (plating_pulse > 0.01f) {
+            rim = (Color){(unsigned char)((float)rim.r + (255.0f - (float)rim.r) * plating_pulse * 0.45f),
+                          (unsigned char)((float)rim.g + (255.0f - (float)rim.g) * plating_pulse * 0.35f),
+                          (unsigned char)((float)rim.b + (255.0f - (float)rim.b) * plating_pulse * 0.25f), 255};
+            accent = (Color){(unsigned char)((float)accent.r + (255.0f - (float)accent.r) * plating_pulse * 0.5f),
+                             (unsigned char)((float)accent.g + (255.0f - (float)accent.g) * plating_pulse * 0.4f),
+                             (unsigned char)((float)accent.b + (255.0f - (float)accent.b) * plating_pulse * 0.3f),
+                             255};
+        }
     }
 
     /* Hit-stun: brief red flash / flicker on the body. */
@@ -186,6 +225,27 @@ void md_render_fighter(const MdFighter *f, int awakening_stage)
     Vector3 foot = {cx, base_y + radius * 0.15f, cz};
     Vector3 head = {cx, base_y + height, cz};
 
+    /* Dash afterimage trail — faded ghost capsules along recent velocity. */
+    if (f->dash_timer > 0.0f) {
+        float spd = sqrtf(f->velocity.x * f->velocity.x + f->velocity.z * f->velocity.z);
+        if (spd > 0.5f) {
+            float inv = 1.0f / spd;
+            float bx = -f->velocity.x * inv;
+            float bz = -f->velocity.z * inv;
+            Color trail = f->ember_team ? (Color){255, 140, 55, 255} : (Color){80, 210, 230, 255};
+            for (int g = 1; g <= 4; g++) {
+                float back = (float)g * 0.55f;
+                float fade = (1.0f - (float)g * 0.22f) * 0.45f;
+                Vector3 gfoot = {cx + bx * back, foot.y, cz + bz * back};
+                Vector3 ghead = {cx + bx * back, head.y, cz + bz * back};
+                DrawCapsule(gfoot, ghead, radius * (1.0f - (float)g * 0.08f), 8, 6,
+                            Fade(trail, fade));
+                DrawSphere((Vector3){gfoot.x, gfoot.y + height * 0.45f, gfoot.z},
+                           radius * 0.35f * fade, Fade(trail, fade * 0.8f));
+            }
+        }
+    }
+
     DrawCapsule(foot, head, radius, 12, 8, body);
     DrawCapsuleWires(foot, head, radius * 1.02f, 10, 6, Fade(rim, 0.75f));
 
@@ -205,24 +265,50 @@ void md_render_fighter(const MdFighter *f, int awakening_stage)
 
     md_render_draw_weapon(f, cx, cz, mid_y, hand_y, radius, fx, fz, sx, sz, rim, accent);
 
-    /* Mercury awakening plating — hollow twin finishes as it learns. */
-    if (!f->ember_team) {
-        float plate_a = 0.25f + 0.18f * (float)stage;
-        DrawSphere((Vector3){cx + radius * 0.55f, base_y + height * 0.55f, cz}, radius * 0.28f,
-                   Fade(rim, plate_a));
-        if (stage >= 1) {
-            DrawSphere((Vector3){cx - radius * 0.55f, base_y + height * 0.55f, cz}, radius * 0.28f,
-                       Fade(rim, plate_a));
+    /* Progressive plating — Ember Legend (warm) or Mercury Awakening (cold). */
+    {
+        float plate_a = 0.25f + 0.18f * (float)stage + plating_pulse * 0.45f;
+        if (plate_a > 0.95f) {
+            plate_a = 0.95f;
         }
-        if (stage >= 2) {
-            DrawSphere((Vector3){cx, base_y + height * 0.35f, cz + radius * 0.35f}, radius * 0.22f,
-                       Fade(accent, 0.45f));
+        /* SPARK / MERCURY: soft shoulder ember or mercury bead. */
+        DrawSphere((Vector3){cx + radius * 0.55f, base_y + height * 0.55f, cz},
+                   radius * (0.28f + plating_pulse * 0.12f), Fade(rim, plate_a));
+        /* KINDLED / HOLLOW: crack beads along the other shoulder. */
+        if (stage >= 1 || plating_pulse > 0.2f) {
+            DrawSphere((Vector3){cx - radius * 0.55f, base_y + height * 0.55f, cz},
+                       radius * (0.28f + plating_pulse * 0.12f), Fade(rim, plate_a));
+            if (f->ember_team) {
+                /* Ember cracks — small heat freckles along the torso. */
+                DrawSphere((Vector3){cx + radius * 0.25f, base_y + height * 0.42f, cz + radius * 0.4f},
+                           radius * 0.12f, Fade(accent, 0.40f + 0.12f * (float)stage));
+                DrawSphere((Vector3){cx - radius * 0.30f, base_y + height * 0.62f, cz - radius * 0.25f},
+                           radius * 0.10f, Fade(rim, 0.35f + 0.12f * (float)stage));
+            }
         }
-        if (stage >= 3) {
-            DrawSphereWires((Vector3){cx, base_y + height * 0.6f, cz}, radius * 1.15f, 10, 10,
-                            Fade(accent, 0.55f));
-            DrawCircle3D((Vector3){cx, 0.08f, cz}, radius * 1.6f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                         Fade(rim, 0.35f));
+        /* BLAZE / ECHO: idle heat core. */
+        if (stage >= 2 || plating_pulse > 0.35f) {
+            DrawSphere((Vector3){cx, base_y + height * 0.35f, cz + radius * 0.35f},
+                       radius * (0.22f + plating_pulse * 0.1f), Fade(accent, 0.45f + plating_pulse * 0.4f));
+            if (f->ember_team) {
+                DrawSphere((Vector3){cx, base_y + height * 0.50f, cz},
+                           radius * (0.55f + 0.08f * (float)stage), Fade(rim, 0.12f + 0.06f * (float)stage));
+            }
+        }
+        /* INFERNO / APEX: full plating shell + ground ring. */
+        if (stage >= 3 || plating_pulse > 0.5f) {
+            DrawSphereWires((Vector3){cx, base_y + height * 0.6f, cz},
+                            radius * (1.15f + plating_pulse * 0.35f), 10, 10,
+                            Fade(accent, 0.55f + plating_pulse * 0.35f));
+            DrawCircle3D((Vector3){cx, base_y + 0.08f, cz}, radius * (1.6f + plating_pulse * 0.8f),
+                         (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(rim, 0.35f + plating_pulse * 0.4f));
+        }
+        if (plating_pulse > 0.05f) {
+            float ring = radius * (1.8f + plating_pulse * 1.4f);
+            DrawCircle3D((Vector3){cx, base_y + 0.06f, cz}, ring, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                         Fade(accent, 0.25f + plating_pulse * 0.45f));
+            DrawSphere((Vector3){cx, base_y + height * 0.55f, cz}, radius * (1.4f + plating_pulse * 0.6f),
+                       Fade(rim, 0.08f + plating_pulse * 0.12f));
         }
     }
 
@@ -301,31 +387,55 @@ static void md_render_hud(const MdGame *game)
 
     DrawRectangle(left_x, y, bar_w, bar_h, (Color){40, 36, 34, 200});
     DrawRectangle(left_x, y, (int)(bar_w * a_pct), bar_h, (Color){255, 120, 50, 235});
-    DrawText("EMBER", left_x, y + 12, 16, (Color){255, 150, 80, 230});
+    /* Ember Legend title — diegetic stage name, not a meter. */
+    const char *legend_label = md_legend_name((MdLegendStage)fight->player_legend);
+    DrawText(legend_label, left_x, y + 12, 16, (Color){255, 150, 80, 230});
 
     DrawRectangle(right_x, y, bar_w, bar_h, (Color){34, 40, 44, 200});
     DrawRectangle(right_x + (int)(bar_w * (1.0f - b_pct)), y, (int)(bar_w * b_pct), bar_h,
                   (Color){80, 210, 230, 235});
-    const char *rival_label = "MERCURY";
-    if (fight->rival_awakening >= 3) {
-        rival_label = "APEX";
-    } else if (fight->rival_awakening >= 2) {
-        rival_label = "ECHO";
-    } else if (fight->rival_awakening >= 1) {
-        rival_label = "HOLLOW";
-    } else {
-        rival_label = "MERCURY";
-    }
+    const char *rival_label = md_awakening_title(fight->rival_awakening);
     int tw = MeasureText(rival_label, 16);
     DrawText(rival_label, right_x + bar_w - tw, y + 12, 16, (Color){120, 220, 235, 230});
 
-    /* Current weapon + finisher meter (0–100). */
+    /* Frozen rematch badge — mercury chip so learning-off is obvious. */
+    bool frozen_hud = fight->frozen_rival || md_rival_is_frozen();
+    if (frozen_hud) {
+        float fp = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 2.4f));
+        const char *badge = "PAST SELF";
+        const char *sub = "FROZEN MIRROR · learning off";
+        int bw = MeasureText(badge, 18);
+        int sw_sub = MeasureText(sub, 14);
+        int chip_w = (bw > sw_sub ? bw : sw_sub) + 28;
+        int chip_x = right_x + bar_w - chip_w;
+        int chip_y = y + 34;
+        DrawRectangle(chip_x, chip_y, chip_w, 40, (Color){12, 22, 28, 230});
+        DrawRectangleLinesEx((Rectangle){(float)chip_x, (float)chip_y, (float)chip_w, 40.0f}, 1.5f,
+                             Fade((Color){90, 210, 230, 255}, 0.45f + 0.40f * fp));
+        DrawRectangle(chip_x, chip_y, 4, 40, Fade((Color){100, 220, 240, 255}, 0.70f + 0.30f * fp));
+        DrawText(badge, chip_x + 14, chip_y + 4, 18,
+                 Fade((Color){140, 230, 245, 255}, 0.85f + 0.15f * fp));
+        DrawText(sub, chip_x + 14, chip_y + 22, 14, Fade((Color){150, 190, 205, 255}, 0.90f));
+    }
+
+    /* Current weapon + finisher meter (0–100). Asymmetric: both kits named. */
     MdWeaponId weapon_id = fight->selected_weapon;
     if ((int)a->weapon >= 0 && (int)a->weapon < MD_WEAPON_COUNT) {
         weapon_id = a->weapon;
     }
     const char *weapon_name = md_hud_weapon_name(weapon_id);
     DrawText(weapon_name, left_x, y + 34, 20, (Color){255, 175, 95, 245});
+
+    if (fight->asymmetric_weapons) {
+        MdWeaponId rival_weapon_id = fight->rival_weapon;
+        if ((int)b->weapon >= 0 && (int)b->weapon < MD_WEAPON_COUNT) {
+            rival_weapon_id = b->weapon;
+        }
+        const char *rival_weapon_name = md_hud_weapon_name(rival_weapon_id);
+        int rww = MeasureText(rival_weapon_name, 20);
+        DrawText(rival_weapon_name, right_x + bar_w - rww, y + 34, 20,
+                 (Color){110, 220, 235, 245});
+    }
 
     float meter = a->finisher_meter;
     if (meter < 0.0f) {
@@ -355,45 +465,209 @@ static void md_render_hud(const MdGame *game)
                        (meter_pct >= 1.0f) ? (Color){255, 200, 110, 240} : (Color){90, 70, 50, 220});
 
     if (fight->match_over || game->scene == MD_SCENE_MATCH_OVER) {
+        float pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 2.2f));
+
+        /* Dim the arena under a heavy curtain. */
+        DrawRectangle(0, 0, sw, sh, (Color){4, 5, 8, 160});
+        DrawRectangle(0, sh / 2 - 120, sw, 260, (Color){10, 10, 14, 210});
+        DrawRectangle(0, sh / 2 - 120, sw, 3, Fade(ember_on, 0.55f * pulse));
+        DrawRectangle(0, sh / 2 + 137, sw, 3, Fade(merc_on, 0.45f * pulse));
+
         const char *msg = "MATCH OVER";
-        int mw = MeasureText(msg, 44);
-        DrawText(msg, (sw - mw) / 2, sh / 2 - 48, 44, (Color){240, 230, 220, 245});
+        int mw = MeasureText(msg, 28);
+        DrawText(msg, (sw - mw) / 2, sh / 2 - 100, 28, (Color){170, 160, 148, 230});
 
         const char *winner = "DRAW";
+        const char *sub = "Neither held the rift";
         Color wc = (Color){190, 180, 170, 230};
         if (fight->match_winner == MD_FIGHTER_PLAYER) {
-            winner = "EMBER";
+            winner = "EMBER WINS";
+            sub = "The rift remembers your fire";
             wc = ember_on;
         } else if (fight->match_winner == MD_FIGHTER_RIVAL) {
-            winner = "MERCURY";
+            winner = "MERCURY WINS";
+            sub = "The mirror claimed this bout";
             wc = merc_on;
         }
-        int ww = MeasureText(winner, 30);
-        DrawText(winner, (sw - ww) / 2, sh / 2 + 6, 30, wc);
+        int ww = MeasureText(winner, 56);
+        DrawText(winner, (sw - ww) / 2 + 2, sh / 2 - 54, 56, Fade(BLACK, 0.50f));
+        DrawText(winner, (sw - ww) / 2, sh / 2 - 56, 56, wc);
+        int swt = MeasureText(sub, 20);
+        DrawText(sub, (sw - swt) / 2, sh / 2 + 10, 20, (Color){200, 190, 175, 230});
 
-        const char *hint = "R / A / Enter  rematch    W / Y / Tab  change arm";
-        int hw = MeasureText(hint, 20);
-        DrawText(hint, (sw - hw) / 2, sh / 2 + 48, 20, (Color){220, 210, 195, 235});
+        const char *hint_a = "R  ·  A  ·  Enter     rematch";
+        const char *hint_b = "F  ·  X               rematch past self";
+        const char *hint_c = "W  ·  Y  ·  Tab       change arm";
+        const char *hint_d = "H  ·  Esc  ·  Back    rift hub";
+        int ha = MeasureText(hint_a, 20);
+        int hb = MeasureText(hint_b, 20);
+        int hc = MeasureText(hint_c, 20);
+        int hd = MeasureText(hint_d, 20);
+        DrawText(hint_a, (sw - ha) / 2, sh / 2 + 40, 20, Fade((Color){255, 185, 90, 255}, 0.85f + 0.15f * pulse));
+        DrawText(hint_b, (sw - hb) / 2, sh / 2 + 64, 20, Fade((Color){120, 210, 230, 255}, 0.80f + 0.20f * pulse));
+        DrawText(hint_c, (sw - hc) / 2, sh / 2 + 88, 20, (Color){200, 210, 220, 220});
+        DrawText(hint_d, (sw - hd) / 2, sh / 2 + 112, 20,
+                 Fade((Color){255, 185, 90, 255}, 0.90f + 0.10f * pulse));
     } else if (fight->round_over) {
-        const char *msg = "ROUND OVER";
-        if (fight->ko_fighter >= 0) {
-            msg = "KO";
-        } else if (fight->ring_out_fighter >= 0) {
-            msg = "RING OUT";
+        /* Present owns cinematic banners when its phase is active. */
+        MdPresentPhase pp = fight->present.phase;
+        bool present_owns =
+            (pp == MD_PRESENT_KO_SLOWMO || pp == MD_PRESENT_RINGOUT ||
+             pp == MD_PRESENT_ROUND_BANNER || pp == MD_PRESENT_REFORM);
+        if (!present_owns) {
+            const char *msg = "ROUND OVER";
+            Color banner = (Color){240, 230, 220, 245};
+            if (fight->ko_fighter >= 0) {
+                msg = "KO";
+                banner = (Color){255, 200, 120, 250};
+            } else if (fight->ring_out_fighter >= 0) {
+                msg = "RING OUT";
+                banner = (Color){120, 210, 235, 250};
+            }
+            int size = 64;
+            int mw = MeasureText(msg, size);
+            DrawRectangle((sw - mw) / 2 - 28, sh / 2 - 48, mw + 56, 72, (Color){8, 8, 12, 180});
+            DrawText(msg, (sw - mw) / 2 + 2, sh / 2 - 28, size, Fade(BLACK, 0.55f));
+            DrawText(msg, (sw - mw) / 2, sh / 2 - 30, size, banner);
         }
-        int mw = MeasureText(msg, 44);
-        DrawText(msg, (sw - mw) / 2, sh / 2 - 20, 44, (Color){240, 230, 220, 245});
     }
 
-    /* High-contrast control legend — shows active device. */
-    const char *controls_kb =
-        "WASD move | Shift dash | J light | K heavy | L block | Space finisher | soft aim assist";
-    const char *controls_pad =
-        "L-stick move | R-stick aim | RB dash | A light | B heavy | X block | Y finisher";
-    const char *controls =
-        (md_input_last_device() == MD_INPUT_DEVICE_GAMEPAD) ? controls_pad : controls_kb;
-    DrawRectangle(0, sh - 44, sw, 44, (Color){8, 8, 10, 210});
-    DrawText(controls, 24, sh - 30, 18, (Color){235, 225, 210, 245});
+    /* Compact corner legend during live combat only (not match-over). */
+    if (!fight->match_over && game->scene != MD_SCENE_MATCH_OVER && !fight->round_over) {
+        bool pad = (md_input_last_device() == MD_INPUT_DEVICE_GAMEPAD);
+        char line1[96];
+        char line2[96];
+        if (pad) {
+            snprintf(line1, sizeof(line1), "L move · R aim · %s dash",
+                     md_input_bind_pad_label(MD_BIND_DASH));
+            snprintf(line2, sizeof(line2), "%s · %s · %s · %s",
+                     md_input_bind_pad_label(MD_BIND_LIGHT),
+                     md_input_bind_pad_label(MD_BIND_HEAVY),
+                     md_input_bind_pad_label(MD_BIND_BLOCK),
+                     md_input_bind_pad_label(MD_BIND_FINISHER));
+        } else {
+            snprintf(line1, sizeof(line1), "WASD · %s dash",
+                     md_input_bind_key_label(MD_BIND_DASH));
+            snprintf(line2, sizeof(line2), "%s · %s · %s · %s",
+                     md_input_bind_key_label(MD_BIND_LIGHT),
+                     md_input_bind_key_label(MD_BIND_HEAVY),
+                     md_input_bind_key_label(MD_BIND_BLOCK),
+                     md_input_bind_key_label(MD_BIND_FINISHER));
+        }
+
+        int fs = 14;
+        int w1 = MeasureText(line1, fs);
+        int w2 = MeasureText(line2, fs);
+        int box_w = (w1 > w2 ? w1 : w2) + 20;
+        if (box_w < 140) {
+            box_w = 140;
+        }
+        int box_h = 40;
+        int bx = sw - box_w - 16;
+        int by = sh - box_h - 14;
+        DrawRectangle(bx, by, box_w, box_h, (Color){8, 8, 10, 170});
+        DrawRectangleLinesEx((Rectangle){(float)bx, (float)by, (float)box_w, (float)box_h}, 1.0f,
+                             (Color){55, 48, 42, 160});
+        DrawText(line1, bx + 10, by + 6, fs, (Color){200, 190, 175, 200});
+        DrawText(line2, bx + 10, by + 22, fs, (Color){255, 175, 95, 210});
+    }
+}
+
+/* M5 cinematic text overlays — phase-gated, no present.c link required. */
+static void md_render_present_overlays(const MdFightState *fight)
+{
+    if (fight == NULL) {
+        return;
+    }
+
+    MdPresentPhase phase = fight->present.phase;
+    float timer = fight->present.timer;
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    if (phase == MD_PRESENT_STAREDOWN) {
+        /* Timer counts down from ~1.4s; last beat flashes FIGHT. */
+        bool fight_flash = (timer <= 0.45f);
+        if (fight_flash) {
+            float a = 1.0f;
+            if (timer < 0.18f) {
+                a = timer / 0.18f;
+            } else if (timer > 0.32f) {
+                a = (0.45f - timer) / 0.13f;
+            }
+            if (a < 0.0f) {
+                a = 0.0f;
+            }
+            if (a > 1.0f) {
+                a = 1.0f;
+            }
+            const char *msg = "FIGHT";
+            int size = 72;
+            int mw = MeasureText(msg, size);
+            DrawRectangle(0, sh / 2 - 56, sw, 100, Fade((Color){12, 8, 6, 255}, 0.35f * a));
+            DrawText(msg, (sw - mw) / 2 + 2, sh / 2 - 28, size, Fade(BLACK, 0.55f * a));
+            DrawText(msg, (sw - mw) / 2, sh / 2 - 30, size,
+                     Fade((Color){255, 170, 70, 255}, 0.75f + 0.25f * a));
+        } else {
+            bool frozen = fight->frozen_rival || md_rival_is_frozen();
+            const char *msg = frozen ? "THE PAST SELF FORMS" : "…";
+            int size = frozen ? 32 : 56;
+            int mw = MeasureText(msg, size);
+            float breath = 0.45f + 0.55f * (0.5f + 0.5f * sinf((float)GetTime() * 1.6f));
+            Color msg_c = frozen ? (Color){140, 220, 235, 255} : (Color){210, 200, 190, 255};
+            DrawText(msg, (sw - mw) / 2, sh / 2 - 36, size, Fade(msg_c, breath));
+            const char *skip = "any attack  ·  skip";
+            int sk = MeasureText(skip, 16);
+            DrawText(skip, (sw - sk) / 2, sh / 2 + 28, 16, Fade((Color){150, 140, 130, 255}, 0.75f));
+        }
+        return;
+    }
+
+    if (phase == MD_PRESENT_FIGHTING && timer > 0.0f && timer <= 0.55f) {
+        /* Optional FIGHT hold if present.c keeps a short post-stare timer. */
+        float a = timer / 0.55f;
+        if (a > 1.0f) {
+            a = 1.0f;
+        }
+        const char *msg = "FIGHT";
+        int size = 68;
+        int mw = MeasureText(msg, size);
+        DrawText(msg, (sw - mw) / 2, sh / 2 - 28, size, Fade((Color){255, 175, 80, 255}, a));
+        return;
+    }
+
+    if (phase == MD_PRESENT_REFORM) {
+        float pulse = 0.60f + 0.40f * (0.5f + 0.5f * sinf((float)GetTime() * 3.0f));
+        bool frozen = fight->frozen_rival || md_rival_is_frozen();
+        const char *msg = frozen ? "THE PAST SELF FORMS" : "THE MIRROR REFORMS";
+        int size = 36;
+        int mw = MeasureText(msg, size);
+        DrawRectangle(0, sh / 2 - 48, sw, 88, (Color){6, 10, 14, 170});
+        DrawRectangle(0, sh / 2 - 48, sw, 2, Fade((Color){80, 200, 220, 255}, 0.55f * pulse));
+        DrawRectangle(0, sh / 2 + 38, sw, 2, Fade((Color){80, 200, 220, 255}, 0.35f * pulse));
+        DrawText(msg, (sw - mw) / 2 + 1, sh / 2 - 14, size, Fade(BLACK, 0.50f));
+        DrawText(msg, (sw - mw) / 2, sh / 2 - 16, size,
+                 Fade((Color){140, 220, 235, 255}, 0.80f + 0.20f * pulse));
+        return;
+    }
+
+    if (phase == MD_PRESENT_KO_SLOWMO || phase == MD_PRESENT_RINGOUT ||
+        phase == MD_PRESENT_ROUND_BANNER) {
+        const char *msg = "ROUND OVER";
+        Color c = (Color){240, 230, 220, 245};
+        if (fight->ko_fighter >= 0 || phase == MD_PRESENT_KO_SLOWMO) {
+            msg = "KO";
+            c = (Color){255, 200, 120, 250};
+        } else if (fight->ring_out_fighter >= 0 || phase == MD_PRESENT_RINGOUT) {
+            msg = "RING OUT";
+            c = (Color){120, 210, 235, 250};
+        }
+        int size = (phase == MD_PRESENT_ROUND_BANNER) ? 68 : 56;
+        int mw = MeasureText(msg, size);
+        float a = (phase == MD_PRESENT_KO_SLOWMO) ? 0.75f : 1.0f;
+        DrawText(msg, (sw - mw) / 2 + 2, sh / 2 - 28, size, Fade(BLACK, 0.55f * a));
+        DrawText(msg, (sw - mw) / 2, sh / 2 - 30, size, Fade(c, a));
+    }
 }
 
 void md_render_frame(const MdGame *game)
@@ -402,28 +676,111 @@ void md_render_frame(const MdGame *game)
         return;
     }
 
+    const bool hub = (game->scene == MD_SCENE_BOOT || game->scene == MD_SCENE_MENU);
+
     /* Camera shake mutates presentation state; base pose is restored each frame in vfx. */
     md_vfx_apply_camera((MdGame *)game);
+
+    /* Hub-only: slow camera drift so the rift feels alive behind the brand. */
+    if (hub) {
+        float ht = (float)GetTime();
+        float dx = sinf(ht * 0.14f) * 1.35f;
+        float dz = cosf(ht * 0.11f) * 0.95f;
+        float dy = sinf(ht * 0.09f) * 0.45f;
+        MdGame *mut = (MdGame *)game;
+        mut->camera.position.x += dx;
+        mut->camera.position.y += dy;
+        mut->camera.position.z += dz;
+        mut->camera.target.x += dx * 0.25f;
+        mut->camera.target.z += dz * 0.20f;
+    }
 
     BeginDrawing();
     ClearBackground(kClear);
 
     BeginMode3D(game->camera);
     md_render_arena(&game->fight);
-    for (int i = 0; i < MD_MAX_FIGHTERS; i++) {
-        int awakening = 0;
-        if (!game->fight.fighters[i].ember_team) {
-            awakening = game->fight.rival_awakening;
-        }
-        md_render_fighter(&game->fight.fighters[i], awakening);
+
+    /* Hub showcase: idle twins facing across the rift with gentle breath. */
+    MdFighter hub_twins[MD_MAX_FIGHTERS];
+    const MdFighter *draw_src = game->fight.fighters;
+    if (hub) {
+        float ht = (float)GetTime();
+        float breath_l = sinf(ht * 1.55f) * 0.07f;
+        float breath_r = sinf(ht * 1.55f + 0.9f) * 0.07f;
+        hub_twins[MD_FIGHTER_PLAYER] = game->fight.fighters[MD_FIGHTER_PLAYER];
+        hub_twins[MD_FIGHTER_RIVAL] = game->fight.fighters[MD_FIGHTER_RIVAL];
+        hub_twins[MD_FIGHTER_PLAYER].position = (Vector3){-4.6f, breath_l, 0.35f};
+        hub_twins[MD_FIGHTER_RIVAL].position = (Vector3){4.6f, breath_r, -0.35f};
+        hub_twins[MD_FIGHTER_PLAYER].facing_yaw = 0.12f;
+        hub_twins[MD_FIGHTER_RIVAL].facing_yaw = PI - 0.12f;
+        hub_twins[MD_FIGHTER_PLAYER].velocity = (Vector3){0.0f, 0.0f, 0.0f};
+        hub_twins[MD_FIGHTER_RIVAL].velocity = (Vector3){0.0f, 0.0f, 0.0f};
+        hub_twins[MD_FIGHTER_PLAYER].hit_stun = 0.0f;
+        hub_twins[MD_FIGHTER_RIVAL].hit_stun = 0.0f;
+        hub_twins[MD_FIGHTER_PLAYER].blocking = false;
+        hub_twins[MD_FIGHTER_RIVAL].blocking = false;
+        hub_twins[MD_FIGHTER_PLAYER].dash_timer = 0.0f;
+        hub_twins[MD_FIGHTER_RIVAL].dash_timer = 0.0f;
+        hub_twins[MD_FIGHTER_PLAYER].attack.phase = MD_PHASE_NONE;
+        hub_twins[MD_FIGHTER_RIVAL].attack.phase = MD_PHASE_NONE;
+        hub_twins[MD_FIGHTER_PLAYER].ember_team = true;
+        hub_twins[MD_FIGHTER_RIVAL].ember_team = false;
+        draw_src = hub_twins;
+
+        /* Slightly hotter rim while idling on the hub. */
+        float glow = 0.55f + 0.45f * (0.5f + 0.5f * sinf(ht * 1.4f));
+        DrawCircle3D((Vector3){-4.6f, 0.05f, 0.35f}, 1.35f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                     Fade((Color){255, 130, 55, 255}, 0.12f + 0.10f * glow));
+        DrawCircle3D((Vector3){4.6f, 0.05f, -0.35f}, 1.35f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                     Fade((Color){80, 210, 230, 255}, 0.12f + 0.10f * glow));
     }
-    md_vfx_draw(&game->fight);
+
+    float reform_pulse = 0.0f;
+    if (!hub && game->fight.present.phase == MD_PRESENT_REFORM) {
+        float life = game->fight.present.timer;
+        float dur = 1.0f;
+        float t01 = (dur > 0.05f) ? (1.0f - life / dur) : 1.0f;
+        if (t01 < 0.0f) {
+            t01 = 0.0f;
+        }
+        if (t01 > 1.0f) {
+            t01 = 1.0f;
+        }
+        reform_pulse = 0.35f + 0.65f * (0.5f + 0.5f * sinf((float)GetTime() * 9.0f));
+        reform_pulse *= (0.55f + 0.45f * t01);
+    }
+    for (int i = 0; i < MD_MAX_FIGHTERS; i++) {
+        int stage = 0;
+        float pulse = 0.0f;
+        if (draw_src[i].ember_team) {
+            stage = game->fight.player_legend;
+        } else {
+            stage = game->fight.rival_awakening;
+            pulse = reform_pulse;
+        }
+        md_render_fighter_ex(&draw_src[i], stage, pulse);
+    }
+    if (!hub) {
+        md_vfx_draw(&game->fight);
+    }
     EndMode3D();
 
-    if (game->scene == MD_SCENE_WEAPON_SELECT) {
+    if (hub) {
+        md_arena_draw_overlay();
+        md_menu_draw(game);
+    } else if (game->scene == MD_SCENE_WEAPON_SELECT) {
         md_weapon_select_draw(game);
-    } else {
+    } else if (game->scene == MD_SCENE_CONTROLS) {
+        md_controls_draw(game);
+    } else if (game->scene == MD_SCENE_PAUSE) {
+        md_arena_draw_overlay();
         md_render_hud(game);
+        md_pause_draw(game);
+    } else {
+        md_arena_draw_overlay();
+        md_render_hud(game);
+        md_render_present_overlays(&game->fight);
     }
     EndDrawing();
 }

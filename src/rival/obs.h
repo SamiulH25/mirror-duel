@@ -4,8 +4,9 @@
 #include "core/types.h"
 #include "nn/mlp.h"
 
-/* Observation is always built from `self` fighting `opp` (same feature layout
- * for recording player demos and for rival inference). */
+/* Observation is always built from `self` fighting `opp` (same layout for
+ * recording player demos and rival inference). Features emphasize WHERE the
+ * opponent is relative to you — not just that a button was pressed. */
 
 enum {
     MD_BTN_NONE = 0,
@@ -18,6 +19,13 @@ enum {
 
 void md_obs_build(const MdFightState *fight, const MdFighter *self, const MdFighter *opp,
                   float out[MD_NN_INPUT]);
+
+/* World-space distance between fighters (XZ). */
+float md_obs_fighter_dist(const MdFighter *a, const MdFighter *b);
+
+/* Approx attack reach for filtering demos / sanitizing policy. */
+float md_obs_weapon_light_reach(MdWeaponId weapon);
+float md_obs_weapon_heavy_reach(MdWeaponId weapon);
 
 int md_obs_encode_move(Vector2 move);
 int md_obs_encode_button(const MdIntent *intent);

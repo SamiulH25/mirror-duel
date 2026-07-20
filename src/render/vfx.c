@@ -11,6 +11,7 @@
 #define MD_CAM_BASE_X 0.0f
 #define MD_CAM_BASE_Y 26.0f
 #define MD_CAM_BASE_Z 20.0f
+#define MD_CAM_BASE_FOVY 42.0f
 
 #define MD_REACH_LIGHT 1.8f
 #define MD_REACH_HEAVY 2.3f
@@ -565,9 +566,42 @@ void md_vfx_apply_camera(MdGame *game)
     float oy = (cosf(t * 71.0f) * 0.55f) * amp;
     float oz = (sinf(t * 81.0f + 1.3f) + 0.35f * cosf(t * 97.0f)) * amp;
 
-    game->camera.position =
-        (Vector3){s_cam_base_pos.x + ox, s_cam_base_pos.y + oy, s_cam_base_pos.z + oz};
-    game->camera.target = (Vector3){s_cam_base_target.x + ox * 0.55f,
-                                    s_cam_base_target.y + oy * 0.35f,
-                                    s_cam_base_target.z + oz * 0.55f};
+    Vector3 target = s_cam_base_target;
+    Vector3 pos = s_cam_base_pos;
+    float fovy = MD_CAM_BASE_FOVY;
+
+    const MdPresentState *present = &game->fight.present;
+    float zoom = present->cam_zoom;
+    if (zoom < 0.0f) {
+        zoom = 0.0f;
+    }
+    if (zoom > 1.0f) {
+        zoom = 1.0f;
+    }
+
+    if (present->focus_fighter >= 0 && present->focus_fighter < MD_MAX_FIGHTERS) {
+        const MdFighter *focus = &game->fight.fighters[present->focus_fighter];
+        float bias = 0.28f + zoom * 0.42f;
+        target.x = s_cam_base_target.x * (1.0f - bias) + focus->position.x * bias;
+        target.y = s_cam_base_target.y * (1.0f - bias) + (focus->position.y + 1.0f) * bias * 0.35f;
+        target.z = s_cam_base_target.z * (1.0f - bias) + focus->position.z * bias;
+    }
+
+    if (zoom > 0.001f) {
+        /* Punch in: pull camera toward target and tighten FOV. */
+        pos.x = s_cam_base_pos.x + (target.x - s_cam_base_pos.x) * zoom * 0.35f;
+        pos.y = s_cam_base_pos.y - zoom * 6.5f;
+        pos.z = s_cam_base_pos.z + (target.z - s_cam_base_pos.z) * zoom * 0.35f;
+        if (pos.y < 12.0f) {
+            pos.y = 12.0f;
+        }
+        fovy = MD_CAM_BASE_FOVY * (1.0f - zoom * 0.28f);
+        if (fovy < 28.0f) {
+            fovy = 28.0f;
+        }
+    }
+
+    game->camera.position = (Vector3){pos.x + ox, pos.y + oy, pos.z + oz};
+    game->camera.target = (Vector3){target.x + ox * 0.55f, target.y + oy * 0.35f, target.z + oz * 0.55f};
+    game->camera.fovy = fovy;
 }

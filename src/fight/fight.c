@@ -1,8 +1,10 @@
 #include "fight/fight.h"
 
+#include "audio/audio.h"
 #include "fight/combat.h"
 #include "fight/aim.h"
 #include "fight/input.h"
+#include "render/present.h"
 #include "rival/rival.h"
 #include "weapons/weapons.h"
 
@@ -24,7 +26,6 @@ static const float MD_DASH_COOLDOWN = 0.7f;
 static const float MD_RING_OUT_MARGIN = 0.35f;
 static const float MD_MOVE_EPS = 0.01f;
 static const float MD_FACING_TURN_RATE = 14.0f;
-static const float MD_ROUND_END_DELAY = 1.5f;
 static const float MD_LOCKED_ACCEL_SCALE = 0.0f;
 static const float MD_BOW_CHARGE_MOVE_MUL = 0.35f;
 
@@ -99,6 +100,9 @@ void md_fight_reset_round(MdFightState *fight)
     bool match_over = fight->match_over;
     int match_winner = fight->match_winner;
     MdWeaponId selected = fight->selected_weapon;
+    MdWeaponId rival_w = fight->rival_weapon;
+    bool asymmetric = fight->asymmetric_weapons;
+    bool frozen = fight->frozen_rival;
 
     md_fighter_reset(&fight->fighters[MD_FIGHTER_PLAYER], MD_FIGHTER_PLAYER,
                      (Vector3){-5.0f, 0.0f, 0.0f}, 0.0f, true);
@@ -106,8 +110,14 @@ void md_fight_reset_round(MdFightState *fight)
                      (Vector3){5.0f, 0.0f, 0.0f}, PI, false);
 
     fight->selected_weapon = selected;
+    fight->asymmetric_weapons = asymmetric;
+    fight->frozen_rival = frozen;
+    if (!asymmetric || rival_w < 0 || rival_w >= MD_WEAPON_COUNT) {
+        rival_w = selected;
+    }
+    fight->rival_weapon = rival_w;
     md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_PLAYER], selected);
-    md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_RIVAL], selected);
+    md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_RIVAL], rival_w);
 
     fight->arena_radius = MD_ARENA_RADIUS;
     fight->round_over = false;
@@ -126,6 +136,12 @@ void md_fight_reset_round(MdFightState *fight)
     fight->match_over = match_over;
     fight->match_winner = match_winner;
     fight->rival_awakening = md_rival_awakening();
+
+    if (!match_over) {
+        md_present_begin_staredown(fight);
+    } else {
+        md_present_reset(&fight->present);
+    }
 }
 
 void md_fight_reset_match(MdFightState *fight)
@@ -141,6 +157,7 @@ void md_fight_init(MdFightState *fight)
 {
     memset(fight, 0, sizeof(*fight));
     fight->selected_weapon = MD_WEAPON_EMBER_BLADES;
+    fight->rival_weapon = MD_WEAPON_EMBER_BLADES;
     md_fight_reset_match(fight);
 }
 
@@ -221,6 +238,7 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
         f->dash_cooldown = MD_DASH_COOLDOWN;
         f->facing_yaw = atan2f(dash_dir.y, dash_dir.x);
         f->blocking = false;
+        md_audio_play(MD_SFX_DASH);
     }
 
     if (f->dash_timer > 0.0f) {
@@ -473,16 +491,21 @@ static void md_fight_trigger_ring_out(MdFightState *fight, MdFighterId fallen)
     fight->round_over = true;
     fight->ring_out_fighter = (int)fallen;
     fight->round_winner = (int)(1 - fallen);
-    fight->round_end_timer = MD_ROUND_END_DELAY;
+    fight->round_end_timer = 0.0f;
+    md_audio_play(MD_SFX_RINGOUT);
+    md_present_begin_ringout(fight, (int)fallen);
 }
 
-void md_fight_update(MdFightState *fight, float dt)
+void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
 {
     static bool s_trained_this_round = false;
 
     fight->rival_awakening = md_rival_awakening();
 
-    /* Hitstop: pause sim, only age VFX. */
+    /* Cinematic clock uses wall dt; returns scaled dt for combat sim. */
+    float sim_dt = md_present_update(fight, dt);
+
+    /* Hitstop: pause sim, only age VFX (wall clock). */
     if (fight->hitstop_timer > 0.0f) {
         fight->hitstop_timer -= dt;
         if (fight->hitstop_timer < 0.0f) {
@@ -502,20 +525,38 @@ void md_fight_update(MdFightState *fight, float dt)
         if (fight->match_over) {
             return;
         }
+        /* Hold award/reset through KO / ring-out / banner / reform beats. */
+        if (md_present_should_hold_round(&fight->present)) {
+            return;
+        }
         if (fight->round_end_timer > 0.0f) {
             fight->round_end_timer -= dt;
-            if (fight->round_end_timer <= 0.0f) {
-                fight->round_end_timer = 0.0f;
-                md_fight_award_round_if_needed(fight);
-                s_trained_this_round = false;
+            if (fight->round_end_timer > 0.0f) {
+                return;
             }
+            fight->round_end_timer = 0.0f;
         }
+        md_fight_award_round_if_needed(fight);
+        s_trained_this_round = false;
         return;
     }
 
     s_trained_this_round = false;
 
-    MdPlayerInput player_in = md_input_poll_player();
+    /* Stare-down / reform: idle both fighters; no player or AI intent. */
+    if (md_present_blocks_gameplay(&fight->present)) {
+        for (int i = 0; i < MD_MAX_FIGHTERS; ++i) {
+            MdFighter *f = &fight->fighters[i];
+            f->velocity.x = 0.0f;
+            f->velocity.z = 0.0f;
+            f->velocity.y = 0.0f;
+            f->blocking = false;
+        }
+        md_combat_update_vfx(fight, sim_dt);
+        return;
+    }
+
+    MdPlayerInput player_in = md_input_poll_player(camera);
     MdIntent intents[MD_MAX_FIGHTERS];
     intents[MD_FIGHTER_PLAYER] = player_in.intent;
 
@@ -527,7 +568,7 @@ void md_fight_update(MdFightState *fight, float dt)
     MdFighter *rival = &fight->fighters[MD_FIGHTER_RIVAL];
 
     /* Keyboard-only aim assist before attacks. */
-    md_aim_update_facing(player, fight, &player_in, dt);
+    md_aim_update_facing(player, fight, &player_in, sim_dt);
     if (player_in.device == MD_INPUT_DEVICE_KEYBOARD) {
         if (player_in.intent.finisher) {
             md_aim_assist_on_attack(player, rival, MD_ATK_FINISHER);
@@ -556,7 +597,7 @@ void md_fight_update(MdFightState *fight, float dt)
 
     for (int i = 0; i < MD_MAX_FIGHTERS; ++i) {
         MdFighter *f = &fight->fighters[i];
-        md_fight_apply_intent(fight, f, &intents[i], dt);
+        md_fight_apply_intent(fight, f, &intents[i], sim_dt);
 
         if (prev_phase[i] == MD_PHASE_NONE &&
             (f->attack.phase == MD_PHASE_STARTUP || f->attack.phase == MD_PHASE_CHARGE)) {
@@ -565,24 +606,25 @@ void md_fight_update(MdFightState *fight, float dt)
                                  : 0.75f;
             if (!f->attack.is_projectile || f->attack.phase == MD_PHASE_STARTUP) {
                 md_fight_push_slash_vfx(fight, f, strength);
+                md_audio_play(MD_SFX_SWING);
             }
         }
 
         if (f->dash_cooldown > 0.0f) {
-            f->dash_cooldown -= dt;
+            f->dash_cooldown -= sim_dt;
             if (f->dash_cooldown < 0.0f) {
                 f->dash_cooldown = 0.0f;
             }
         }
 
         if (f->hit_stun > 0.0f) {
-            f->hit_stun -= dt;
+            f->hit_stun -= sim_dt;
             if (f->hit_stun < 0.0f) {
                 f->hit_stun = 0.0f;
             }
         }
         if (f->block_stun > 0.0f) {
-            f->block_stun -= dt;
+            f->block_stun -= sim_dt;
             if (f->block_stun < 0.0f) {
                 f->block_stun = 0.0f;
             }
@@ -590,7 +632,7 @@ void md_fight_update(MdFightState *fight, float dt)
 
         /* Update attacks before integrate so finisher lunge / charge release apply this tick. */
         MdAttackPhase before = f->attack.phase;
-        md_combat_update_attack(fight, f, dt);
+        md_combat_update_attack(fight, f, sim_dt);
         if (before == MD_PHASE_STARTUP && f->attack.phase == MD_PHASE_ACTIVE) {
             float strength = (f->attack.kind == MD_ATK_HEAVY || f->attack.kind == MD_ATK_FINISHER)
                                  ? 1.0f
@@ -598,9 +640,9 @@ void md_fight_update(MdFightState *fight, float dt)
             md_fight_push_slash_vfx(fight, f, strength);
         }
 
-        f->position.x += f->velocity.x * dt;
+        f->position.x += f->velocity.x * sim_dt;
         f->position.y = 0.0f;
-        f->position.z += f->velocity.z * dt;
+        f->position.z += f->velocity.z * sim_dt;
 
         float horiz = sqrtf(f->position.x * f->position.x + f->position.z * f->position.z);
         float limit = fight->arena_radius - MD_RING_OUT_MARGIN;
@@ -613,8 +655,22 @@ void md_fight_update(MdFightState *fight, float dt)
 
     if (!fight->round_over) {
         md_combat_resolve_hits(fight);
-        md_combat_update_projectiles(fight, dt);
+        if (fight->ko_fighter >= 0 && fight->present.phase == MD_PRESENT_FIGHTING) {
+            int focus = fight->round_winner;
+            if (focus < 0) {
+                focus = 1 - fight->ko_fighter;
+            }
+            md_present_begin_ko(fight, focus);
+        }
+        md_combat_update_projectiles(fight, sim_dt);
+        if (fight->ko_fighter >= 0 && fight->present.phase == MD_PRESENT_FIGHTING) {
+            int focus = fight->round_winner;
+            if (focus < 0) {
+                focus = 1 - fight->ko_fighter;
+            }
+            md_present_begin_ko(fight, focus);
+        }
     }
 
-    md_combat_update_vfx(fight, dt);
+    md_combat_update_vfx(fight, sim_dt);
 }

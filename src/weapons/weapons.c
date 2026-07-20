@@ -84,8 +84,8 @@ static const MdAttackDef MD_ATK_BLADES_LIGHT = {
     .shake = 0.15f,
 };
 static const MdAttackDef MD_ATK_BLADES_HEAVY = {
-    .timing = {0.18f, 0.10f, 0.32f},
-    .damage = 18.0f,
+    .timing = {0.18f, 0.10f, 0.34f},
+    .damage = 16.0f,
     .reach = 2.3f,
     .arc_half_rad = 0.95f,
     .hitbox_radius = 0.70f,
@@ -107,9 +107,9 @@ static const MdAttackDef MD_ATK_BLADES_FINISHER = {
 };
 
 static const MdAttackDef MD_ATK_GLAIVE_LIGHT = {
-    .timing = {0.10f, 0.07f, 0.18f},
+    .timing = {0.10f, 0.07f, 0.16f},
     .damage = 9.0f,
-    .reach = 3.2f,
+    .reach = 3.4f,
     .arc_half_rad = 0.28f,
     .hitbox_radius = 0.45f,
     .knockback = 5.0f,
@@ -141,8 +141,8 @@ static const MdAttackDef MD_ATK_GLAIVE_FINISHER = {
 };
 
 static const MdAttackDef MD_ATK_BOW_LIGHT = {
-    .timing = {0.05f, 0.03f, 0.25f},
-    .damage = 7.0f,
+    .timing = {0.05f, 0.03f, 0.28f},
+    .damage = 6.0f,
     .reach = 1.0f,
     .arc_half_rad = 0.2f,
     .hitbox_radius = 0.25f,
@@ -190,7 +190,7 @@ static const MdAttackDef MD_ATK_SHIELD_LIGHT = {
     .shake = 0.16f,
 };
 static const MdAttackDef MD_ATK_SHIELD_HEAVY = {
-    .timing = {0.16f, 0.09f, 0.30f},
+    .timing = {0.16f, 0.09f, 0.36f},
     .damage = 20.0f,
     .reach = 2.0f,
     .arc_half_rad = 0.45f,
@@ -201,8 +201,8 @@ static const MdAttackDef MD_ATK_SHIELD_HEAVY = {
     .shake = 0.38f,
 };
 static const MdAttackDef MD_ATK_SHIELD_FINISHER = {
-    .timing = {0.16f, 0.14f, 0.34f},
-    .damage = 24.0f,
+    .timing = {0.20f, 0.14f, 0.36f},
+    .damage = 20.0f,
     .reach = 0.0f,
     .arc_half_rad = 0.0f,
     .hitbox_radius = 0.5f,
@@ -211,7 +211,7 @@ static const MdAttackDef MD_ATK_SHIELD_FINISHER = {
     .hitstop = 0.18f,
     .shake = 0.70f,
     .is_aoe = true,
-    .aoe_radius = 2.8f,
+    .aoe_radius = 2.5f,
 };
 
 static const MdAttackDef *md_weapon_attack_def(MdWeaponId weapon, MdAttackKind kind)

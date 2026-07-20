@@ -1,6 +1,7 @@
 #include "fight/combat.h"
 #include "fight/aim.h"
 
+#include "audio/audio.h"
 #include "weapons/weapons.h"
 
 #include "raymath.h"
@@ -526,6 +527,13 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
     md_combat_push_vfx(fight, MD_VFX_SPARK, contact, dir,
                        shake > 0.25f ? 1.2f : 0.8f, attacker->ember_team);
 
+    {
+        bool heavy = (attacker->attack.kind == MD_ATK_HEAVY ||
+                      attacker->attack.kind == MD_ATK_FINISHER ||
+                      (from_projectile && knockback > 5.0f));
+        md_audio_play_hit(heavy, blocked, attacker->ember_team);
+    }
+
     fight->hitstop_timer = hitstop;
     if (blocked) {
         shake *= 0.55f;
@@ -540,6 +548,7 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
         fight->round_winner = (int)attacker->id;
         fight->round_over = true;
         fight->round_end_timer = MD_ROUND_END_DELAY;
+        md_audio_play(MD_SFX_KO);
     }
 }
 

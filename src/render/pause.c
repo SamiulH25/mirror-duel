@@ -1,0 +1,101 @@
+#include "render/pause.h"
+
+#include "audio/audio.h"
+#include "fight/input.h"
+#include "render/menu.h"
+
+#include "raylib.h"
+
+#include <math.h>
+
+/* Soft pause — Obsidian Rift curtain (dark void + ember accents). */
+static const Color kCurtain = {4, 5, 8, 175};
+static const Color kBand = {10, 11, 14, 235};
+static const Color kTitle = {235, 225, 210, 255};
+static const Color kMuted = {160, 150, 140, 220};
+static const Color kEmber = {255, 120, 48, 255};
+static const Color kEmberHot = {255, 185, 90, 255};
+
+void md_pause_open(MdGame *game)
+{
+    if (game == NULL) {
+        return;
+    }
+    game->scene_before_pause = MD_SCENE_FIGHT;
+    game->pause.cursor = MD_PAUSE_RESUME;
+    game->scene = MD_SCENE_PAUSE;
+}
+
+void md_pause_update(MdGame *game)
+{
+    if (game == NULL) {
+        return;
+    }
+
+    int cursor = game->pause.cursor;
+    if (md_input_menu_navigate(&cursor, MD_PAUSE_ENTRY_COUNT, 1)) {
+        game->pause.cursor = cursor;
+        md_audio_play(MD_SFX_UI_MOVE);
+    }
+
+    /* Esc is owned by game.c (resume). Back / B also resume. */
+    if (md_input_menu_back()) {
+        game->scene = MD_SCENE_FIGHT;
+        return;
+    }
+
+    if (!md_input_menu_confirm()) {
+        return;
+    }
+
+    md_audio_play(MD_SFX_UI_CONFIRM);
+    switch ((MdPauseEntry)game->pause.cursor) {
+    case MD_PAUSE_RESUME:
+        game->scene = MD_SCENE_FIGHT;
+        break;
+    case MD_PAUSE_HUB:
+        md_menu_init(game);
+        break;
+    case MD_PAUSE_QUIT:
+        game->quit = true;
+        break;
+    default:
+        break;
+    }
+}
+
+void md_pause_draw(const MdGame *game)
+{
+    if (game == NULL) {
+        return;
+    }
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+    float pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 2.2f));
+
+    DrawRectangle(0, 0, sw, sh, kCurtain);
+    DrawRectangle(0, sh / 2 - 120, sw, 240, kBand);
+    DrawRectangle(0, sh / 2 - 120, sw, 3, Fade(kEmber, 0.50f + 0.25f * pulse));
+    DrawRectangle(0, sh / 2 + 117, sw, 3, Fade(kEmber, 0.30f + 0.20f * pulse));
+
+    const char *title = "PAUSED";
+    int tw = MeasureText(title, 36);
+    DrawText(title, (sw - tw) / 2 + 1, sh / 2 - 96 + 1, 36, Fade(BLACK, 0.45f));
+    DrawText(title, (sw - tw) / 2, sh / 2 - 96, 36, kTitle);
+
+    static const char *labels[MD_PAUSE_ENTRY_COUNT] = {"RESUME", "RIFT HUB", "QUIT"};
+    for (int i = 0; i < MD_PAUSE_ENTRY_COUNT; ++i) {
+        bool sel = (i == game->pause.cursor);
+        Color c = sel ? kEmberHot : (Color){190, 180, 170, 220};
+        int size = sel ? 26 : 20;
+        int lw = MeasureText(labels[i], size);
+        int y = sh / 2 - 28 + i * 36;
+        if (sel) {
+            DrawRectangle((sw - lw) / 2 - 18, y + 4, 4, size - 4, Fade(kEmber, 0.70f + 0.25f * pulse));
+        }
+        DrawText(labels[i], (sw - lw) / 2, y, size, c);
+    }
+
+    const char *hint = "Esc · Back  resume";
+    DrawText(hint, (sw - MeasureText(hint, 16)) / 2, sh / 2 + 92, 16, Fade(kMuted, 0.95f));
+}

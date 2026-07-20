@@ -62,12 +62,12 @@ Fight yourself. Outgrow yourself. Or get erased by the you that learned faster.
 ## 4. Core gameplay loop
 
 ```
-Profile load → Weapon select → Stare-down intro
-    → Round fight (timed or to KO)
-    → KO / ring-out cinematic
-    → Between-round: rival reforms (awakening VFX) + silent MLP update
-    → Next round (best of 5)
-    → Match end → save weights → rematch / change weapon / shatter rival
+Boot splash → Main Menu (Rift Hub)
+    → Duel → Weapon select → Stare-down
+    → Round fight → KO / ring-out cinematic
+    → Between-round: rival reforms + silent MLP update
+    → Best of 5 → Match end → save weights + chronicle
+    → Rematch / Past Self / Change arm / Return to Hub
 ```
 
 ### Win conditions
@@ -79,6 +79,9 @@ Profile load → Weapon select → Stare-down intro
 - HP (shown primarily as armor damage / shell integrity)
 - Stamina or dash charges (optional; start with cooldown-only dash)
 - Weapon-specific meter for finisher (fills on hit / damage)
+
+### Progression fantasy (M7+)
+You and the mirror climb the same rift. Ember earns a **Legend** (your scars / wins). Mercury earns **Awakening** (its plating). Neither shows numbers or ML jargon — only silhouette, title, and hub atmosphere.
 
 ---
 
@@ -326,20 +329,39 @@ spawn VFX events
 - Weights: `saves/rival.mdweights`
 - Shatter: Delete/Backspace on weapon select
 
-### M5 — Presentation polish
+### M5 — Presentation polish ✅
 - Stare-down, KO slow-mo, ring-out cinematic
 - Between-round reform
 - SFX bed + hit sounds
 - Menu / profile light polish
 
-**Exit:** mute-test trailer moment exists in-engine.
+**Exit:** mute-test trailer moment exists in-engine. **Done.**
+- Skip stare/reform: attack / confirm
+- Mute: **M**
+- Procedural audio (no asset pack required)
 
-### M6 — Stretch
-- Frozen snapshot rematch
-- Asymmetric weapons mode
-- Controller mapping UI
-- Simple particle / shader upgrades
-- Balance pass
+### M6 — Stretch ✅
+- Frozen snapshot rematch ("Rematch Past Self" — **F** / pad X)
+- Asymmetric weapons mode (**T** / LB on select)
+- Controller mapping UI (**C** / Start)
+- Particle / juice upgrades (drifts, rim suck, dash afterimages, vignette)
+- Balance pass (modest attack-def tuning)
+
+**Exit:** stretch features playable end-to-end. **Done.**
+- Snapshot: `saves/rival_snapshot.mdweights`; learning off while frozen
+- Binds: `saves/controls.cfg`
+
+### M7 — Rift Hub & co-evolution ✅
+- Boot splash → branded Rift Hub over live arena (twins + DUEL CTA)
+- Dual progression: Ember Legend (SPARK→INFERNO) ↔ Mercury Awakening
+- Soft pause (Resume · Hub · Quit); Match Over → Hub
+- Chronicle line + whispers; profile at `saves/profile.md`
+
+**Exit:** hub mute-test + co-evolution readable. **Done.**
+- Hub: DUEL · Past Self · Controls · Shatter · Quit
+- Esc mid-fight → pause; Esc on Hub → quit
+- Shatter resets mirror only; Legend persists
+- Design notes (gates, look rules) retained above in §4 progression fantasy
 
 ---
 
@@ -350,6 +372,7 @@ spawn VFX events
 - [ ] Can I tell weapons apart without reading text?
 - [ ] Does the rival ever do something that made me say “rude”?
 - [ ] Mute test: does a clash still look cool?
+- [ ] Hub test: do I feel *us* getting sharper after a few matches? (M7)
 
 ---
 
@@ -362,14 +385,16 @@ spawn VFX events
 | Scope explosion on VFX | Placeholder meshes + strong timing juice before art |
 | Combat not fun | Lock M2 until juice is good; no M3/M4 early |
 | C NN bugs | Unit-test forward/backward on XOR / tiny imitation set |
+| Hub feels like a pause menu | Full-bleed rift + twin silhouettes; brand first; one CTA |
+| Legend gates feel grindy | Low thresholds; wins matter more than time; art > numbers |
 
 ---
 
 ## 13. Immediate next actions
 
-1. Agree / amend this plan (weapons, milestones, open decisions)
-2. Scaffold M0 (CMake + raylib + window)
-3. Jump to M1 arena sandbox
+1. Playtest Rift Hub mute-test + “one more duel from the menu”
+2. Optional: fullscreen, richer meshes, further rival / legend tuning
+3. Commit when ready
 
 ---
 
@@ -380,4 +405,8 @@ spawn VFX events
 | 2026-07-19 | Initial plan: Obsidian Rift, 4 weapons, M0–M6, raylib + C MLP |
 | 2026-07-19 | **M3 landed:** 4 weapons, select screen, finishers/meter, projectiles, clearer HUD controls. Next: **M4 rival brain**. |
 | 2026-07-19 | **M4 landed:** hand-rolled C MLP, imitation between rounds, `saves/rival.mdweights`, awakening plating, Shatter Rival. `make test` covers MLP + obs. |
+| 2026-07-19 | **M5 landed:** stare-down, KO slow-mo, ring-out fall, mirror reform, procedural SFX/bed, UI polish. Mute **M**. Next: **M6 stretch**. |
+| 2026-07-20 | **M6 landed:** Rematch Past Self, asymmetric kits, remappable controls, arena juice, balance pass. Plan milestones M0–M6 complete. |
+| 2026-07-20 | **M7 planned:** Rift Hub + dual progression (Ember Legend ↔ Mercury Awakening). Look-first hub; single silent profile; pause→hub. |
+| 2026-07-20 | **M7 landed:** trailer hub, Ember Legend plating, pause/Hub loop, `saves/profile.md`. Milestones M0–M7 complete. |
 | 2026-07-19 | **M2 core wiring:** match-over scene, hitstop-aware fixed update, R rematch/round reset flow, README controls, Makefile `combat.c`/`vfx.c`. Combat/VFX modules still landing. |

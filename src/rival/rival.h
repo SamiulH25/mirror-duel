@@ -5,14 +5,21 @@
 
 /* Persistent learning rival: records player demos, imitates between rounds. */
 
-#define MD_RIVAL_SAVE_PATH "saves/rival.mdweights"
+#define MD_RIVAL_SAVE_PATH "saves/rival_v2.mdweights"
+#define MD_RIVAL_SNAPSHOT_PATH "saves/rival_snapshot.mdweights"
 #define MD_RIVAL_AWAKENING_MAX 3
 
 void md_rival_init(void);
 void md_rival_shutdown(void);
 
-/* Wipe weights + buffer (Shatter Rival). */
+/* Wipe weights + buffer (Shatter Rival). Also clears snapshot. */
 void md_rival_shatter(void);
+
+/* M6: frozen snapshot ("Rematch Past Self"). */
+void md_rival_capture_snapshot(void); /* copy live weights → snapshot file */
+bool md_rival_has_snapshot(void);
+void md_rival_set_frozen(bool frozen); /* decide/train gate; true = past-self mode */
+bool md_rival_is_frozen(void);
 
 /* Blend scripted fallback with learned policy. */
 MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted);

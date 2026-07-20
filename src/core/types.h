@@ -16,12 +16,58 @@
 #define MD_FINISHER_METER_MAX 100.0f
 
 typedef enum MdScene {
-    MD_SCENE_BOOT = 0,
+    MD_SCENE_BOOT = 0,       /* short brand splash → MENU */
+    MD_SCENE_MENU,           /* M7 Rift Hub */
     MD_SCENE_WEAPON_SELECT,
     MD_SCENE_FIGHT,
     MD_SCENE_MATCH_OVER,
+    MD_SCENE_CONTROLS,       /* remappable bindings */
+    MD_SCENE_PAUSE,          /* soft pause over fight */
     MD_SCENE_COUNT
 } MdScene;
+
+/* Ember Legend (player) — diegetic titles, never show as XP. */
+typedef enum MdLegendStage {
+    MD_LEGEND_SPARK = 0,
+    MD_LEGEND_KINDLED = 1,
+    MD_LEGEND_BLAZE = 2,
+    MD_LEGEND_INFERNO = 3
+} MdLegendStage;
+
+typedef enum MdMenuEntry {
+    MD_MENU_DUEL = 0,
+    MD_MENU_PAST_SELF,
+    MD_MENU_CONTROLS,
+    MD_MENU_SHATTER,
+    MD_MENU_QUIT,
+    MD_MENU_ENTRY_COUNT
+} MdMenuEntry;
+
+typedef enum MdPauseEntry {
+    MD_PAUSE_RESUME = 0,
+    MD_PAUSE_HUB,
+    MD_PAUSE_QUIT,
+    MD_PAUSE_ENTRY_COUNT
+} MdPauseEntry;
+
+typedef enum MdPresentPhase {
+    MD_PRESENT_NONE = 0,
+    MD_PRESENT_STAREDOWN,   /* pre-round stare */
+    MD_PRESENT_FIGHTING,    /* normal combat */
+    MD_PRESENT_KO_SLOWMO,   /* finishing blow slow-mo */
+    MD_PRESENT_RINGOUT,     /* fall into rift */
+    MD_PRESENT_REFORM,      /* between-round rival reform */
+    MD_PRESENT_ROUND_BANNER /* brief KO/RING OUT hold */
+} MdPresentPhase;
+
+typedef struct MdPresentState {
+    MdPresentPhase phase;
+    float timer;          /* counts down current beat */
+    float time_scale;     /* 1 = normal, <1 slow-mo */
+    float cam_zoom;       /* 0 = default, >0 punch-in */
+    int focus_fighter;    /* -1 none, else MdFighterId for camera bias */
+    bool skip_requested;  /* player mashed to skip stare/reform */
+} MdPresentState;
 
 typedef enum MdFighterId {
     MD_FIGHTER_PLAYER = 0,
@@ -151,19 +197,55 @@ typedef struct MdFightState {
     float round_end_timer;
     MdVfxEvent vfx[MD_MAX_VFX];
     int vfx_count;
-    MdWeaponId selected_weapon; /* mirrored to both fighters */
+    MdWeaponId selected_weapon; /* player weapon */
+    MdWeaponId rival_weapon;    /* rival weapon (equals selected unless asymmetric) */
+    bool asymmetric_weapons;    /* true = independent kits */
+    bool frozen_rival;          /* true = use snapshot net; no learning this match */
     int rival_awakening;        /* 0..3 visual stage from learning rival */
+    int player_legend;          /* 0..3 Ember Legend stage (MdLegendStage) */
+    MdPresentState present;     /* M5 cinematic beats */
 } MdFightState;
 
 typedef struct MdWeaponSelectState {
-    int cursor; /* 0..3 */
+    int cursor;       /* 0..3 player weapon cursor */
+    int rival_cursor; /* 0..3 rival weapon (asymmetric) */
+    int focus;        /* 0 = player row, 1 = rival row when asymmetric */
+    bool asymmetric;  /* toggle on select screen */
     bool confirmed;
 } MdWeaponSelectState;
 
+typedef struct MdMenuState {
+    int cursor;              /* MdMenuEntry */
+    bool shatter_confirm;    /* second press required for Shatter */
+    float boot_timer;        /* splash countdown when arriving from BOOT */
+    float whisper_timer;     /* one-shot hub whisper display */
+    char whisper[96];
+} MdMenuState;
+
+typedef struct MdPauseState {
+    int cursor; /* MdPauseEntry */
+} MdPauseState;
+
+/* Lightweight local chronicle — no name entry. */
+typedef struct MdProfile {
+    uint32_t matches_played;
+    uint32_t matches_won;
+    uint32_t matches_lost;
+    bool apex_beaten;          /* won a match vs APEX awakening rival */
+    bool whisper_inferno_seen;
+    bool whisper_apex_seen;
+    int last_weapon;           /* MdWeaponId */
+} MdProfile;
+
 typedef struct MdGame {
     MdScene scene;
+    MdScene scene_before_controls; /* return target after MD_SCENE_CONTROLS */
+    MdScene scene_before_pause;    /* should be FIGHT */
     MdFightState fight;
     MdWeaponSelectState weapon_select;
+    MdMenuState menu;
+    MdPauseState pause;
+    MdProfile profile;
     Camera3D camera;
     uint64_t tick;
     bool quit;

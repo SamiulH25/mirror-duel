@@ -8,22 +8,46 @@ typedef enum MdInputDevice {
     MD_INPUT_DEVICE_GAMEPAD = 1
 } MdInputDevice;
 
+/* Remappable combat actions (sticks/WASD stay fixed). */
+typedef enum MdActionBind {
+    MD_BIND_DASH = 0,
+    MD_BIND_LIGHT,
+    MD_BIND_HEAVY,
+    MD_BIND_BLOCK,
+    MD_BIND_FINISHER,
+    MD_BIND_COUNT
+} MdActionBind;
+
 typedef struct MdPlayerInput {
     MdIntent intent;
-    Vector2 aim; /* normalized XZ aim; length 0 = no explicit aim */
+    Vector2 aim; /* world XZ aim direction; length 0 = none */
     bool has_aim;
     MdInputDevice device;
 } MdPlayerInput;
 
-/* Poll player input for the fight scene. */
-MdPlayerInput md_input_poll_player(void);
+/* Poll player input. Pass the active fight camera so move/aim are screen-relative:
+ * Right on stick/keyboard = right on screen, Up = up on screen. */
+MdPlayerInput md_input_poll_player(const Camera3D *camera);
 
-/* Last device that sent meaningful input (for HUD hints). */
 MdInputDevice md_input_last_device(void);
 bool md_input_gamepad_connected(void);
 
-/* Weapon select / menus — returns true if confirm pressed this frame. */
 bool md_input_menu_navigate(int *cursor, int count, int grid_cols);
 bool md_input_menu_confirm(void);
+bool md_input_menu_back(void); /* Esc already quits globally; use B / Backspace */
+
+/* M6 bindings — defaults match README; persist to saves/controls.cfg */
+void md_input_bindings_init(void);
+void md_input_bindings_reset_defaults(void);
+bool md_input_bindings_load(void);
+bool md_input_bindings_save(void);
+const char *md_input_bind_name(MdActionBind action);       /* "Dash" */
+const char *md_input_bind_key_label(MdActionBind action);  /* "Left Shift" */
+const char *md_input_bind_pad_label(MdActionBind action);  /* "RB" */
+bool md_input_bindings_listening(void);
+void md_input_bindings_begin_rebind(MdActionBind action);
+void md_input_bindings_cancel_rebind(void);
+/* Call each frame while listening; returns true when a new bind is captured. */
+bool md_input_bindings_poll_rebind(void);
 
 #endif /* MIRROR_DUEL_INPUT_H */

@@ -1,10 +1,15 @@
 #include "render/weapon_select.h"
 
+#include "audio/audio.h"
+#include "core/profile.h"
 #include "fight/fight.h"
 #include "fight/input.h"
+#include "rival/rival.h"
 
 #include "raylib.h"
 
+#include <math.h>
+#include <stdio.h>
 #include <stddef.h>
 
 /* Local copy tables matching MdWeaponId — self-contained if weapons.c is absent. */
@@ -47,10 +52,13 @@ static const Color kEmberHot = {255, 185, 90, 255};
 static const Color kCardBg = {22, 20, 24, 245};
 static const Color kCardIdle = {55, 50, 46, 220};
 static const Color kCardText = {220, 212, 200, 255};
+static const Color kMercury = {90, 200, 220, 230};
+static const Color kMercuryHot = {140, 230, 245, 255};
 
 /* Brief flash before transitioning into the fight. */
 static float s_confirm_flash = 0.0f;
 static bool s_confirm_pending = false;
+static float s_shatter_flash = 0.0f;
 
 static const MdWeaponSelectCopy *md_weapon_select_copy(int index)
 {
@@ -60,24 +68,63 @@ static const MdWeaponSelectCopy *md_weapon_select_copy(int index)
     return &kWeaponCopy[index];
 }
 
+static MdWeaponId md_weapon_select_clamp_id(int cursor)
+{
+    if (cursor < 0 || cursor >= MD_WEAPON_COUNT) {
+        return MD_WEAPON_EMBER_BLADES;
+    }
+    return (MdWeaponId)cursor;
+}
+
 static void md_weapon_select_apply_and_start(MdGame *game)
 {
-    MdWeaponId id = (MdWeaponId)game->weapon_select.cursor;
-    if (id < 0 || id >= MD_WEAPON_COUNT) {
-        id = MD_WEAPON_EMBER_BLADES;
-        game->weapon_select.cursor = (int)id;
+    MdWeaponSelectState *ws = &game->weapon_select;
+    MdWeaponId player_id = md_weapon_select_clamp_id(ws->cursor);
+    ws->cursor = (int)player_id;
+
+    MdWeaponId rival_id = player_id;
+    if (ws->asymmetric) {
+        rival_id = md_weapon_select_clamp_id(ws->rival_cursor);
+        ws->rival_cursor = (int)rival_id;
     }
 
-    game->weapon_select.confirmed = true;
-    game->fight.selected_weapon = id;
+    ws->confirmed = true;
+    /* Fresh loadout always fights the live rival — clear past-self freeze. */
+    md_rival_set_frozen(false);
+    game->fight.frozen_rival = false;
+    game->fight.selected_weapon = player_id;
+    game->fight.rival_weapon = rival_id;
+    game->fight.asymmetric_weapons = ws->asymmetric;
     md_fight_reset_match(&game->fight);
-    game->fight.selected_weapon = id;
-    game->fight.fighters[MD_FIGHTER_PLAYER].weapon = id;
-    game->fight.fighters[MD_FIGHTER_RIVAL].weapon = id;
     game->scene = MD_SCENE_FIGHT;
 
     s_confirm_flash = 0.0f;
     s_confirm_pending = false;
+}
+
+static bool md_weapon_select_toggle_asymmetric(void)
+{
+    if (IsKeyPressed(KEY_T)) {
+        return true;
+    }
+    if (md_input_gamepad_connected() &&
+        IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_TRIGGER_1)) {
+        return true;
+    }
+    return false;
+}
+
+/* Step back from rival pick → your pick (Tab / gamepad B). Backspace is Shatter. */
+static bool md_weapon_select_step_back(void)
+{
+    if (IsKeyPressed(KEY_TAB)) {
+        return true;
+    }
+    if (md_input_gamepad_connected() &&
+        IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) {
+        return true;
+    }
+    return false;
 }
 
 void md_weapon_select_init(MdGame *game)
@@ -87,9 +134,15 @@ void md_weapon_select_init(MdGame *game)
     }
 
     game->weapon_select.cursor = 0;
+    game->weapon_select.rival_cursor = 0;
+    game->weapon_select.focus = 0;
+    game->weapon_select.asymmetric = false;
     game->weapon_select.confirmed = false;
+    md_rival_set_frozen(false);
+    game->fight.frozen_rival = false;
     s_confirm_flash = 0.0f;
     s_confirm_pending = false;
+    s_shatter_flash = 0.0f;
 }
 
 void md_weapon_select_update(MdGame *game)
@@ -98,6 +151,21 @@ void md_weapon_select_update(MdGame *game)
         return;
     }
 
+    MdWeaponSelectState *ws = &game->weapon_select;
+
+    if (s_shatter_flash > 0.0f) {
+        s_shatter_flash -= GetFrameTime();
+        if (s_shatter_flash < 0.0f) {
+            s_shatter_flash = 0.0f;
+        }
+    }
+
+    /* Brief pulse when Shatter is pressed (game.c owns the wipe). */
+    if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE) ||
+        (md_input_gamepad_connected() &&
+         IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT))) {
+        s_shatter_flash = 0.45f;
+    }
     if (s_confirm_pending) {
         s_confirm_flash -= GetFrameTime();
         if (s_confirm_flash <= 0.0f) {
@@ -106,13 +174,40 @@ void md_weapon_select_update(MdGame *game)
         return;
     }
 
-    int cursor = game->weapon_select.cursor;
-    md_input_menu_navigate(&cursor, MD_WEAPON_COUNT, 2);
-    game->weapon_select.cursor = cursor;
+    if (md_weapon_select_toggle_asymmetric()) {
+        ws->asymmetric = !ws->asymmetric;
+        ws->focus = 0;
+        if (!ws->asymmetric) {
+            ws->rival_cursor = ws->cursor;
+        }
+        md_audio_play(MD_SFX_UI_MOVE);
+    }
+
+    if (ws->asymmetric && ws->focus == 1 && md_weapon_select_step_back()) {
+        ws->focus = 0;
+        md_audio_play(MD_SFX_UI_MOVE);
+        return;
+    }
+
+    int *active = &ws->cursor;
+    if (ws->asymmetric && ws->focus == 1) {
+        active = &ws->rival_cursor;
+    }
+    int cursor = *active;
+    if (md_input_menu_navigate(&cursor, MD_WEAPON_COUNT, 2)) {
+        md_audio_play(MD_SFX_UI_MOVE);
+    }
+    *active = cursor;
 
     if (md_input_menu_confirm()) {
+        if (ws->asymmetric && ws->focus == 0) {
+            ws->focus = 1;
+            md_audio_play(MD_SFX_UI_CONFIRM);
+            return;
+        }
         s_confirm_pending = true;
         s_confirm_flash = 0.14f;
+        md_audio_play(MD_SFX_UI_CONFIRM);
     }
 }
 
@@ -122,96 +217,240 @@ void md_weapon_select_draw(const MdGame *game)
         return;
     }
 
+    const MdWeaponSelectState *ws = &game->weapon_select;
     const int sw = GetScreenWidth();
     const int sh = GetScreenHeight();
-    const int cursor = game->weapon_select.cursor;
-    const MdWeaponSelectCopy *sel = md_weapon_select_copy(cursor);
+    const bool asym = ws->asymmetric;
+    const int focus = asym ? ws->focus : 0;
+    const int active_cursor = (focus == 1) ? ws->rival_cursor : ws->cursor;
+    const MdWeaponSelectCopy *sel = md_weapon_select_copy(active_cursor);
+    const float t = (float)GetTime();
+    const float pulse = 0.5f + 0.5f * sinf(t * 2.4f);
+    const float ember_line = 0.55f + 0.45f * sinf(t * 3.1f);
+    const Color accent = (focus == 1) ? kMercury : kEmber;
+    const Color accent_hot = (focus == 1) ? kMercuryHot : kEmberHot;
+
+    int awakening = game->fight.rival_awakening;
+    {
+        int live = md_rival_awakening();
+        if (live >= 0) {
+            awakening = live;
+        }
+    }
+    MdLegendStage legend = md_profile_legend(&game->profile);
+    const char *legend_name = md_legend_name(legend);
+    const char *awake_name = md_awakening_title(awakening);
 
     /* Full-screen dark overlay — Obsidian Rift panel. */
     DrawRectangle(0, 0, sw, sh, kPanelBg);
     DrawRectangleLinesEx((Rectangle){18.0f, 18.0f, (float)(sw - 36), (float)(sh - 36)}, 2.0f,
                          kPanelEdge);
 
-    const char *title = "CHOOSE YOUR ARM";
-    int title_size = 42;
-    int tw = MeasureText(title, title_size);
-    DrawText(title, (sw - tw) / 2, 48, title_size, kTitle);
+    /* Soft vignette corners via edge bars. */
+    DrawRectangle(0, 0, sw, 8, Fade(kEmber, 0.12f + 0.06f * pulse));
+    DrawRectangle(0, sh - 8, sw, 8, Fade(kMercury, 0.10f + 0.05f * pulse));
 
-    DrawText("Mirrored loadout — rival takes the same arm", (sw - MeasureText("Mirrored loadout — rival takes the same arm", 18)) / 2,
-             98, 18, kMuted);
+    /* Brand + title stack. */
+    const char *brand = "MIRROR DUEL";
+    int brand_sz = 18;
+    DrawText(brand, (sw - MeasureText(brand, brand_sz)) / 2, 28, brand_sz,
+             Fade(kMuted, 0.85f));
+
+    const char *title = (focus == 1) ? "ARM THE RIVAL" : "CHOOSE YOUR ARM";
+    int title_size = 48;
+    int tw = MeasureText(title, title_size);
+    int title_x = (sw - tw) / 2;
+    int title_y = 52;
+    DrawRectangle(title_x, title_y + title_size + 6, tw, 3, Fade(accent, 0.35f + 0.45f * ember_line));
+    DrawRectangle(title_x + (int)(tw * 0.15f), title_y + title_size + 6,
+                  (int)(tw * 0.70f), 3, Fade(accent_hot, 0.55f + 0.40f * ember_line));
+    DrawText(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
+    DrawText(title, title_x, title_y, title_size, kTitle);
+
+    const char *subtitle =
+        asym ? "Asymmetric kits — you first, then the rival's arm"
+             : "Mirrored loadout — rival takes the same arm";
+    DrawText(subtitle, (sw - MeasureText(subtitle, 18)) / 2, 118, 18, kMuted);
+
+    /* YOU / MIRROR|RIVAL kit chips + optional asymmetric badge. */
+    {
+        const MdWeaponSelectCopy *you = md_weapon_select_copy(ws->cursor);
+        const MdWeaponSelectCopy *kit =
+            md_weapon_select_copy(asym ? ws->rival_cursor : ws->cursor);
+        const char *kit_label = asym ? "RIVAL" : "MIRROR";
+
+        char you_buf[64];
+        char kit_buf[64];
+        snprintf(you_buf, sizeof(you_buf), "YOU  ·  %s", you->name);
+        snprintf(kit_buf, sizeof(kit_buf), "%s  ·  %s", kit_label, kit->name);
+
+        int you_w = MeasureText(you_buf, 16) + 24;
+        int kit_w = MeasureText(kit_buf, 16) + 24;
+        int gap = 16;
+        int row_w = you_w + gap + kit_w;
+        if (asym) {
+            row_w += gap + MeasureText("ASYMMETRIC", 16) + 24;
+        }
+        int row_x = (sw - row_w) / 2;
+        int row_y = 142;
+
+        Color you_edge = (focus == 0) ? Fade(kEmber, 0.70f + 0.25f * pulse) : Fade(kEmber, 0.35f);
+        Color kit_edge = (focus == 1) ? Fade(kMercury, 0.70f + 0.25f * pulse)
+                                      : Fade(kMercury, 0.35f);
+
+        DrawRectangle(row_x, row_y, you_w, 26, (Color){22, 18, 16, 230});
+        DrawRectangleLinesEx((Rectangle){(float)row_x, (float)row_y, (float)you_w, 26.0f}, 1.0f,
+                             you_edge);
+        DrawText(you_buf, row_x + 12, row_y + 5, 16, (focus == 0) ? kEmberHot : kMuted);
+
+        int kit_x = row_x + you_w + gap;
+        DrawRectangle(kit_x, row_y, kit_w, 26, (Color){16, 20, 24, 230});
+        DrawRectangleLinesEx((Rectangle){(float)kit_x, (float)row_y, (float)kit_w, 26.0f}, 1.0f,
+                             kit_edge);
+        DrawText(kit_buf, kit_x + 12, row_y + 5, 16, (focus == 1) ? kMercuryHot : kMuted);
+
+        if (asym) {
+            int badge_x = kit_x + kit_w + gap;
+            int badge_w = MeasureText("ASYMMETRIC", 16) + 24;
+            DrawRectangle(badge_x, row_y, badge_w, 26, (Color){28, 22, 18, 235});
+            DrawRectangleLinesEx(
+                (Rectangle){(float)badge_x, (float)row_y, (float)badge_w, 26.0f}, 1.0f,
+                Fade(kEmberHot, 0.55f + 0.30f * pulse));
+            DrawText("ASYMMETRIC", badge_x + 12, row_y + 5, 16, kEmberHot);
+        }
+    }
+
+    /* Ember Legend + Rival Awakening chips — diegetic titles, not meters. */
+    {
+        const char *leg_prefix = "LEGEND  ·  ";
+        const char *aw_prefix = "AWAKENING  ·  ";
+        int leg_w = MeasureText(leg_prefix, 16) + MeasureText(legend_name, 16) + 28;
+        int aw_w = MeasureText(aw_prefix, 16) + MeasureText(awake_name, 16) + 28;
+        int gap = 14;
+        int row_w = leg_w + gap + aw_w;
+        int chip_x = (sw - row_w) / 2;
+        int chip_y = 174;
+
+        DrawRectangle(chip_x, chip_y, leg_w, 26, (Color){24, 18, 14, 230});
+        DrawRectangleLinesEx((Rectangle){(float)chip_x, (float)chip_y, (float)leg_w, 26.0f}, 1.0f,
+                             Fade(kEmber, 0.55f + 0.25f * pulse));
+        DrawText(leg_prefix, chip_x + 12, chip_y + 5, 16, kMuted);
+        DrawText(legend_name, chip_x + 12 + MeasureText(leg_prefix, 16), chip_y + 5, 16, kEmberHot);
+
+        int aw_x = chip_x + leg_w + gap;
+        DrawRectangle(aw_x, chip_y, aw_w, 26, (Color){18, 22, 26, 230});
+        DrawRectangleLinesEx((Rectangle){(float)aw_x, (float)chip_y, (float)aw_w, 26.0f}, 1.0f,
+                             Fade(kMercury, 0.55f + 0.25f * pulse));
+        DrawText(aw_prefix, aw_x + 12, chip_y + 5, 16, kMuted);
+        DrawText(awake_name, aw_x + 12 + MeasureText(aw_prefix, 16), chip_y + 5, 16, kMercury);
+    }
+
+    {
+        const char *past_hint = "After a match · F / pad X rematches a frozen past self";
+        DrawText(past_hint, (sw - MeasureText(past_hint, 14)) / 2, 202, 14, Fade(kMercury, 0.80f));
+    }
 
     /* 2x2 card grid. */
     const int cols = 2;
     const int rows = 2;
     const int card_w = 420;
-    const int card_h = 150;
+    const int card_h = 140;
     const int gap_x = 28;
-    const int gap_y = 24;
+    const int gap_y = 20;
     const int grid_w = cols * card_w + (cols - 1) * gap_x;
     const int grid_h = rows * card_h + (rows - 1) * gap_y;
     const int origin_x = (sw - grid_w) / 2;
-    const int origin_y = 150;
+    const int origin_y = 220;
 
     for (int i = 0; i < MD_WEAPON_COUNT; i++) {
         int col = i % cols;
         int row = i / cols;
         int x = origin_x + col * (card_w + gap_x);
         int y = origin_y + row * (card_h + gap_y);
-        bool hot = (i == cursor);
+        bool hot = (i == active_cursor);
+        bool you_pick = (i == ws->cursor);
+        bool rival_pick = asym && (i == ws->rival_cursor);
         const MdWeaponSelectCopy *copy = md_weapon_select_copy(i);
 
-        DrawRectangle(x, y, card_w, card_h, kCardBg);
+        int lift = hot ? (int)(2.0f + 2.0f * pulse) : 0;
+        y -= lift;
+
+        DrawRectangle(x, y, card_w, card_h, hot ? (Color){28, 24, 22, 250} : kCardBg);
         DrawRectangleLinesEx((Rectangle){(float)x, (float)y, (float)card_w, (float)card_h},
-                             hot ? 3.0f : 1.5f, hot ? kEmber : kCardIdle);
+                             hot ? 3.5f : 1.5f, hot ? accent : kCardIdle);
 
         if (hot) {
-            DrawRectangle(x, y, 6, card_h, kEmber);
-            DrawRectangle(x + 6, y, card_w - 6, 3, Fade(kEmberHot, 0.85f));
+            DrawRectangleLinesEx(
+                (Rectangle){(float)(x - 3), (float)(y - 3), (float)(card_w + 6), (float)(card_h + 6)},
+                1.0f, Fade(accent_hot, 0.25f + 0.35f * pulse));
+            DrawRectangle(x, y, 8, card_h, accent);
+            float sweep = fmodf(t * 0.55f, 1.0f);
+            int line_x = x + 8 + (int)((float)(card_w - 16) * sweep);
+            DrawRectangle(line_x, y + 2, 48, 4, Fade(accent_hot, 0.55f + 0.40f * ember_line));
+            DrawRectangle(x + 8, y, card_w - 8, 3, Fade(accent, 0.40f + 0.35f * pulse));
+            DrawRectangle(x + 8, y + 3, card_w - 8, card_h - 3, Fade(accent, 0.06f + 0.04f * pulse));
         }
 
         char index_label[4];
         index_label[0] = (char)('1' + i);
         index_label[1] = '\0';
-        DrawText(index_label, x + 22, y + 18, 22, hot ? kEmberHot : kMuted);
-        DrawText(copy->name, x + 52, y + 18, 28, hot ? kEmberHot : kCardText);
-        DrawText(copy->tagline, x + 22, y + 62, 18, kMuted);
-        DrawText(copy->controls_hint, x + 22, y + 100, 16, hot ? kHint : Fade(kHint, 0.65f));
+        DrawText(index_label, x + 24, y + 14, 22, hot ? accent_hot : kMuted);
+        DrawText(copy->name, x + 54, y + 14, 26, hot ? accent_hot : kCardText);
+        DrawText(copy->tagline, x + 24, y + 54, 17, kMuted);
+        DrawText(copy->controls_hint, x + 24, y + 90, 15, hot ? kHint : Fade(kHint, 0.65f));
+
+        /* Locked picks when choosing the other kit. */
+        if (asym && !hot) {
+            if (you_pick && focus == 1) {
+                DrawText("YOU", x + card_w - 52, y + 16, 14, Fade(kEmber, 0.85f));
+            }
+            if (rival_pick && focus == 0) {
+                DrawText("RIVAL", x + card_w - 68, y + 16, 14, Fade(kMercury, 0.85f));
+            }
+        }
     }
 
     /* Selected detail strip. */
-    int detail_y = origin_y + grid_h + 28;
-    DrawText(sel->name, (sw - MeasureText(sel->name, 26)) / 2, detail_y, 26, kEmberHot);
-    DrawText(sel->tagline, (sw - MeasureText(sel->tagline, 18)) / 2, detail_y + 34, 18, kHint);
+    int detail_y = origin_y + grid_h + 16;
+    DrawText(sel->name, (sw - MeasureText(sel->name, 24)) / 2, detail_y, 24, accent_hot);
+    DrawText(sel->tagline, (sw - MeasureText(sel->tagline, 17)) / 2, detail_y + 28, 17, kHint);
 
-    /* Shared controls legend — always visible. */
-    const int legend_h = 108;
-    int ly = sh - legend_h - 28;
-    DrawRectangle(40, ly, sw - 80, legend_h, (Color){16, 15, 18, 250});
-    DrawRectangleLinesEx((Rectangle){40.0f, (float)ly, (float)(sw - 80), (float)legend_h}, 1.5f,
-                         (Color){70, 62, 54, 255});
+    /* Slim footer — armory actions only (fight binds live on Controls / combat HUD). */
+    const int footer_h = 56;
+    int ly = sh - footer_h - 16;
+    DrawRectangle(40, ly, sw - 80, footer_h, (Color){16, 15, 18, 230});
+    DrawRectangleLinesEx((Rectangle){40.0f, (float)ly, (float)(sw - 80), (float)footer_h}, 1.0f,
+                         (Color){55, 50, 46, 220});
 
-    DrawText("SELECT  Left/Right · A/D · 1–4  |  D-pad · LB/RB", 60, ly + 12, 18, kHint);
-    DrawText("CONFIRM  Enter · Space · J  |  A button", 60, ly + 38, 18, kEmberHot);
-    DrawText("SHATTER RIVAL  Delete / Backspace  (wipe what it learned)", 60, ly + 64, 18,
-             (Color){255, 140, 120, 230});
-    const char *fight_kb =
-        "KEYBOARD  WASD | Shift | J/K/L | Space | soft aim";
-    const char *fight_pad =
-        "GAMEPAD  L-move | R-aim | RB dash | A/B/X/Y";
-    int flw = MeasureText(fight_kb, 15);
-    DrawText(fight_kb, sw - 60 - flw, ly + 28, 15, kHint);
-    flw = MeasureText(fight_pad, 15);
-    DrawText(fight_pad, sw - 60 - flw, ly + 52, 15, Fade(kEmberHot, 0.9f));
+    DrawText("Enter · A  confirm", 56, ly + 10, 16, accent_hot);
+    DrawText("T · LB  asymmetric", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
+    DrawText("Esc · Hub", sw / 2 - MeasureText("Esc · Hub", 15) / 2, ly + 10, 15,
+             Fade(kMuted, 0.95f));
+    DrawText("C · Controls", sw / 2 - MeasureText("C · Controls", 15) / 2, ly + 30, 15,
+             Fade(kMuted, 0.90f));
+
+    {
+        Color shatter_c = (Color){255, 140, 120, 220};
+        if (s_shatter_flash > 0.0f) {
+            float sf = s_shatter_flash / 0.45f;
+            shatter_c = (Color){255, (unsigned char)(180.0f + 40.0f * sf),
+                                (unsigned char)(160.0f + 40.0f * sf), 255};
+            DrawRectangle(sw - 280, ly + 6, 220, footer_h - 12,
+                          Fade((Color){80, 20, 18, 255}, 0.35f * sf));
+        }
+        const char *shatter = "Del · Shatter";
+        DrawText(shatter, sw - 56 - MeasureText(shatter, 15), ly + 20, 15, shatter_c);
+    }
 
     if (s_confirm_pending && s_confirm_flash > 0.0f) {
-        float t = s_confirm_flash / 0.14f;
-        if (t < 0.0f) {
-            t = 0.0f;
+        float ft = s_confirm_flash / 0.14f;
+        if (ft < 0.0f) {
+            ft = 0.0f;
         }
-        if (t > 1.0f) {
-            t = 1.0f;
+        if (ft > 1.0f) {
+            ft = 1.0f;
         }
-        unsigned char a = (unsigned char)(180.0f * t);
+        unsigned char a = (unsigned char)(180.0f * ft);
         DrawRectangle(0, 0, sw, sh, (Color){255, 200, 140, a});
     }
 }

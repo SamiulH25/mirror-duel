@@ -17,6 +17,8 @@ endif()
 add_executable(mirror_duel
     src/main.c
     src/core/game.c
+    src/core/profile.c
+    src/audio/audio.c
     src/fight/fight.c
     src/fight/combat.c
     src/fight/input.c
@@ -29,6 +31,10 @@ add_executable(mirror_duel
     src/render/arena.c
     src/render/vfx.c
     src/render/weapon_select.c
+    src/render/present.c
+    src/render/controls.c
+    src/render/menu.c
+    src/render/pause.c
 )
 
 target_include_directories(mirror_duel PRIVATE
