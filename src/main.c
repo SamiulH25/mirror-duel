@@ -1,4 +1,5 @@
 #include "core/game.h"
+#include "core/settings.h"
 #include "core/types.h"
 #include "core/version.h"
 
@@ -7,14 +8,44 @@
 #include <stdbool.h>
 #include <stdio.h>
 
+/* Load assets/icon.png from cwd or next to the executable (packaged dist/). */
+static void md_apply_window_icon(void)
+{
+    char beside[512];
+    const char *app_dir = GetApplicationDirectory();
+    const char *paths[3];
+    int count = 0;
+
+    paths[count++] = "assets/icon.png";
+    if (app_dir != NULL && app_dir[0] != '\0') {
+        snprintf(beside, sizeof(beside), "%sassets/icon.png", app_dir);
+        paths[count++] = beside;
+    }
+    paths[count++] = "icon.png";
+
+    for (int i = 0; i < count; i++) {
+        if (!FileExists(paths[i])) {
+            continue;
+        }
+        Image icon = LoadImage(paths[i]);
+        if (icon.data != NULL) {
+            ImageFormat(&icon, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+            SetWindowIcon(icon);
+            UnloadImage(icon);
+            return;
+        }
+    }
+}
+
 int main(void)
 {
-    const int screen_w = 1280;
-    const int screen_h = 720;
+    const int screen_w = MD_WINDOWED_WIDTH;
+    const int screen_h = MD_WINDOWED_HEIGHT;
 
     char title[64];
     snprintf(title, sizeof(title), "Mirror Duel %s", MD_VERSION_STRING);
     InitWindow(screen_w, screen_h, title);
+    md_apply_window_icon();
     /* Esc is owned by scene navigation (Settings/Pause/Hub) — not window close. */
     SetExitKey(KEY_NULL);
     SetTargetFPS(MD_TICK_HZ);

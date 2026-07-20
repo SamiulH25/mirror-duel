@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Mirror Duel
+Comment=1v1 arena fighter vs a hand-rolled neural rival
+Exec=mirror_duel
+Icon=mirror-duel
+Terminal=false
+Categories=Game;ActionGame;

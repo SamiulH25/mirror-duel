@@ -3,9 +3,14 @@
 #include "arena/arena_def.h"
 
 #include "raylib.h"
+#include "rlgl.h"
 
 #include <math.h>
 #include <stddef.h>
+
+#ifndef MD_PI
+#define MD_PI 3.14159265358979323846f
+#endif
 
 /* Obsidian / void palette */
 static const Color kStone = {28, 26, 30, 255};
@@ -18,6 +23,43 @@ static const Color kCyanCold = {40, 140, 180, 255};
 
 #define MD_ARENA_DRIFT_COUNT 28
 #define MD_ARENA_SUCK_COUNT 36
+
+/* Flat bridge deck — DrawCylinderEx with half_width as radius puts end-caps
+ * facing the camera on N/S spans and reads as a giant disc. Cubes stay flat. */
+static void md_arena_draw_bridge_box(float ax, float az, float bx, float bz, float y,
+                                     float half_w, float thick, Color color)
+{
+    float dx = bx - ax;
+    float dz = bz - az;
+    float len = sqrtf(dx * dx + dz * dz);
+    if (len < 0.05f || half_w < 0.05f) {
+        return;
+    }
+    float cx = 0.5f * (ax + bx);
+    float cz = 0.5f * (az + bz);
+    float yaw_deg = atan2f(dx, dz) * (180.0f / MD_PI);
+
+    rlPushMatrix();
+    rlTranslatef(cx, y, cz);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+    DrawCube((Vector3){0.0f, 0.0f, 0.0f}, half_w * 2.0f, thick, len, color);
+    rlPopMatrix();
+}
+
+/* Hollow ring — NEVER use DrawCylinder for a "ring" (it fills solid caps). */
+static void md_arena_draw_hollow_ring(float y, float radius, float tube_r, int segs, Color color)
+{
+    if (radius < 0.5f || segs < 8) {
+        return;
+    }
+    for (int i = 0; i < segs; ++i) {
+        float a0 = (float)i * (2.0f * MD_PI / (float)segs);
+        float a1 = (float)(i + 1) * (2.0f * MD_PI / (float)segs);
+        Vector3 p0 = {cosf(a0) * radius, y, sinf(a0) * radius};
+        Vector3 p1 = {cosf(a1) * radius, y, sinf(a1) * radius};
+        DrawCylinderEx(p0, p1, tube_r, tube_r, 5, color);
+    }
+}
 
 static void md_arena_draw_disk(float radius)
 {
@@ -211,15 +253,11 @@ static void md_arena_draw_spire_bridge(const MdArenaBridge *b, float pulse, floa
     float pz = dx / len;
     float hw = b->half_width;
 
-    Vector3 a = {b->ax, -0.14f, b->az};
-    Vector3 bb = {b->bx, -0.14f, b->bz};
-
-    /* Deep support beam + deck. */
-    DrawCylinderEx(a, bb, hw * 1.02f, hw * 1.02f, 10, kStoneDeep);
-    DrawCylinderEx((Vector3){b->ax, -0.02f, b->az}, (Vector3){b->bx, -0.02f, b->bz}, hw, hw, 10,
-                   kStone);
-    DrawCylinderEx((Vector3){b->ax, 0.03f, b->az}, (Vector3){b->bx, 0.03f, b->bz}, hw * 0.94f,
-                   hw * 0.94f, 8, (Color){34, 31, 36, 255});
+    /* Flat stacked decks (no fat cylinder caps facing the camera). */
+    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, -0.10f, hw * 1.02f, 0.16f, kStoneDeep);
+    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, 0.00f, hw, 0.10f, kStone);
+    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, 0.06f, hw * 0.94f, 0.06f,
+                             (Color){34, 31, 36, 255});
 
     /* Cross-planks. */
     int n = (int)(len / 0.78f);
@@ -253,13 +291,13 @@ static void md_arena_draw_spire_bridge(const MdArenaBridge *b, float pulse, floa
 
 static void md_arena_draw_spire_void(float radius, float pulse, float t)
 {
-    /* Soft void disk under the cross — reads as depth without a solid floor. */
-    DrawCylinder((Vector3){0.0f, -1.8f, 0.0f}, radius * 1.25f, radius * 1.05f, 0.08f, 40,
-                 (Color){4, 5, 8, 220});
+    /* Soft void under the cross — rings/spheres only (no solid cylinder lid). */
     DrawCircle3D((Vector3){0.0f, -0.55f, 0.0f}, radius * 1.10f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                  Fade(kCyanCold, 0.10f + 0.06f * pulse));
     DrawCircle3D((Vector3){0.0f, -0.95f, 0.0f}, radius * 0.85f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                  Fade(kEmber, 0.08f + 0.06f * pulse));
+    DrawCircle3D((Vector3){0.0f, -1.35f, 0.0f}, radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade((Color){4, 5, 8, 255}, 0.55f));
     DrawSphere((Vector3){0.0f, -1.4f, 0.0f}, 0.55f + 0.12f * pulse, Fade(kEmberHot, 0.12f + 0.08f * pulse));
     DrawSphere((Vector3){0.0f, -1.4f, 0.0f}, 0.28f, Fade(kCyan, 0.10f + 0.06f * pulse));
 
@@ -373,20 +411,20 @@ static void md_arena_draw_garden_bridge(const MdArenaBridge *b, float pulse, flo
     float hw = b->half_width;
     bool warm_rail = (idx % 2) == 0;
 
-    Vector3 a = {b->ax, -0.14f, b->az};
-    Vector3 bb = {b->bx, -0.14f, b->bz};
-
-    /* Deep support + fractured deck (slightly darker than Spire). */
-    DrawCylinderEx(a, bb, hw * 1.00f, hw * 1.00f, 8, kStoneDeep);
-    DrawCylinderEx((Vector3){b->ax, -0.02f, b->az}, (Vector3){b->bx, -0.02f, b->bz}, hw * 0.96f,
-                   hw * 0.96f, 8, (Color){26, 24, 28, 255});
-    DrawCylinderEx((Vector3){b->ax, 0.03f, b->az}, (Vector3){b->bx, 0.03f, b->bz}, hw * 0.88f,
-                   hw * 0.88f, 7, (Color){32, 29, 34, 255});
+    /* Flat decks — avoid fat CylinderEx end-caps. */
+    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, -0.10f, hw * 1.00f, 0.14f, kStoneDeep);
+    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, 0.00f, hw * 0.96f, 0.08f,
+                             (Color){26, 24, 28, 255});
+    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, 0.05f, hw * 0.88f, 0.05f,
+                             (Color){32, 29, 34, 255});
 
     /* Jagged shard plates — uneven width / height along the span. */
     int n = (int)(len / 0.62f);
     if (n < 3) {
         n = 3;
+    }
+    if (n > 18) {
+        n = 18; /* keep draw budget bounded */
     }
     for (int i = 0; i <= n; i++) {
         float u = (float)i / (float)n;
@@ -439,15 +477,15 @@ static void md_arena_draw_garden_bridge(const MdArenaBridge *b, float pulse, flo
 
 static void md_arena_draw_garden_void(float radius, float pulse, float t)
 {
-    /* Fractured void under the panes — cooler + warmer pockets than Spire. */
-    DrawCylinder((Vector3){0.0f, -1.85f, 0.0f}, radius * 1.28f, radius * 1.02f, 0.08f, 36,
-                 (Color){3, 4, 7, 230});
+    /* Fractured void under the panes — rings only, no solid cylinder lid. */
     DrawCircle3D((Vector3){0.0f, -0.50f, 0.0f}, radius * 1.12f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                  Fade(kCyanCold, 0.09f + 0.06f * pulse));
     DrawCircle3D((Vector3){0.0f, -0.88f, 0.0f}, radius * 0.78f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                  Fade(kEmber, 0.09f + 0.07f * pulse));
     DrawCircle3D((Vector3){0.0f, -1.15f, 0.0f}, radius * 0.48f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                  Fade(kCyan, 0.07f + 0.05f * pulse));
+    DrawCircle3D((Vector3){0.0f, -1.40f, 0.0f}, radius * 1.22f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade((Color){3, 4, 7, 255}, 0.60f));
 
     /* Offset ember / mercury hearths — garden beds in the void. */
     DrawSphere((Vector3){-2.4f, -1.35f, 1.8f}, 0.38f + 0.08f * pulse,
@@ -587,11 +625,10 @@ void md_arena_draw(const MdFightState *fight)
             DrawCylinderEx(k0, k1, 0.05f, 0.05f, 4, kIronRust);
         }
 
-        /* Heavy top ring — sealed cage, not an open void lip. */
-        DrawCylinder((Vector3){0.0f, rail_top_y, 0.0f}, bar_r + 0.12f, bar_r - 0.05f, 0.18f, 48,
-                     kIron);
-        DrawCylinderWires((Vector3){0.0f, rail_top_y + 0.10f, 0.0f}, bar_r + 0.05f, bar_r + 0.05f,
-                          0.12f, 40, Fade(kIronHi, 0.85f));
+        /* Heavy top ring — hollow tube only. DrawCylinder would fill a solid lid
+         * that occludes the entire pit from the duel camera. */
+        md_arena_draw_hollow_ring(rail_top_y, bar_r, 0.11f, bar_count, kIron);
+        md_arena_draw_hollow_ring(rail_top_y + 0.10f, bar_r + 0.04f, 0.07f, bar_count, kIronHi);
         DrawCircle3D((Vector3){0.0f, rail_top_y + 0.14f, 0.0f}, bar_r, (Vector3){1.0f, 0.0f, 0.0f},
                      90.0f, Fade(kEmber, 0.10f + 0.08f * crack_pulse));
 

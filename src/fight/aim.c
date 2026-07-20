@@ -10,7 +10,8 @@ static const float MD_AIM_IDLE_TURN = 8.0f;
 static const float MD_AIM_SNAP_MAX_RAD = (52.0f * 3.14159265f / 180.0f);
 static const float MD_MELEE_FORGIVE_BASE = 0.22f;
 static const float MD_MELEE_FORGIVE_MAX = 0.42f;
-static const float MD_PROJ_HOMING_DEG = 4.5f; /* max turn per second */
+static const float MD_PROJ_HOMING_DEG = 4.5f;       /* player max turn per second */
+static const float MD_PROJ_HOMING_RIVAL_DEG = 2.2f; /* weaker rival lead so bolts can still miss */
 
 static float md_angle_diff(float a, float b)
 {
@@ -107,10 +108,6 @@ void md_aim_assist_on_attack(MdFighter *attacker, const MdFighter *defender, MdA
     if (attacker == NULL || defender == NULL || kind == MD_ATK_NONE) {
         return;
     }
-  /* Only assist the human player — rival keeps raw aim. */
-    if (attacker->id != MD_FIGHTER_PLAYER) {
-        return;
-    }
 
     float dist = md_xz_dist(attacker, defender);
     float max_range = md_aim_max_range(attacker->weapon, kind);
@@ -119,6 +116,13 @@ void md_aim_assist_on_attack(MdFighter *attacker, const MdFighter *defender, MdA
     }
 
     float target_yaw = md_yaw_to_target(attacker, defender);
+
+    /* Rival: full snap so glaive/bow commits aren't aimed at empty air from kiting. */
+    if (attacker->id != MD_FIGHTER_PLAYER) {
+        attacker->facing_yaw = target_yaw;
+        return;
+    }
+
     float diff = fabsf(md_angle_diff(attacker->facing_yaw, target_yaw));
     if (diff <= MD_AIM_SNAP_MAX_RAD) {
         attacker->facing_yaw = target_yaw;
@@ -155,7 +159,7 @@ float md_aim_melee_forgiveness_radius(const MdFighter *attacker, const MdFighter
 
 void md_aim_projectile_homing(MdProjectile *proj, const MdFighter *target, float dt)
 {
-    if (proj == NULL || target == NULL || !proj->alive || proj->owner != MD_FIGHTER_PLAYER) {
+    if (proj == NULL || target == NULL || !proj->alive) {
         return;
     }
 
@@ -172,8 +176,9 @@ void md_aim_projectile_homing(MdProjectile *proj, const MdFighter *target, float
         return;
     }
 
+    float turn_deg = (proj->owner == MD_FIGHTER_PLAYER) ? MD_PROJ_HOMING_DEG : MD_PROJ_HOMING_RIVAL_DEG;
     float cur_yaw = atan2f(proj->velocity.z, proj->velocity.x);
-    float max_turn = MD_PROJ_HOMING_DEG * 3.14159265f / 180.0f * dt;
+    float max_turn = turn_deg * 3.14159265f / 180.0f * dt;
     float new_yaw = md_approach_angle(cur_yaw, desired_yaw, max_turn);
     proj->velocity.x = cosf(new_yaw) * speed;
     proj->velocity.z = sinf(new_yaw) * speed;

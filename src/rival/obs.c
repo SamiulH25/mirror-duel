@@ -57,11 +57,11 @@ float md_obs_weapon_light_reach(MdWeaponId weapon)
 {
     switch (weapon) {
     case MD_WEAPON_RIFT_GLAIVE:
-        return 3.2f;
+        return 2.9f; /* shaft connects inside tip band */
     case MD_WEAPON_CINDER_BOW:
         return 9.0f; /* projectile effective band */
     case MD_WEAPON_MERCURY_SHIELD:
-        return 1.5f;
+        return 1.75f;
     case MD_WEAPON_EMBER_BLADES:
     default:
         return 1.8f;
@@ -72,11 +72,11 @@ float md_obs_weapon_heavy_reach(MdWeaponId weapon)
 {
     switch (weapon) {
     case MD_WEAPON_RIFT_GLAIVE:
-        return 2.8f;
+        return 3.1f;
     case MD_WEAPON_CINDER_BOW:
         return 10.0f;
     case MD_WEAPON_MERCURY_SHIELD:
-        return 2.0f;
+        return 2.15f;
     case MD_WEAPON_EMBER_BLADES:
     default:
         return 2.3f;

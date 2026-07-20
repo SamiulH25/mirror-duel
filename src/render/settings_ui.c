@@ -224,7 +224,7 @@ void md_settings_ui_draw(const MdGame *game)
     snprintf(lines[3], 64, "UI sounds        %.0f%%", s->vol_ui * 100.0f);
     snprintf(lines[4], 64, "Camera shake     %.0f%%", s->shake_scale * 100.0f);
     snprintf(lines[5], 64, "Reduce flash     %s", s->reduce_flash ? "ON" : "OFF");
-    snprintf(lines[6], 64, "Fullscreen       %s", s->fullscreen ? "ON" : "OFF");
+    snprintf(lines[6], 64, "Fullscreen       %s", s->fullscreen ? "ON (native)" : "OFF");
     snprintf(lines[7], 64, "VSync            %s", s->vsync ? "ON" : "OFF");
     snprintf(lines[8], 64, "Rumble           %s", s->rumble ? "ON" : "OFF");
     snprintf(lines[9], 64, "Best of          %d", s->best_of);

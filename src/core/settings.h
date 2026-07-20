@@ -5,6 +5,10 @@
 
 #define MD_SETTINGS_PATH "saves/settings.cfg"
 
+/* Windowed design resolution; fullscreen uses the monitor's native mode. */
+#define MD_WINDOWED_WIDTH 1280
+#define MD_WINDOWED_HEIGHT 720
+
 void md_settings_init_defaults(MdSettings *s);
 bool md_settings_load(MdSettings *s);
 bool md_settings_save(const MdSettings *s);

@@ -96,6 +96,16 @@ for src in "${SRCS[@]}"; do
   OBJS+=("$obj")
 done
 
+# Embed window/explorer icon into the .exe
+ICON_RC="$ROOT/assets/icon.rc"
+ICON_RES="$OBJ/icon.res"
+if [[ -f "$ROOT/assets/icon.ico" && -f "$ICON_RC" ]]; then
+  echo "==> Embedding assets/icon.ico"
+  # windres resolves ICON path relative to the .rc file's directory.
+  x86_64-w64-mingw32-windres -O coff -i "$ICON_RC" -o "$ICON_RES"
+  OBJS+=("$ICON_RES")
+fi
+
 EXE="$OUT/MirrorDuel.exe"
 echo "==> Linking $EXE"
 "$CC" "${CFLAGS[@]}" -o "$EXE" "${OBJS[@]}" \
@@ -119,6 +129,11 @@ for dll in "$TC_DIR"/x86_64-w64-mingw32/bin/*.dll; do
   esac
 done
 
+# Runtime window icon (SetWindowIcon) + desktop assets
+mkdir -p "$OUT/assets"
+cp -f "$ROOT/assets/icon.png" "$OUT/assets/" 2>/dev/null || true
+cp -f "$ROOT/assets/icon.ico" "$OUT/assets/" 2>/dev/null || true
+
 cp -f "$ROOT/README.md" "$OUT/"
 cat > "$OUT/README.txt" <<'EOF'
 Mirror Duel 1.0.0 — Seal the Rift
@@ -126,6 +141,7 @@ Mirror Duel 1.0.0 — Seal the Rift
 Windows x86_64 build.
 Double-click MirrorDuel.exe (or run from a terminal).
 Keep any bundled .dll files next to the exe.
+Keep the assets/ folder next to the exe (window icon).
 Saves are written under ./saves relative to the working directory.
 EOF
 

@@ -95,11 +95,29 @@ void md_settings_apply_display(const MdSettings *s)
     } else {
         SetTargetFPS(0);
     }
-    bool is_full = IsWindowFullscreen();
-    if (s->fullscreen && !is_full) {
-        ToggleFullscreen();
-    } else if (!s->fullscreen && is_full) {
-        ToggleFullscreen();
+
+    /* Native-res borderless fullscreen — avoids blurry 720p stretch.
+     * Exclusive ToggleFullscreen keeps the window framebuffer and upscales. */
+    const bool want_full = s->fullscreen;
+
+    if (want_full) {
+        if (IsWindowFullscreen()) {
+            ToggleFullscreen();
+        }
+        if (!IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE)) {
+            ToggleBorderlessWindowed();
+        }
+    } else {
+        if (IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE)) {
+            ToggleBorderlessWindowed();
+        }
+        if (IsWindowFullscreen()) {
+            ToggleFullscreen();
+        }
+        /* Restore design window after leaving fullscreen. */
+        if (GetScreenWidth() != MD_WINDOWED_WIDTH || GetScreenHeight() != MD_WINDOWED_HEIGHT) {
+            SetWindowSize(MD_WINDOWED_WIDTH, MD_WINDOWED_HEIGHT);
+        }
     }
 }
 

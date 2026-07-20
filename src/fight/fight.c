@@ -38,7 +38,7 @@ static const float MD_AI_HEAVY_RANGE = 3.2f;
 static const float MD_AI_BLOCK_RANGE = 2.6f;
 static const float MD_AI_BOW_IDEAL_MIN = 5.0f;
 static const float MD_AI_BOW_IDEAL_MAX = 8.0f;
-static const float MD_AI_SHIELD_BASH_RANGE = 1.8f;
+static const float MD_AI_SHIELD_BASH_RANGE = 2.0f;
 
 static float md_approach_angle(float current, float target, float max_delta)
 {
@@ -495,12 +495,10 @@ static MdIntent md_rival_combat_intent(const MdFightState *fight)
     }
 
     if (md_fighter_action_locked(rival) || rival->attack.phase == MD_PHASE_CHARGE) {
-        /* Keep aiming / continue charge hold. */
+        /* Keep aiming / continue charge hold — plant feet and face the prey. */
         if (rival->attack.phase == MD_PHASE_CHARGE) {
             intent.heavy_held = true;
-            if (dist < MD_AI_BOW_IDEAL_MIN && dist > MD_MOVE_EPS) {
-                intent.move = away;
-            }
+            intent.move = (Vector2){0.0f, 0.0f};
         }
         return intent;
     }
@@ -519,31 +517,39 @@ static MdIntent md_rival_combat_intent(const MdFightState *fight)
     }
 
     if (weapon == MD_WEAPON_CINDER_BOW) {
+        /* Never shoot while strafing away — facing follows move and bolts go wide. */
         if (dist < MD_AI_BOW_IDEAL_MIN) {
             intent.move = away;
-            if (roll < 35) {
+            if (roll < 40) {
                 intent.dash = true;
-            } else if (roll < 50) {
+            } else if (roll < 55 && dist > 2.2f) {
+                /* Only poke if not hugging — still face toward via aim snap. */
                 intent.light = true;
+                intent.move = (Vector2){0.0f, 0.0f};
             }
         } else if (dist > MD_AI_BOW_IDEAL_MAX) {
-            /* Close the gap a bit, then shoot. */
-            if (roll < 40) {
+            if (roll < 38) {
                 intent.light = true;
+                intent.move = (Vector2){0.0f, 0.0f};
             } else if (roll < 48) {
                 intent.heavy = true;
                 intent.heavy_held = true;
+                intent.move = (Vector2){0.0f, 0.0f};
             }
+            /* else keep closing (default move toward) */
         } else {
-            /* Ideal band: prefer light shots, sometimes charge. */
-            intent.move = (roll < 40) ? away : intent.move;
-            if (roll < 32) {
+            /* Ideal band: plant and shoot; kite only between shots. */
+            if (roll < 36) {
                 intent.light = true;
-            } else if (roll < 42) {
+                intent.move = (Vector2){0.0f, 0.0f};
+            } else if (roll < 48) {
                 intent.heavy = true;
                 intent.heavy_held = true;
-            } else if (roll < 48) {
+                intent.move = (Vector2){0.0f, 0.0f};
+            } else if (roll < 58) {
                 intent.dash = true;
+                intent.move = away;
+            } else if (roll < 72) {
                 intent.move = away;
             }
         }
@@ -551,42 +557,57 @@ static MdIntent md_rival_combat_intent(const MdFightState *fight)
     }
 
     if (weapon == MD_WEAPON_MERCURY_SHIELD) {
-        if (player_swinging_at_me && roll < 62) {
+        if (player_swinging_at_me && roll < 45) {
             intent.block = true;
             return intent;
         }
-        if (player->attack.phase == MD_PHASE_STARTUP && dist < MD_AI_BLOCK_RANGE && roll < 40) {
+        if (player->attack.phase == MD_PHASE_STARTUP && dist < MD_AI_BLOCK_RANGE && roll < 28) {
             intent.block = true;
             return intent;
         }
         if (dist < MD_AI_SHIELD_BASH_RANGE) {
-            if (roll < 30) {
-                intent.light = true;
-            } else if (roll < 40) {
-                intent.heavy = true;
-            } else if (roll < 55) {
+            if (roll < 48) {
+                intent.light = true; /* bash */
+            } else if (roll < 68) {
+                intent.heavy = true; /* guard-break */
+            } else if (roll < 78) {
                 intent.block = true;
             }
         } else if (dist < MD_AI_HEAVY_RANGE) {
-            if (roll < 16) {
+            if (roll < 22) {
                 intent.heavy = true;
-            } else if (roll < 28) {
+            } else if (roll < 42) {
                 intent.light = true;
-            } else if (roll < 40) {
+            } else if (roll < 52) {
                 intent.block = true;
             }
-        } else if (dist > 5.5f && roll < 8) {
+        } else if (dist > 5.0f && roll < 14) {
             intent.dash = true;
         }
         return intent;
     }
 
-    /* Blades / glaive: range-based like M2 (glaive prefers slightly farther). */
+    /* Blades / glaive: range-based. Glaive tip overshoots face-hugs — use sweep/space. */
     float light_range = MD_AI_LIGHT_RANGE;
     float heavy_range = MD_AI_HEAVY_RANGE;
     if (weapon == MD_WEAPON_RIFT_GLAIVE) {
-        light_range = 3.0f;
-        heavy_range = 4.0f;
+        if (dist < 1.45f) {
+            if (player_swinging_at_me && roll < 40) {
+                intent.block = true;
+                return intent;
+            }
+            if (roll < 38) {
+                intent.heavy = true; /* wide sweep covers close */
+            } else if (roll < 58) {
+                intent.dash = true;
+                intent.move = away;
+            } else if (roll < 68) {
+                intent.block = true;
+            }
+            return intent;
+        }
+        light_range = 2.85f; /* tip sweet spot */
+        heavy_range = 3.15f; /* don't schedule heavies into empty air */
     }
 
     if (player_swinging_at_me && roll < 45) {
@@ -846,6 +867,20 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
             md_aim_assist_on_attack(player, rival, MD_ATK_LIGHT);
         } else if (player_in.intent.heavy) {
             md_aim_assist_on_attack(player, rival, MD_ATK_HEAVY);
+        }
+    }
+
+    /* Rival snaps to player when committing an attack or holding a bow charge. */
+    {
+        const MdIntent *ri = &intents[MD_FIGHTER_RIVAL];
+        if (rival->attack.phase == MD_PHASE_CHARGE) {
+            md_aim_assist_on_attack(rival, player, MD_ATK_HEAVY);
+        } else if (ri->finisher) {
+            md_aim_assist_on_attack(rival, player, MD_ATK_FINISHER);
+        } else if (ri->light) {
+            md_aim_assist_on_attack(rival, player, MD_ATK_LIGHT);
+        } else if (ri->heavy || ri->heavy_held) {
+            md_aim_assist_on_attack(rival, player, MD_ATK_HEAVY);
         }
     }
 

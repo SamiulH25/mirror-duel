@@ -16,13 +16,16 @@ float md_weapon_phase_duration(MdWeaponId weapon, MdAttackKind kind, MdAttackPha
 static const float MD_BLOCK_DAMAGE_SCALE = 0.35f;
 static const float MD_GUARD_BREAK_BLOCK_SCALE = 0.70f; /* mercury heavy vs block */
 static const float MD_HITBOX_FORWARD = 0.65f;
+static const float MD_GLAIVE_SHAFT_NEAR = 0.45f; /* fraction of reach — near hand */
+static const float MD_GLAIVE_SHAFT_FAR = 0.95f;  /* tip */
+static const int MD_GLAIVE_SHAFT_SAMPLES = 5;
 static const float MD_ROUND_END_DELAY = 1.5f;
 static const float MD_BOW_MAX_CHARGE = 0.85f;
 static const float MD_BOW_LIGHT_SPEED = 18.0f;
 static const float MD_BOW_HEAVY_SPEED_MIN = 20.0f;
 static const float MD_BOW_HEAVY_SPEED_MAX = 28.0f;
-static const float MD_BOW_PROJ_LIFE = 0.9f;
-static const float MD_BOW_PROJ_RADIUS = 0.25f;
+static const float MD_BOW_PROJ_LIFE = 0.95f;
+static const float MD_BOW_PROJ_RADIUS = 0.30f;
 static const float MD_BLADES_FINISHER_LUNGE = 16.0f;
 static const float MD_GLAIVE_PULL_SPEED = 18.0f;
 static const float MD_LIGHT_BLOCK_STUN = 0.10f;
@@ -45,7 +48,12 @@ static Vector3 md_attack_facing_dir(const MdFighter *f)
 static Vector3 md_attack_hitbox_center(const MdFighter *f)
 {
     Vector3 dir = md_attack_facing_dir(f);
-    float dist = f->attack.reach * MD_HITBOX_FORWARD;
+    /* Glaive light: tip-only at 0.65*reach overshoots face-hugs — bias mid-shaft. */
+    float forward = MD_HITBOX_FORWARD;
+    if (f->weapon == MD_WEAPON_RIFT_GLAIVE && f->attack.kind == MD_ATK_LIGHT) {
+        forward = 0.48f;
+    }
+    float dist = f->attack.reach * forward;
     return (Vector3){
         f->position.x + dir.x * dist,
         f->position.y + 0.9f,
@@ -87,6 +95,31 @@ static float md_xz_dist(Vector3 a, Vector3 b)
     float dx = a.x - b.x;
     float dz = a.z - b.z;
     return sqrtf(dx * dx + dz * dz);
+}
+
+/* Polearm: sample spheres along the shaft so close-range thrusts still connect. */
+static bool md_glaive_shaft_hits(const MdFighter *attacker, const MdFighter *defender, float radius)
+{
+    Vector3 dir = md_attack_facing_dir(attacker);
+    Vector3 body = md_fighter_hurt_center(defender);
+    float reach = attacker->attack.reach;
+    if (reach < 0.5f) {
+        reach = 0.5f;
+    }
+    for (int i = 0; i < MD_GLAIVE_SHAFT_SAMPLES; ++i) {
+        float u = MD_GLAIVE_SHAFT_NEAR +
+                  (MD_GLAIVE_SHAFT_FAR - MD_GLAIVE_SHAFT_NEAR) *
+                      ((float)i / (float)(MD_GLAIVE_SHAFT_SAMPLES - 1));
+        Vector3 c = {
+            attacker->position.x + dir.x * reach * u,
+            attacker->position.y + 0.9f,
+            attacker->position.z + dir.z * reach * u
+        };
+        if (md_spheres_overlap(c, radius, body, defender->radius)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static MdProjectile *md_combat_alloc_projectile(MdFightState *fight)
@@ -660,7 +693,13 @@ void md_combat_resolve_hits(MdFightState *fight)
         if (attacker->id == MD_FIGHTER_PLAYER) {
             radius += md_aim_melee_forgiveness_radius(attacker, defender);
         }
-        if (md_spheres_overlap(center, radius, body, defender->radius)) {
+        bool hit = false;
+        if (attacker->weapon == MD_WEAPON_RIFT_GLAIVE && !attacker->attack.is_aoe) {
+            hit = md_glaive_shaft_hits(attacker, defender, radius);
+        } else {
+            hit = md_spheres_overlap(center, radius, body, defender->radius);
+        }
+        if (hit) {
             md_combat_apply_melee_hit(fight, attacker, defender);
             if (fight->round_over) {
                 return;
@@ -686,9 +725,9 @@ void md_combat_update_projectiles(MdFightState *fight, float dt)
         p->position.z += p->velocity.z * dt;
         p->life -= dt;
 
-        if (p->owner == MD_FIGHTER_PLAYER && !fight->round_over) {
+        if (p->owner == MD_FIGHTER_PLAYER || p->owner == MD_FIGHTER_RIVAL) {
             int enemy_id = 1 - p->owner;
-            if (enemy_id >= 0 && enemy_id < MD_MAX_FIGHTERS) {
+            if (enemy_id >= 0 && enemy_id < MD_MAX_FIGHTERS && !fight->round_over) {
                 md_aim_projectile_homing(p, &fight->fighters[enemy_id], dt);
             }
         }
