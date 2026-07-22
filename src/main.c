@@ -1,3 +1,4 @@
+#include "audio/audio.h"
 #include "core/game.h"
 #include "core/settings.h"
 #include "core/types.h"
@@ -80,6 +81,7 @@ int main(void)
         }
 
         md_game_render(&game);
+        md_audio_update();
     }
 
     md_game_shutdown(&game);

@@ -85,12 +85,16 @@ package_linux_appimage() {
 
   cp -f mirror_duel "$appdir/usr/bin/"
   strip "$appdir/usr/bin/mirror_duel" || true
+  # Ship icons + music playlist (OGG); preserve music/ subdirectory.
+  mkdir -p "$appdir/usr/share/mirror-duel/assets/music"
   cp -f assets/icon.png "$appdir/usr/share/mirror-duel/assets/"
   cp -f assets/icon.ico "$appdir/usr/share/mirror-duel/assets/" 2>/dev/null || true
+  cp -f assets/music/*.ogg "$appdir/usr/share/mirror-duel/assets/music/" 2>/dev/null || true
   # Also beside the binary for GetApplicationDirectory() lookups.
-  mkdir -p "$appdir/usr/bin/assets"
+  mkdir -p "$appdir/usr/bin/assets/music"
   cp -f assets/icon.png "$appdir/usr/bin/assets/"
   cp -f assets/icon.ico "$appdir/usr/bin/assets/" 2>/dev/null || true
+  cp -f assets/music/*.ogg "$appdir/usr/bin/assets/music/" 2>/dev/null || true
 
   cp -f assets/icon.png "$appdir/usr/share/icons/hicolor/512x512/apps/mirror-duel.png"
   cp -f assets/icon.png "$appdir/mirror-duel.png"
@@ -117,13 +121,15 @@ mkdir -p "$DATA/saves" "$DATA/assets"
 
 SRC_ASSETS="$APPDIR/usr/share/mirror-duel/assets"
 if [[ -d "$SRC_ASSETS" ]]; then
-  for f in "$SRC_ASSETS"/*; do
-    [[ -e "$f" ]] || continue
-    base="$(basename "$f")"
-    if [[ ! -e "$DATA/assets/$base" ]] || [[ "$f" -nt "$DATA/assets/$base" ]]; then
-      cp -f "$f" "$DATA/assets/$base"
+  # Recursive copy so assets/music/*.ogg lands under DATA/assets/music/
+  while IFS= read -r -d '' f; do
+    rel="${f#"$SRC_ASSETS"/}"
+    dest="$DATA/assets/$rel"
+    mkdir -p "$(dirname "$dest")"
+    if [[ ! -e "$dest" ]] || [[ "$f" -nt "$dest" ]]; then
+      cp -f "$f" "$dest"
     fi
-  done
+  done < <(find "$SRC_ASSETS" -type f -print0)
 fi
 
 cd "$DATA"
@@ -163,9 +169,10 @@ TXT
   ln -sfn "$(basename "$appimage")" "$out/Mirror_Duel.AppImage"
 
   # Portable folder + zip for users who don't use AppImage.
-  mkdir -p "$out/assets"
+  mkdir -p "$out/assets/music"
   cp -f assets/icon.png "$out/assets/"
   cp -f assets/icon.ico "$out/assets/" 2>/dev/null || true
+  cp -f assets/music/*.ogg "$out/assets/music/" 2>/dev/null || true
   cp -f mirror_duel "$out/"
   strip "$out/mirror_duel" || true
   cat > "$out/mirror-duel.desktop" <<'DESK'
@@ -200,9 +207,10 @@ package_windows_exe() {
   fi
 
   echo "==> Windows EXE package"
-  mkdir -p "$out/assets"
+  mkdir -p "$out/assets/music"
   cp -f assets/icon.png "$out/assets/"
   cp -f assets/icon.ico "$out/assets/" 2>/dev/null || true
+  cp -f assets/music/*.ogg "$out/assets/music/" 2>/dev/null || true
   cp -f README.md "$out/" 2>/dev/null || true
   cat > "$out/README.txt" <<TXT
 Mirror Duel ${VERSION} — ${CODENAME}
@@ -210,7 +218,7 @@ Mirror Duel ${VERSION} — ${CODENAME}
 Windows x86_64 build.
 Double-click MirrorDuel.exe (or run from a terminal).
 Keep any bundled .dll files next to the exe.
-Keep the assets/ folder next to the exe (window icon).
+Keep the assets/ folder next to the exe (window icon + music/).
 Saves are written under ./saves relative to the working directory.
 TXT
 

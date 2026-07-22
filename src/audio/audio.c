@@ -3,29 +3,87 @@
 #include "raylib.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define MD_AUDIO_SR 22050
 #define MD_PI 3.14159265358979323846f
+#define MD_MUSIC_FADE_SEC 0.35f
+#define MD_MUSIC_TARGET_VOL 0.80f
 
 static Sound s_sfx[MD_SFX_COUNT];
-static Sound s_bed;
-static Sound s_hub_bed;
 static bool s_ready;
 static bool s_muted;
-static float s_bed_vol;       /* requested fight-bed level */
-static float s_hub_vol;       /* requested hub-bed level (0 or soft) */
 static float s_vol_master = 1.0f;
 static float s_vol_sfx = 1.0f;
 static float s_vol_bed = 1.0f;
 static float s_vol_ui = 1.0f;
-static bool s_bed_playing;
-static bool s_hub_playing;
+
+static Music s_music;
+static bool s_music_loaded;
+static MdMusicId s_music_id = MD_MUSIC_NONE;
+static MdMusicId s_music_want = MD_MUSIC_NONE;
+static float s_music_fade;      /* 0..1 volume scale during crossfade */
+static int s_music_fade_dir;    /* -1 out, 0 hold, +1 in */
+static char s_music_path[512];
+
+static const char *md_music_filename(MdMusicId id)
+{
+    switch (id) {
+    case MD_MUSIC_BOOT:
+        return "boot.ogg";
+    case MD_MUSIC_HUB:
+        return "hub.ogg";
+    case MD_MUSIC_ARMORY:
+        return "armory.ogg";
+    case MD_MUSIC_TRIALS:
+        return "trials.ogg";
+    case MD_MUSIC_RIFT_LOBBY:
+        return "rift_lobby.ogg";
+    case MD_MUSIC_RIFT_DRAFT:
+        return "rift_draft.ogg";
+    case MD_MUSIC_FIGHT:
+        return "fight.ogg";
+    case MD_MUSIC_FIGHT_FACET:
+        return "fight_facet.ogg";
+    case MD_MUSIC_FIGHT_PRACTICE:
+        return "fight_practice.ogg";
+    case MD_MUSIC_FIGHT_PAST:
+        return "fight_past.ogg";
+    case MD_MUSIC_RIFT_FIGHT:
+        return "rift_fight.ogg";
+    case MD_MUSIC_RESULTS:
+        return "results.ogg";
+    case MD_MUSIC_PAUSE:
+        return "pause.ogg";
+    default:
+        return NULL;
+    }
+}
 
 static bool md_audio_is_ui(MdSfxId id)
 {
     return id == MD_SFX_UI_CONFIRM || id == MD_SFX_UI_MOVE;
+}
+
+static float md_clampf(float v, float lo, float hi)
+{
+    if (v < lo) {
+        return lo;
+    }
+    if (v > hi) {
+        return hi;
+    }
+    return v;
+}
+
+static float md_music_out_volume(void)
+{
+    if (s_muted) {
+        return 0.0f;
+    }
+    return s_vol_master * s_vol_bed * MD_MUSIC_TARGET_VOL * s_music_fade;
 }
 
 static void md_audio_apply_mute_volumes(void)
@@ -38,19 +96,9 @@ static void md_audio_apply_mute_volumes(void)
         float ch = md_audio_is_ui((MdSfxId)i) ? s_vol_ui : s_vol_sfx;
         SetSoundVolume(s_sfx[i], master * ch);
     }
-    SetSoundVolume(s_bed, s_muted ? 0.0f : (master * s_vol_bed * s_bed_vol));
-    SetSoundVolume(s_hub_bed, s_muted ? 0.0f : (master * s_vol_bed * s_hub_vol));
-}
-
-static float md_clampf(float v, float lo, float hi)
-{
-    if (v < lo) {
-        return lo;
+    if (s_music_loaded) {
+        SetMusicVolume(s_music, md_music_out_volume());
     }
-    if (v > hi) {
-        return hi;
-    }
-    return v;
 }
 
 static short md_to_s16(float sample)
@@ -71,28 +119,13 @@ static float md_env_exp(float t, float dur, float attack)
         return 0.0f;
     }
     float n = t / dur;
-    if (n < 0.0f) {
-        return 0.0f;
-    }
-    if (n > 1.0f) {
+    if (n < 0.0f || n > 1.0f) {
         return 0.0f;
     }
     float a = (attack > 1e-6f) ? md_clampf(t / attack, 0.0f, 1.0f) : 1.0f;
     float release = 1.0f - n;
     release *= release;
     return a * release;
-}
-
-/* Soft edge fades so looping beds don't click. */
-static float md_loop_edge(float t, float dur, float fade)
-{
-    float edge = 1.0f;
-    if (t < fade) {
-        edge = t / fade;
-    } else if (t > dur - fade) {
-        edge = (dur - t) / fade;
-    }
-    return md_clampf(edge, 0.0f, 1.0f);
 }
 
 static Wave md_wave_alloc(float seconds)
@@ -127,7 +160,6 @@ static Sound md_sound_from_wave(Wave *wave)
 
 static Sound md_gen_hit_light(void)
 {
-    /* Crisp impact: transient click + warm body + short grit — not a sine beep. */
     Wave w = md_wave_alloc(0.11f);
     short *buf = (short *)w.data;
     unsigned int rng = 0xA11CE5u;
@@ -145,7 +177,6 @@ static Sound md_gen_hit_light(void)
 
 static Sound md_gen_hit_heavy(void)
 {
-    /* Weight + crack: sub thud, mid punch, noisy shatter. */
     Wave w = md_wave_alloc(0.20f);
     short *buf = (short *)w.data;
     unsigned int rng = 0xBEEF42u;
@@ -163,7 +194,6 @@ static Sound md_gen_hit_heavy(void)
 
 static Sound md_gen_block(void)
 {
-    /* Metallic parry: inharmonic clang + grit, short ring. */
     Wave w = md_wave_alloc(0.14f);
     short *buf = (short *)w.data;
     unsigned int rng = 0xC1A55u;
@@ -181,7 +211,6 @@ static Sound md_gen_block(void)
 
 static Sound md_gen_dash(void)
 {
-    /* Air whoosh: band-shaped noise with rising then falling tone. */
     Wave w = md_wave_alloc(0.16f);
     short *buf = (short *)w.data;
     unsigned int rng = 0xDADAu;
@@ -200,7 +229,6 @@ static Sound md_gen_dash(void)
 
 static Sound md_gen_swing(void)
 {
-    /* Blade / air slash: downward sweep + noise whip. */
     Wave w = md_wave_alloc(0.13f);
     short *buf = (short *)w.data;
     unsigned int rng = 0x51146u;
@@ -219,7 +247,6 @@ static Sound md_gen_swing(void)
 
 static Sound md_gen_ko(void)
 {
-    /* Dramatic fall: descending body, sub weight, grit bloom. */
     Wave w = md_wave_alloc(0.55f);
     short *buf = (short *)w.data;
     unsigned int rng = 0xC0DEA1u;
@@ -238,7 +265,6 @@ static Sound md_gen_ko(void)
 
 static Sound md_gen_ringout(void)
 {
-    /* Fall off the rift: descending tone, wind, deep rumble. */
     Wave w = md_wave_alloc(0.65f);
     short *buf = (short *)w.data;
     unsigned int rng = 0x811601u;
@@ -256,7 +282,6 @@ static Sound md_gen_ringout(void)
 
 static Sound md_gen_ui_confirm(void)
 {
-    /* Soft crystal confirm — fifth dyad, gentle decay. */
     Wave w = md_wave_alloc(0.16f);
     short *buf = (short *)w.data;
     for (unsigned int i = 0; i < w.frameCount; ++i) {
@@ -272,7 +297,6 @@ static Sound md_gen_ui_confirm(void)
 
 static Sound md_gen_ui_move(void)
 {
-    /* Quiet cursor tick — short, muted, not a toy beep. */
     Wave w = md_wave_alloc(0.045f);
     short *buf = (short *)w.data;
     for (unsigned int i = 0; i < w.frameCount; ++i) {
@@ -287,7 +311,6 @@ static Sound md_gen_ui_move(void)
 
 static Sound md_gen_reform(void)
 {
-    /* Rematerialize: rising shimmer + soft sparkle. */
     Wave w = md_wave_alloc(0.40f);
     short *buf = (short *)w.data;
     unsigned int rng = 0x8EF014u;
@@ -307,13 +330,11 @@ static Sound md_gen_reform(void)
 
 static Sound md_gen_victory(void)
 {
-    /* Match-over sting: ascending ember/mercury triad, short and confident. */
     Wave w = md_wave_alloc(0.70f);
     short *buf = (short *)w.data;
     for (unsigned int i = 0; i < w.frameCount; ++i) {
         float t = (float)i / (float)MD_AUDIO_SR;
         float env = md_env_exp(t, 0.70f, 0.02f);
-        /* Staggered note onsets feel like a tiny fanfare, not a chord pad. */
         float n0 = (t < 0.00f) ? 0.0f : sinf(2.0f * MD_PI * 196.0f * t) * expf(-(t - 0.00f) * 5.5f);
         float n1 = (t < 0.08f) ? 0.0f : sinf(2.0f * MD_PI * 247.0f * (t - 0.08f)) * expf(-(t - 0.08f) * 5.0f);
         float n2 = (t < 0.16f) ? 0.0f : sinf(2.0f * MD_PI * 294.0f * (t - 0.16f)) * expf(-(t - 0.16f) * 4.2f);
@@ -327,7 +348,6 @@ static Sound md_gen_victory(void)
 
 static Sound md_gen_splash(void)
 {
-    /* Brand peak: split ember (warm low) / mercury (cool high) reveal. */
     Wave w = md_wave_alloc(0.85f);
     short *buf = (short *)w.data;
     unsigned int rng = 0x5A1A50u;
@@ -348,7 +368,6 @@ static Sound md_gen_splash(void)
 
 static Sound md_gen_crystallize(void)
 {
-    /* Facet birth: glass chime stack, rising into a held sparkle. */
     Wave w = md_wave_alloc(0.75f);
     short *buf = (short *)w.data;
     unsigned int rng = 0xC9757A1u;
@@ -367,51 +386,78 @@ static Sound md_gen_crystallize(void)
     return md_sound_from_wave(&w);
 }
 
-static Sound md_gen_bed(void)
+static void md_music_unload(void)
 {
-    /* Fight bed: low pulse + faint tension — slightly more present than hub. */
-    Wave w = md_wave_alloc(2.0f);
-    short *buf = (short *)w.data;
-    unsigned int rng = 0xBED0u;
-    for (unsigned int i = 0; i < w.frameCount; ++i) {
-        float t = (float)i / (float)MD_AUDIO_SR;
-        float hum = sinf(2.0f * MD_PI * 55.0f * t);
-        float hum2 = sinf(2.0f * MD_PI * 82.5f * t) * 0.38f;
-        float pulse = 1.0f + 0.12f * sinf(2.0f * MD_PI * 0.55f * t);
-        float tension = sinf(2.0f * MD_PI * 110.0f * t) * 0.12f * (0.5f + 0.5f * sinf(2.0f * MD_PI * 0.22f * t));
-        float haze = md_noise(&rng) * 0.035f;
-        float edge = md_loop_edge(t, 2.0f, 0.05f);
-        buf[i] = md_to_s16(edge * ((0.048f * (hum + hum2) + tension) * pulse + haze));
+    if (!s_music_loaded) {
+        return;
     }
-    return md_sound_from_wave(&w);
+    StopMusicStream(s_music);
+    UnloadMusicStream(s_music);
+    memset(&s_music, 0, sizeof(s_music));
+    s_music_loaded = false;
+    s_music_id = MD_MUSIC_NONE;
+    s_music_path[0] = '\0';
 }
 
-static Sound md_gen_hub_bed(void)
+static bool md_music_resolve_path(MdMusicId id, char *out, int out_cap)
 {
-    /* Hub ambience: softer, airier, cooler — quiet room tone for menus. */
-    Wave w = md_wave_alloc(3.0f);
-    short *buf = (short *)w.data;
-    unsigned int rng = 0xA0B3D1u;
-    for (unsigned int i = 0; i < w.frameCount; ++i) {
-        float t = (float)i / (float)MD_AUDIO_SR;
-        float drone = sinf(2.0f * MD_PI * 73.0f * t);
-        float air = sinf(2.0f * MD_PI * 146.0f * t) * 0.28f;
-        float cool = sinf(2.0f * MD_PI * 219.0f * t) * 0.12f;
-        float drift = 1.0f + 0.10f * sinf(2.0f * MD_PI * 0.18f * t);
-        float haze = md_noise(&rng) * 0.028f;
-        float edge = md_loop_edge(t, 3.0f, 0.08f);
-        buf[i] = md_to_s16(edge * (0.032f * (drone + air + cool) * drift + haze));
+    const char *file = md_music_filename(id);
+    if (file == NULL || out == NULL || out_cap < 32) {
+        return false;
     }
-    return md_sound_from_wave(&w);
+
+    static char app_path[512];
+    static char cwd_path[512];
+    const char *app_dir = GetApplicationDirectory();
+    const char *candidates[4];
+    int n = 0;
+
+    /* Prefer beside the executable — works even when cwd is elsewhere (AppImage). */
+    if (app_dir != NULL && app_dir[0] != '\0') {
+        snprintf(app_path, sizeof(app_path), "%sassets/music/%s", app_dir, file);
+        candidates[n++] = app_path;
+    }
+
+    snprintf(cwd_path, sizeof(cwd_path), "assets/music/%s", file);
+    candidates[n++] = cwd_path;
+
+    for (int i = 0; i < n; ++i) {
+        if (FileExists(candidates[i])) {
+            snprintf(out, out_cap, "%s", candidates[i]);
+            return true;
+        }
+    }
+    return false;
 }
 
-static void md_audio_stop_hub(void)
+static bool md_music_load_play(MdMusicId id)
 {
-    if (s_hub_playing) {
-        StopSound(s_hub_bed);
-        s_hub_playing = false;
+    md_music_unload();
+    if (id == MD_MUSIC_NONE) {
+        return true;
     }
-    s_hub_vol = 0.0f;
+
+    char path[512];
+    if (!md_music_resolve_path(id, path, (int)sizeof(path))) {
+        TraceLog(LOG_WARNING, "MUSIC: missing track id=%d (expected assets/music/*.ogg)", (int)id);
+        return false;
+    }
+
+    Music m = LoadMusicStream(path);
+    if (m.frameCount == 0) {
+        TraceLog(LOG_WARNING, "MUSIC: failed to load %s", path);
+        return false;
+    }
+
+    s_music = m;
+    s_music_loaded = true;
+    s_music_id = id;
+    snprintf(s_music_path, sizeof(s_music_path), "%s", path);
+    s_music.looping = true;
+    PlayMusicStream(s_music);
+    SetMusicVolume(s_music, md_music_out_volume());
+    TraceLog(LOG_INFO, "MUSIC: playing %s", path);
+    return true;
 }
 
 void md_audio_init(void)
@@ -438,14 +484,11 @@ void md_audio_init(void)
     s_sfx[MD_SFX_VICTORY] = md_gen_victory();
     s_sfx[MD_SFX_SPLASH] = md_gen_splash();
     s_sfx[MD_SFX_CRYSTALLIZE] = md_gen_crystallize();
-    s_bed = md_gen_bed();
-    s_hub_bed = md_gen_hub_bed();
 
     s_muted = false;
-    s_bed_vol = 0.0f;
-    s_hub_vol = 0.0f;
-    s_bed_playing = false;
-    s_hub_playing = false;
+    s_music_fade = 0.0f;
+    s_music_fade_dir = 0;
+    s_music_want = MD_MUSIC_NONE;
     s_ready = true;
     md_audio_apply_mute_volumes();
 }
@@ -456,25 +499,153 @@ void md_audio_shutdown(void)
         return;
     }
 
-    StopSound(s_bed);
-    StopSound(s_hub_bed);
+    md_music_unload();
     for (int i = 0; i < MD_SFX_COUNT; ++i) {
         StopSound(s_sfx[i]);
         UnloadSound(s_sfx[i]);
         memset(&s_sfx[i], 0, sizeof(s_sfx[i]));
     }
-    UnloadSound(s_bed);
-    UnloadSound(s_hub_bed);
-    memset(&s_bed, 0, sizeof(s_bed));
-    memset(&s_hub_bed, 0, sizeof(s_hub_bed));
     CloseAudioDevice();
 
     s_ready = false;
     s_muted = false;
-    s_bed_vol = 0.0f;
-    s_hub_vol = 0.0f;
-    s_bed_playing = false;
-    s_hub_playing = false;
+    s_music_fade = 0.0f;
+    s_music_fade_dir = 0;
+    s_music_want = MD_MUSIC_NONE;
+}
+
+void md_audio_set_music(MdMusicId id)
+{
+    if (!s_ready) {
+        return;
+    }
+
+    /* Retry if we wanted a track but never got it loaded (missing file earlier). */
+    if (id == s_music_want && (id == MD_MUSIC_NONE || (s_music_loaded && s_music_id == id))) {
+        return;
+    }
+    s_music_want = id;
+
+    if (s_music_loaded && s_music_id == id) {
+        s_music_fade = 1.0f;
+        s_music_fade_dir = 0;
+        SetMusicVolume(s_music, md_music_out_volume());
+        return;
+    }
+
+    if (s_music_loaded && s_music_fade > 0.02f && id != s_music_id) {
+        s_music_fade_dir = -1; /* fade out, then swap in update */
+        return;
+    }
+
+    /* Nothing playing or already silent — load immediately at full bed level. */
+    if (md_music_load_play(id)) {
+        s_music_fade = (id == MD_MUSIC_NONE) ? 0.0f : 1.0f;
+        s_music_fade_dir = 0;
+        SetMusicVolume(s_music, md_music_out_volume());
+    } else {
+        s_music_fade = 0.0f;
+        s_music_fade_dir = 0;
+    }
+}
+
+void md_audio_update(void)
+{
+    if (!s_ready) {
+        return;
+    }
+
+    float dt = GetFrameTime();
+    if (dt < 0.0f) {
+        dt = 0.0f;
+    }
+    if (dt > 0.1f) {
+        dt = 0.1f;
+    }
+
+    if (s_music_fade_dir != 0) {
+        float step = (MD_MUSIC_FADE_SEC > 1e-4f) ? (dt / MD_MUSIC_FADE_SEC) : 1.0f;
+        s_music_fade += (float)s_music_fade_dir * step;
+        if (s_music_fade_dir < 0 && s_music_fade <= 0.0f) {
+            s_music_fade = 0.0f;
+            s_music_fade_dir = 0;
+            if (s_music_want != s_music_id) {
+                if (md_music_load_play(s_music_want)) {
+                    s_music_fade = (s_music_want == MD_MUSIC_NONE) ? 0.0f : 1.0f;
+                }
+            }
+        } else if (s_music_fade_dir > 0 && s_music_fade >= 1.0f) {
+            s_music_fade = 1.0f;
+            s_music_fade_dir = 0;
+        }
+    }
+
+    if (s_music_loaded) {
+        UpdateMusicStream(s_music);
+        SetMusicVolume(s_music, md_music_out_volume());
+        if (!s_muted && s_music_fade > 0.0f && !IsMusicStreamPlaying(s_music)) {
+            PlayMusicStream(s_music);
+        }
+    } else if (s_music_want != MD_MUSIC_NONE && s_music_want != s_music_id) {
+        /* Periodic retry if assets appeared after boot (e.g. AppImage copy). */
+        static float s_retry_timer;
+        s_retry_timer += dt;
+        if (s_retry_timer > 1.0f) {
+            s_retry_timer = 0.0f;
+            if (md_music_load_play(s_music_want)) {
+                s_music_fade = 1.0f;
+            }
+        }
+    }
+}
+
+MdMusicId md_audio_pick_music(const MdGame *game)
+{
+    if (game == NULL) {
+        return MD_MUSIC_NONE;
+    }
+
+    switch (game->scene) {
+    case MD_SCENE_BOOT:
+        return MD_MUSIC_BOOT;
+    case MD_SCENE_MENU:
+    case MD_SCENE_CREDITS:
+    case MD_SCENE_STATS:
+    case MD_SCENE_CONTROLS:
+    case MD_SCENE_SETTINGS:
+        return MD_MUSIC_HUB;
+    case MD_SCENE_WEAPON_SELECT:
+    case MD_SCENE_ARENA_SELECT:
+        return MD_MUSIC_ARMORY;
+    case MD_SCENE_TRIALS:
+        return MD_MUSIC_TRIALS;
+    case MD_SCENE_RIFT_RUN:
+        return MD_MUSIC_RIFT_LOBBY;
+    case MD_SCENE_RIFT_DRAFT:
+        return MD_MUSIC_RIFT_DRAFT;
+    case MD_SCENE_PAUSE:
+        return MD_MUSIC_PAUSE;
+    case MD_SCENE_MATCH_OVER:
+        return MD_MUSIC_RESULTS;
+    case MD_SCENE_FIGHT: {
+        const MdFightState *f = &game->fight;
+        if (f->rift_run_active || f->ghost_rematch) {
+            return MD_MUSIC_RIFT_FIGHT;
+        }
+        if (f->facet_duel || f->fusion_active) {
+            return MD_MUSIC_FIGHT_FACET;
+        }
+        if (f->practice_mode) {
+            return MD_MUSIC_FIGHT_PRACTICE;
+        }
+        if (f->frozen_rival) {
+            return MD_MUSIC_FIGHT_PAST;
+        }
+        return MD_MUSIC_FIGHT;
+    }
+    default:
+        return MD_MUSIC_HUB;
+    }
 }
 
 void md_audio_play(MdSfxId id)
@@ -499,7 +670,6 @@ void md_audio_play_hit(bool heavy, bool blocked, bool ember)
         return;
     }
     MdSfxId id = heavy ? MD_SFX_HIT_HEAVY : MD_SFX_HIT_LIGHT;
-    /* Ember: warmer / slightly lower. Mercury: cooler / slightly higher. */
     SetSoundPitch(s_sfx[id], ember ? 0.90f : 1.10f);
     PlaySound(s_sfx[id]);
 }
@@ -508,88 +678,16 @@ void md_audio_set_muted(bool muted)
 {
     s_muted = muted;
     md_audio_apply_mute_volumes();
-    if (s_muted && s_ready) {
-        StopSound(s_bed);
-        StopSound(s_hub_bed);
-        s_bed_playing = false;
-        s_hub_playing = false;
-    } else if (s_ready) {
-        if (s_bed_vol > 0.001f && !IsSoundPlaying(s_bed)) {
-            PlaySound(s_bed);
-            s_bed_playing = true;
-        } else if (s_hub_vol > 0.001f && !IsSoundPlaying(s_hub_bed)) {
-            PlaySound(s_hub_bed);
-            s_hub_playing = true;
-        }
+    if (s_muted && s_ready && s_music_loaded) {
+        PauseMusicStream(s_music);
+    } else if (s_ready && s_music_loaded && s_music_fade > 0.001f) {
+        ResumeMusicStream(s_music);
     }
 }
 
 bool md_audio_is_muted(void)
 {
     return s_muted;
-}
-
-void md_audio_set_bed(float volume)
-{
-    if (!s_ready) {
-        return;
-    }
-
-    s_bed_vol = md_clampf(volume, 0.0f, 1.0f);
-    if (s_bed_vol > 0.001f) {
-        /* Fight bed owns the channel — hush hub. */
-        md_audio_stop_hub();
-    }
-    md_audio_apply_mute_volumes();
-
-    if (s_bed_vol <= 0.001f || s_muted) {
-        if (s_bed_playing) {
-            StopSound(s_bed);
-            s_bed_playing = false;
-        }
-        return;
-    }
-
-    if (!IsSoundPlaying(s_bed)) {
-        PlaySound(s_bed);
-        s_bed_playing = true;
-    }
-}
-
-void md_audio_set_hub_bed(bool active)
-{
-    if (!s_ready) {
-        return;
-    }
-
-    if (!active) {
-        md_audio_stop_hub();
-        md_audio_apply_mute_volumes();
-        return;
-    }
-
-    /* Don't layer under an active fight bed. */
-    if (s_bed_vol > 0.001f) {
-        md_audio_stop_hub();
-        md_audio_apply_mute_volumes();
-        return;
-    }
-
-    s_hub_vol = 0.08f;
-    md_audio_apply_mute_volumes();
-
-    if (s_muted) {
-        if (s_hub_playing) {
-            StopSound(s_hub_bed);
-            s_hub_playing = false;
-        }
-        return;
-    }
-
-    if (!IsSoundPlaying(s_hub_bed)) {
-        PlaySound(s_hub_bed);
-        s_hub_playing = true;
-    }
 }
 
 void md_audio_apply_volumes(const MdSettings *s)

@@ -231,7 +231,7 @@ void md_game_init(MdGame *game)
 
 void md_game_shutdown(MdGame *game)
 {
-    md_audio_set_bed(0.0f);
+    md_audio_set_music(MD_MUSIC_NONE);
     md_settings_save(&game->settings);
     md_profile_save(&game->profile);
     md_rival_shutdown();
@@ -250,9 +250,6 @@ void md_game_fixed_update(MdGame *game, float dt)
         md_fight_update(&game->fight, dt, &game->camera);
         md_trial_tick(game, dt);
         md_riftrun_tick(game, dt);
-        md_audio_set_hub_bed(false);
-        float bed = 0.12f * game->settings.vol_bed;
-        md_audio_set_bed(bed);
 
         if (game->fight.match_over) {
             game->match_over.crystallize_glyph = 0.0f;
@@ -333,17 +330,11 @@ void md_game_fixed_update(MdGame *game, float dt)
             game->fight.player_legend = (int)md_profile_legend(&game->profile);
             game->fight.rival_awakening = md_rival_awakening();
             game->scene = MD_SCENE_MATCH_OVER;
-            md_audio_set_bed(0.0f);
-            md_audio_set_hub_bed(false);
         }
-    } else if (game->scene == MD_SCENE_PAUSE || game->scene == MD_SCENE_MATCH_OVER) {
-        md_audio_set_bed(0.0f);
-        md_audio_set_hub_bed(false);
-    } else {
-        /* Hub / menus / selects — soft ambience, no fight tension. */
-        md_audio_set_bed(0.0f);
-        md_audio_set_hub_bed(true);
     }
+
+    /* Scene playlist — unique track per surface; crossfade on change. */
+    md_audio_set_music(md_audio_pick_music(game));
 
     game->tick += 1;
     (void)dt;

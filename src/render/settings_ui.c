@@ -250,7 +250,7 @@ void md_settings_ui_draw(const MdGame *game)
     char lines[MD_SET_ROW_COUNT][64];
     snprintf(lines[0], 64, "Master volume    %.0f%%", s->vol_master * 100.0f);
     snprintf(lines[1], 64, "Hit SFX          %.0f%%", s->vol_sfx * 100.0f);
-    snprintf(lines[2], 64, "Fight bed        %.0f%%", s->vol_bed * 100.0f);
+    snprintf(lines[2], 64, "Music            %.0f%%", s->vol_bed * 100.0f);
     snprintf(lines[3], 64, "UI sounds        %.0f%%", s->vol_ui * 100.0f);
     snprintf(lines[4], 64, "Camera shake     %.0f%%", s->shake_scale * 100.0f);
     snprintf(lines[5], 64, "Reduce flash     %s", s->reduce_flash ? "ON" : "OFF");

@@ -10,6 +10,9 @@ cmake-build-*/
 # Vendored raylib (cloned by `make setup`)
 third_party/raylib/
 
+# Soundfonts fetched by compose_music.sh (not shipped; OGGs are)
+third_party/soundfonts/
+
 # Portable cross-toolchains (large; fetch locally)
 third_party/toolchains/
 
