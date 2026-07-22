@@ -40,6 +40,17 @@ void md_rival_on_round_end(void);
 /* Persist weights after a match. */
 void md_rival_on_match_end(void);
 
+/* Isolated Rift Run brain — does not touch live/snapshot/facet. */
+void md_rival_begin_run(uint32_t seed);
+void md_rival_end_run(void);
+bool md_rival_run_active(void);
+void md_rival_run_set_learn_mul(int mul); /* 0 silence, 1 normal, 2 flood */
+void md_rival_run_set_script_only(bool on);
+void md_rival_run_set_trust_bonus(float bonus);
+bool md_rival_run_save_ghost_weights(const char *path);
+bool md_rival_run_load_ghost_weights(const char *path);
+void md_rival_run_steal_burst(void);
+
 int md_rival_awakening(void);          /* 0..3 */
 float md_rival_policy_trust(void);     /* 0..1 blend weight toward net */
 uint64_t md_rival_samples_seen(void);

@@ -27,6 +27,7 @@ SRC := \
 	src/arena/arena_registry.c \
 	src/facet/facet.c \
 	src/trial/trial.c \
+	src/riftrun/riftrun.c \
 	src/core/mastery.c \
 	src/fight/fight.c \
 	src/fight/combat.c \
@@ -48,6 +49,7 @@ SRC := \
 	src/render/stats.c \
 	src/render/arena_select.c \
 	src/render/trials_ui.c \
+	src/render/riftrun_ui.c \
 	src/render/credits.c
 
 OBJ := $(SRC:.c=.o)

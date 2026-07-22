@@ -30,6 +30,7 @@ add_executable(mirror_duel
     src/arena/arena_registry.c
     src/facet/facet.c
     src/trial/trial.c
+    src/riftrun/riftrun.c
     src/core/mastery.c
     src/fight/fight.c
     src/fight/combat.c
@@ -45,6 +46,7 @@ add_executable(mirror_duel
     src/render/weapon_select.c
     src/render/arena_select.c
     src/render/trials_ui.c
+    src/render/riftrun_ui.c
     src/render/present.c
     src/render/controls.c
     src/render/menu.c

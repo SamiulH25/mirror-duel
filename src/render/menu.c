@@ -14,8 +14,10 @@
 #include "render/settings_ui.h"
 #include "render/stats.h"
 #include "render/trials_ui.h"
+#include "render/riftrun_ui.h"
 #include "render/weapon_select.h"
 #include "rival/rival.h"
+#include "riftrun/riftrun.h"
 #include "weapons/weapons.h"
 
 #include "raylib.h"
@@ -384,6 +386,10 @@ void md_menu_init(MdGame *game)
     game->menu.hub_enter = 1.0f; /* instant Hub when not arriving from splash */
     game->fight.rival_awakening = md_rival_awakening();
     game->fight.player_legend = (int)md_profile_legend(&game->profile);
+    game->riftrun.ended = false;
+    if (game->profile.riftrun_cleared) {
+        game->riftrun.boons_unlocked = true;
+    }
     md_profile_maybe_whisper(game);
     game->scene = MD_SCENE_MENU;
 }
@@ -592,6 +598,13 @@ void md_menu_update(MdGame *game)
         md_audio_play(MD_SFX_UI_CONFIRM);
         md_trials_ui_open(game);
         break;
+    case MD_MENU_RIFT_RUN:
+        if (!md_riftrun_unlocked(&game->profile)) {
+            break;
+        }
+        md_audio_play(MD_SFX_UI_CONFIRM);
+        md_riftrun_ui_open(game);
+        break;
     case MD_MENU_PRACTICE:
         md_audio_play(MD_SFX_UI_CONFIRM);
         md_rival_set_frozen(false);
@@ -775,14 +788,14 @@ void md_menu_draw(const MdGame *game)
 
     /* Menu stack — bottom-anchored so rows clear the mid-frame twins. */
     static const char *labels[MD_MENU_ENTRY_COUNT] = {
-        "DUEL", "Past Self", "Face Facet", "Facet Fusion", "Trials", "Practice", "Settings",
-        "Controls", "Chronicle", "Credits", "Shatter Rival", "Quit"
+        "DUEL", "Past Self", "Face Facet", "Facet Fusion", "Trials", "Rift Run", "Practice",
+        "Settings", "Controls", "Chronicle", "Credits", "Shatter Rival", "Quit"
     };
 
     float cta_pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 2.4f));
-    const int row_h = 28;
-    const int duel_gap = 40;
-    int stack_bottom = sh - 36;
+    const int row_h = 24;
+    const int duel_gap = 34;
+    int stack_bottom = sh - 28;
     int stack_y = stack_bottom - (MD_MENU_ENTRY_COUNT - 1) * row_h - duel_gap;
     int chron_clear = chron_y + (!game->profile.tutorial_done ? 78 : 56);
     if (stack_y < chron_clear) {
@@ -799,7 +812,8 @@ void md_menu_draw(const MdGame *game)
         bool sel = (i == game->menu.cursor);
         bool disabled = (i == MD_MENU_PAST_SELF && !md_rival_has_snapshot()) ||
                         (i == MD_MENU_FACE_FACET && !md_facet_any_owned(&game->facets)) ||
-                        (i == MD_MENU_FUSION && md_facet_owned_count(&game->facets) < 2);
+                        (i == MD_MENU_FUSION && md_facet_owned_count(&game->facets) < 2) ||
+                        (i == MD_MENU_RIFT_RUN && !md_riftrun_unlocked(&game->profile));
         bool primary = (i == MD_MENU_DUEL);
 
         const char *label = labels[i];

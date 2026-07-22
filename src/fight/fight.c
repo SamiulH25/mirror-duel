@@ -22,8 +22,14 @@
 static const float MD_FIGHTER_RADIUS = 0.6f;
 static const float MD_FIGHTER_HP = 100.0f;
 static const float MD_MAX_SPEED = 8.0f;
-static const float MD_ACCEL = 48.0f;
-static const float MD_FRICTION = 28.0f;
+/* Inertia: was accel 48 / friction 28 (near-instant). Lower = weightier coast.
+ * Twin-stick aim stays independent of velocity, so momentum plays well.
+ * Rim/bridges get extra friction below so Spire doesn't become an ice rink. */
+static const float MD_ACCEL = 30.0f;
+static const float MD_FRICTION = 16.0f;
+static const float MD_FRICTION_RIM = 28.0f;      /* bite harder near lethal lip */
+static const float MD_FRICTION_OVERSPEED = 42.0f; /* dump post-dash carry fast */
+static const float MD_RIM_FRICTION_BAND = 3.2f;
 static const float MD_DASH_SPEED = 22.0f;
 static const float MD_DASH_DURATION = 0.2f;
 static const float MD_DASH_COOLDOWN = 0.7f;
@@ -131,6 +137,24 @@ void md_fight_reset_round(MdFightState *fight)
     MdMatchHabits habits = fight->habits;
     bool trial_active = fight->trial_active;
     int trial_id = fight->trial_id;
+    bool rift_run_active = fight->rift_run_active;
+    bool ghost_rematch = fight->ghost_rematch;
+    bool rr_no_block = fight->rr_no_block;
+    bool rr_no_dash = fight->rr_no_dash;
+    bool rr_heavy_only = fight->rr_heavy_only;
+    bool rr_light_only = fight->rr_light_only;
+    bool rr_shared_hp = fight->rr_shared_hp;
+    bool rr_sudden = fight->rr_sudden;
+    bool rr_lip_law = fight->rr_lip_law;
+    bool rr_sudden_armed = fight->rr_sudden_armed;
+    bool rr_weapon_swapped = fight->rr_weapon_swapped;
+    bool rr_swap_armed = fight->rr_swap_armed;
+    float rr_shared_hp_val = fight->rr_shared_hp_val;
+    float rr_shared_hp_max = fight->rr_shared_hp_max;
+    float rr_dash_cd_mul = fight->rr_dash_cd_mul;
+    float rr_arena_radius_mul = fight->rr_arena_radius_mul;
+    float rr_meter_start = fight->rr_meter_start;
+    float rr_hp_start_frac = fight->rr_hp_start_frac;
     int practice_drill = fight->practice_drill;
     int rounds_to_win = fight->rounds_to_win > 0 ? fight->rounds_to_win : MD_ROUNDS_TO_WIN_DEFAULT;
     float hp_max = fight->hp_max_setting > 1.0f ? fight->hp_max_setting : MD_FIGHTER_HP;
@@ -166,6 +190,28 @@ void md_fight_reset_round(MdFightState *fight)
     fight->habits = habits;
     fight->trial_active = trial_active;
     fight->trial_id = trial_id;
+    fight->rift_run_active = rift_run_active;
+    fight->ghost_rematch = ghost_rematch;
+    fight->rr_no_block = rr_no_block;
+    fight->rr_no_dash = rr_no_dash;
+    fight->rr_heavy_only = rr_heavy_only;
+    fight->rr_light_only = rr_light_only;
+    fight->rr_shared_hp = rr_shared_hp;
+    fight->rr_sudden = rr_sudden;
+    fight->rr_lip_law = rr_lip_law;
+    fight->rr_sudden_armed = false;
+    fight->rr_weapon_swapped = rr_weapon_swapped;
+    fight->rr_swap_armed = rr_swap_armed && !rr_weapon_swapped;
+    fight->rr_shared_hp_val = rr_shared_hp_val;
+    fight->rr_shared_hp_max = rr_shared_hp_max;
+    fight->rr_lip_timer = 0.0f;
+    fight->rr_rival_lip_timer = 0.0f;
+    fight->rr_sudden_elapsed = 0.0f;
+    fight->rr_dash_cd_mul = rr_dash_cd_mul > 0.05f ? rr_dash_cd_mul : 1.0f;
+    fight->rr_arena_radius_mul = rr_arena_radius_mul > 0.05f ? rr_arena_radius_mul : 1.0f;
+    fight->rr_meter_start = rr_meter_start;
+    fight->rr_hp_start_frac = rr_hp_start_frac > 0.05f ? rr_hp_start_frac : 1.0f;
+    (void)rr_sudden_armed;
     fight->practice_drill = practice_drill;
     fight->rounds_to_win = rounds_to_win;
     fight->hp_max_setting = hp_max;
@@ -180,6 +226,9 @@ void md_fight_reset_round(MdFightState *fight)
     md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_RIVAL], rival_w);
 
     fight->arena_radius = (arena != NULL) ? arena->outer_radius : MD_ARENA_RADIUS;
+    if (fight->rr_arena_radius_mul > 0.05f && fight->rr_arena_radius_mul < 0.999f) {
+        fight->arena_radius *= fight->rr_arena_radius_mul;
+    }
     fight->round_over = false;
     fight->ring_out_fighter = -1;
     fight->ko_fighter = -1;
@@ -196,6 +245,24 @@ void md_fight_reset_round(MdFightState *fight)
     fight->match_over = match_over;
     fight->match_winner = match_winner;
     fight->rival_awakening = md_rival_awakening();
+
+    if (fight->rr_shared_hp) {
+        float shared_max = fight->rr_shared_hp_max > 1.0f ? fight->rr_shared_hp_max : hp_max;
+        float frac = fight->rr_hp_start_frac > 0.05f ? fight->rr_hp_start_frac : 1.0f;
+        fight->rr_shared_hp_max = shared_max;
+        fight->rr_shared_hp_val = shared_max * frac;
+        fight->fighters[MD_FIGHTER_PLAYER].hp = fight->rr_shared_hp_val;
+        fight->fighters[MD_FIGHTER_RIVAL].hp = fight->rr_shared_hp_val;
+        fight->fighters[MD_FIGHTER_PLAYER].hp_max = shared_max;
+        fight->fighters[MD_FIGHTER_RIVAL].hp_max = shared_max;
+    } else if (fight->rr_hp_start_frac > 0.05f && fight->rr_hp_start_frac < 0.999f) {
+        float start = hp_max * fight->rr_hp_start_frac;
+        fight->fighters[MD_FIGHTER_PLAYER].hp = start;
+        fight->fighters[MD_FIGHTER_RIVAL].hp = start;
+    }
+    if (fight->rr_meter_start > 0.0f) {
+        fight->fighters[MD_FIGHTER_PLAYER].finisher_meter = fight->rr_meter_start;
+    }
 
     if (!match_over) {
         md_present_begin_staredown(fight);
@@ -236,6 +303,25 @@ MdIntent md_intent_idle(void)
 
 void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *intent, float dt)
 {
+    MdIntent local = *intent;
+    if (fight != NULL) {
+        if (fight->rr_no_block) {
+            local.block = false;
+        }
+        if (fight->rr_no_dash) {
+            local.dash = false;
+        }
+        if (fight->rr_heavy_only) {
+            local.light = false;
+        }
+        if (fight->rr_light_only) {
+            local.heavy = false;
+            local.heavy_held = false;
+            local.finisher = false;
+        }
+    }
+    intent = &local;
+
     Vector2 move = intent->move;
     float move_len = Vector2Length(move);
     if (move_len > 1.0f) {
@@ -322,6 +408,10 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
         f->velocity.z = dash_dir.y * dash_speed;
         f->dash_timer = MD_DASH_DURATION;
         f->dash_cooldown = MD_DASH_COOLDOWN;
+        if (fight != NULL && f->id == MD_FIGHTER_PLAYER && fight->rr_dash_cd_mul > 0.05f &&
+            fight->rr_dash_cd_mul < 0.999f) {
+            f->dash_cooldown *= fight->rr_dash_cd_mul;
+        }
         f->facing_yaw = atan2f(dash_dir.y, dash_dir.x);
         f->blocking = false;
         md_audio_play(MD_SFX_DASH);
@@ -345,11 +435,28 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
         if (stunned) {
             accel = 0.0f;
             move_len = 0.0f;
+        } else if (swinging || charging) {
+            /* Crawl should still answer the stick — don't add molasses on top. */
+            accel *= 1.35f;
         }
+
+        float arena = fight->arena_radius > 1.0f ? fight->arena_radius : MD_ARENA_RADIUS;
+        float self_r =
+            sqrtf(f->position.x * f->position.x + f->position.z * f->position.z);
+        bool near_rim = self_r > (arena - MD_RIM_FRICTION_BAND);
 
         if (move_len > MD_MOVE_EPS) {
             Vector2 desired = Vector2Scale(move, max_speed);
             Vector2 vel_xz = {f->velocity.x, f->velocity.z};
+            /* Near rim: kill outward accel so inertia can't push you off as easily. */
+            if (near_rim && self_r > 1e-3f) {
+                Vector2 radial = {f->position.x / self_r, f->position.z / self_r};
+                float out = desired.x * radial.x + desired.y * radial.y;
+                if (out > 0.0f) {
+                    desired.x -= radial.x * out;
+                    desired.y -= radial.y * out;
+                }
+            }
             Vector2 delta = Vector2Subtract(desired, vel_xz);
             float delta_len = Vector2Length(delta);
             float max_step = accel * dt;
@@ -367,10 +474,16 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
         } else {
             Vector2 vel_xz = {f->velocity.x, f->velocity.z};
             float speed = Vector2Length(vel_xz);
-            float friction_step = MD_FRICTION * dt;
+            float friction = MD_FRICTION;
             if (stunned) {
-                friction_step *= 1.35f;
+                friction *= 1.35f;
+            } else if (speed > max_speed * 1.15f) {
+                /* Post-dash overspeed: dump carry so dash stays a commit, not a skate. */
+                friction = MD_FRICTION_OVERSPEED;
+            } else if (near_rim) {
+                friction = MD_FRICTION_RIM;
             }
+            float friction_step = friction * dt;
             if (speed <= friction_step) {
                 f->velocity.x = 0.0f;
                 f->velocity.z = 0.0f;
@@ -529,10 +642,30 @@ static MdIntent md_rival_combat_intent(const MdFightState *fight)
     }
 
     if (weapon == MD_WEAPON_CINDER_BOW) {
-        /* Never shoot while strafing away — facing follows move and bolts go wide. */
+        /* Never shoot while strafing away — facing follows move and bolts go wide.
+         * Near the rim, kite tangentially instead of dashing into the void. */
+        float arena = fight->arena_radius > 1.0f ? fight->arena_radius : MD_ARENA_RADIUS;
+        float self_r =
+            sqrtf(rival->position.x * rival->position.x + rival->position.z * rival->position.z);
+        bool near_rim = self_r > (arena - 5.2f);
+        Vector2 kite = away;
+        if (near_rim && Vector2Length(away) > 0.05f && self_r > 1e-3f) {
+            Vector2 radial = {rival->position.x / self_r, rival->position.z / self_r};
+            float od = away.x * radial.x + away.y * radial.y;
+            kite.x = away.x - radial.x * fmaxf(od, 0.0f) - radial.x * 0.35f;
+            kite.y = away.y - radial.y * fmaxf(od, 0.0f) - radial.y * 0.35f;
+            float kl = Vector2Length(kite);
+            if (kl < 0.12f) {
+                kite.x = -radial.y;
+                kite.y = radial.x;
+            } else {
+                kite = Vector2Scale(kite, 1.0f / kl);
+            }
+        }
+
         if (dist < MD_AI_BOW_IDEAL_MIN) {
-            intent.move = away;
-            if (roll < 40) {
+            intent.move = kite;
+            if (roll < 40 && !near_rim) {
                 intent.dash = true;
             } else if (roll < 55 && dist > 2.2f) {
                 /* Only poke if not hugging — still face toward via aim snap. */
@@ -559,10 +692,12 @@ static MdIntent md_rival_combat_intent(const MdFightState *fight)
                 intent.heavy_held = true;
                 intent.move = (Vector2){0.0f, 0.0f};
             } else if (roll < 58) {
-                intent.dash = true;
-                intent.move = away;
+                intent.move = kite;
+                if (!near_rim) {
+                    intent.dash = true;
+                }
             } else if (roll < 72) {
-                intent.move = away;
+                intent.move = kite;
             }
         }
         return intent;
@@ -611,8 +746,14 @@ static MdIntent md_rival_combat_intent(const MdFightState *fight)
             if (roll < 38) {
                 intent.heavy = true; /* wide sweep covers close */
             } else if (roll < 58) {
-                intent.dash = true;
+                /* Space out — but don't dash toward the rim. */
+                float arena = fight->arena_radius > 1.0f ? fight->arena_radius : MD_ARENA_RADIUS;
+                float self_r = sqrtf(rival->position.x * rival->position.x +
+                                     rival->position.z * rival->position.z);
                 intent.move = away;
+                if (self_r < arena - 5.2f) {
+                    intent.dash = true;
+                }
             } else if (roll < 68) {
                 intent.block = true;
             }
@@ -843,8 +984,12 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
     }
 
     if (fight->round_over) {
-        if (!s_trained_this_round && !fight->practice_mode && !fight->frozen_rival &&
-            !fight->facet_duel && !fight->trial_active) {
+        bool can_train = !fight->practice_mode && !fight->frozen_rival && !fight->facet_duel &&
+                         !fight->trial_active;
+        if (fight->rift_run_active) {
+            can_train = !fight->practice_mode && !fight->frozen_rival && !fight->ghost_rematch;
+        }
+        if (!s_trained_this_round && can_train) {
             md_rival_on_round_end();
             fight->rival_awakening = md_rival_awakening();
             s_trained_this_round = true;
@@ -890,16 +1035,19 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
     MdIntent intents[MD_MAX_FIGHTERS];
     intents[MD_FIGHTER_PLAYER] = player_in.intent;
 
-    if (!fight->practice_mode && !fight->facet_duel && !fight->frozen_rival &&
-        !fight->trial_active) {
+    bool can_record = !fight->practice_mode && !fight->facet_duel && !fight->frozen_rival &&
+                      !fight->trial_active;
+    if (fight->rift_run_active) {
+        can_record = !fight->practice_mode && !fight->frozen_rival && !fight->ghost_rematch;
+    }
+    if (can_record) {
         md_habits_sample(&fight->habits, fight, &player_in.intent);
     }
 
     MdIntent scripted = md_rival_combat_intent(fight);
     intents[MD_FIGHTER_RIVAL] = md_rival_decide(fight, &scripted);
-    /* Live mirror only — Past Self / facet / practice / trials never record demos. */
-    if (!fight->practice_mode && !fight->facet_duel && !fight->frozen_rival &&
-        !fight->trial_active) {
+    /* Live mirror / Rift Run — Past Self / facet / practice / trials never record demos. */
+    if (can_record) {
         md_rival_record_player(fight, &player_in.intent);
     }
 

@@ -3,6 +3,7 @@
 #include "fight/combat.h"
 
 #include "raylib.h"
+#include "raymath.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -12,6 +13,15 @@
 #define MD_CAM_BASE_Y 26.0f
 #define MD_CAM_BASE_Z 20.0f
 #define MD_CAM_BASE_FOVY 42.0f
+
+/* Action cam: follow player-biased focus with smooth lag; punch in on dash. */
+#define MD_ACTION_FOLLOW 5.5f
+#define MD_ACTION_POS_FOLLOW 4.2f
+#define MD_ACTION_PLAYER_BIAS 0.72f
+#define MD_ACTION_TRACK 0.55f /* how much focus pulls camera XY */
+#define MD_ACTION_DASH_ZOOM_IN 14.0f
+#define MD_ACTION_DASH_ZOOM_OUT 5.0f
+#define MD_ACTION_DASH_ZOOM_MAX 0.55f
 
 #define MD_REACH_LIGHT 1.8f
 #define MD_REACH_HEAVY 2.3f
@@ -28,6 +38,10 @@
 static Vector3 s_cam_base_pos;
 static Vector3 s_cam_base_target;
 static int s_cam_base_ready;
+static Vector3 s_action_target;
+static Vector3 s_action_pos;
+static float s_action_dash_zoom;
+static int s_action_ready;
 
 static Color md_vfx_team_hot(bool ember)
 {
@@ -633,26 +647,100 @@ void md_vfx_apply_camera(MdGame *game)
         zoom = 1.0f;
     }
 
-    if (present->focus_fighter >= 0 && present->focus_fighter < MD_MAX_FIGHTERS) {
-        const MdFighter *focus = &game->fight.fighters[present->focus_fighter];
-        float bias = 0.28f + zoom * 0.42f;
-        target.x = s_cam_base_target.x * (1.0f - bias) + focus->position.x * bias;
-        target.y = s_cam_base_target.y * (1.0f - bias) + (focus->position.y + 1.0f) * bias * 0.35f;
-        target.z = s_cam_base_target.z * (1.0f - bias) + focus->position.z * bias;
-    }
+    bool cinema = (present->focus_fighter >= 0 && present->focus_fighter < MD_MAX_FIGHTERS) ||
+                  (zoom > 0.001f && present->phase != MD_PRESENT_FIGHTING);
+    bool action_scene = (game->scene == MD_SCENE_FIGHT || game->scene == MD_SCENE_PAUSE ||
+                         game->scene == MD_SCENE_MATCH_OVER);
 
-    if (zoom > 0.001f) {
-        /* Punch in: pull camera toward target and tighten FOV. */
-        float pull = zoom * 0.42f;
-        pos.x = s_cam_base_pos.x + (target.x - s_cam_base_pos.x) * pull;
-        pos.y = s_cam_base_pos.y - zoom * 7.8f;
-        pos.z = s_cam_base_pos.z + (target.z - s_cam_base_pos.z) * pull;
-        if (pos.y < 11.0f) {
-            pos.y = 11.0f;
+    if (action_scene && !cinema && present->phase == MD_PRESENT_FIGHTING) {
+        const MdFighter *player = &game->fight.fighters[MD_FIGHTER_PLAYER];
+        const MdFighter *rival = &game->fight.fighters[MD_FIGHTER_RIVAL];
+
+        Vector3 desired_target = {
+            player->position.x * MD_ACTION_PLAYER_BIAS + rival->position.x * (1.0f - MD_ACTION_PLAYER_BIAS),
+            0.85f,
+            player->position.z * MD_ACTION_PLAYER_BIAS + rival->position.z * (1.0f - MD_ACTION_PLAYER_BIAS)
+        };
+        Vector3 desired_pos = {
+            s_cam_base_pos.x + desired_target.x * MD_ACTION_TRACK,
+            s_cam_base_pos.y,
+            s_cam_base_pos.z + desired_target.z * MD_ACTION_TRACK
+        };
+
+        if (!s_action_ready) {
+            s_action_target = desired_target;
+            s_action_pos = desired_pos;
+            s_action_dash_zoom = 0.0f;
+            s_action_ready = 1;
         }
-        fovy = MD_CAM_BASE_FOVY * (1.0f - zoom * 0.34f);
-        if (fovy < 26.0f) {
-            fovy = 26.0f;
+
+        float follow = 1.0f - expf(-MD_ACTION_FOLLOW * dt);
+        float pos_follow = 1.0f - expf(-MD_ACTION_POS_FOLLOW * dt);
+        s_action_target = Vector3Lerp(s_action_target, desired_target, follow);
+        s_action_pos = Vector3Lerp(s_action_pos, desired_pos, pos_follow);
+
+        float dash_want = (player->dash_timer > 0.0f) ? 1.0f : 0.0f;
+        float zoom_rate = (dash_want > s_action_dash_zoom) ? MD_ACTION_DASH_ZOOM_IN
+                                                           : MD_ACTION_DASH_ZOOM_OUT;
+        float zfollow = 1.0f - expf(-zoom_rate * dt);
+        s_action_dash_zoom += (dash_want - s_action_dash_zoom) * zfollow;
+        if (s_action_dash_zoom < 0.0f) {
+            s_action_dash_zoom = 0.0f;
+        }
+        if (s_action_dash_zoom > 1.0f) {
+            s_action_dash_zoom = 1.0f;
+        }
+
+        float action_zoom = s_action_dash_zoom * MD_ACTION_DASH_ZOOM_MAX;
+        target = s_action_target;
+        pos = s_action_pos;
+        if (action_zoom > 0.001f) {
+            float pull = action_zoom * 0.38f;
+            pos.x = s_action_pos.x + (target.x - s_action_pos.x) * pull;
+            pos.y = s_action_pos.y - action_zoom * 6.5f;
+            pos.z = s_action_pos.z + (target.z - s_action_pos.z) * pull;
+            if (pos.y < 12.0f) {
+                pos.y = 12.0f;
+            }
+            fovy = MD_CAM_BASE_FOVY * (1.0f - action_zoom * 0.28f);
+            if (fovy < 28.0f) {
+                fovy = 28.0f;
+            }
+        }
+    } else {
+        /* Ease action cam back toward base when leaving live fight. */
+        if (s_action_ready) {
+            float back = 1.0f - expf(-3.0f * dt);
+            s_action_target = Vector3Lerp(s_action_target, s_cam_base_target, back);
+            s_action_pos = Vector3Lerp(s_action_pos, s_cam_base_pos, back);
+            s_action_dash_zoom *= (1.0f - back);
+            if (back > 0.95f && Vector3Distance(s_action_pos, s_cam_base_pos) < 0.15f) {
+                s_action_ready = 0;
+                s_action_dash_zoom = 0.0f;
+            }
+        }
+
+        if (present->focus_fighter >= 0 && present->focus_fighter < MD_MAX_FIGHTERS) {
+            const MdFighter *focus = &game->fight.fighters[present->focus_fighter];
+            float bias = 0.28f + zoom * 0.42f;
+            target.x = s_cam_base_target.x * (1.0f - bias) + focus->position.x * bias;
+            target.y = s_cam_base_target.y * (1.0f - bias) + (focus->position.y + 1.0f) * bias * 0.35f;
+            target.z = s_cam_base_target.z * (1.0f - bias) + focus->position.z * bias;
+        }
+
+        if (zoom > 0.001f) {
+            /* Punch in: pull camera toward target and tighten FOV. */
+            float pull = zoom * 0.42f;
+            pos.x = s_cam_base_pos.x + (target.x - s_cam_base_pos.x) * pull;
+            pos.y = s_cam_base_pos.y - zoom * 7.8f;
+            pos.z = s_cam_base_pos.z + (target.z - s_cam_base_pos.z) * pull;
+            if (pos.y < 11.0f) {
+                pos.y = 11.0f;
+            }
+            fovy = MD_CAM_BASE_FOVY * (1.0f - zoom * 0.34f);
+            if (fovy < 26.0f) {
+                fovy = 26.0f;
+            }
         }
     }
 

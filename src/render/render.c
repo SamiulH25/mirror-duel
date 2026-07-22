@@ -7,6 +7,7 @@
 #include "render/settings_ui.h"
 #include "render/stats.h"
 #include "render/trials_ui.h"
+#include "render/riftrun_ui.h"
 #include "render/vfx.h"
 #include "render/weapon_select.h"
 #include "render/arena_select.h"
@@ -17,6 +18,7 @@
 #include "facet/facet.h"
 #include "fight/input.h"
 #include "rival/rival.h"
+#include "riftrun/riftrun.h"
 #include "trial/trial.h"
 
 #include "raylib.h"
@@ -422,6 +424,36 @@ static void md_render_hud(const MdGame *game)
             const char *tn = md_trial_name((MdTrialId)fight->trial_id);
             int tnw = MeasureText(tn, 13);
             DrawText(tn, sw - 24 - tnw, 64, 13, (Color){160, 140, 115, 175});
+        } else if (fight->rift_run_active || fight->ghost_rematch || game->riftrun.active) {
+            char node[48];
+            if (fight->ghost_rematch) {
+                snprintf(node, sizeof(node), "RUN GHOST");
+            } else {
+                snprintf(node, sizeof(node), "RIFT RUN · NODE %d/%d", game->riftrun.node,
+                         MD_RIFTRUN_NODES);
+            }
+            int nw = MeasureText(node, 13);
+            DrawText(node, sw - 24 - nw, 64, 13, (Color){255, 150, 80, 200});
+            /* Mutation stack under pit label (not over control legend). */
+            if (game->riftrun.stack_count > 0) {
+                int x = sw - 24;
+                int y = 82;
+                for (int i = game->riftrun.stack_count - 1; i >= 0 && i >= game->riftrun.stack_count - 6;
+                     --i) {
+                    const char *nm = md_riftrun_mut_name(game->riftrun.stack[i]);
+                    int w = MeasureText(nm, 11) + 10;
+                    x -= w;
+                    DrawRectangle(x, y, w, 16, (Color){18, 14, 12, 210});
+                    DrawText(nm, x + 5, y + 2, 11, (Color){200, 170, 140, 220});
+                    x -= 4;
+                }
+            }
+            if (fight->rr_sudden_armed) {
+                const char *sd = "EMBER CLOCK";
+                DrawText(sd, (sw - MeasureText(sd, 16)) / 2, 58, 16,
+                         Fade((Color){255, 120, 50, 255},
+                              0.7f + 0.3f * (0.5f + 0.5f * sinf((float)GetTime() * 5.0f))));
+            }
         }
     }
 
@@ -520,28 +552,54 @@ static void md_render_hud(const MdGame *game)
     int right_x = sw - 24 - bar_w;
     int y = 96;
 
-    /* Ember HP — warm fill against cool-dark track. */
-    DrawRectangle(left_x - 1, y - 1, bar_w + 2, bar_h + 2, (Color){28, 22, 18, 220});
-    DrawRectangle(left_x, y, bar_w, bar_h, (Color){36, 28, 24, 230});
-    DrawRectangle(left_x, y, (int)(bar_w * a_pct), bar_h, (Color){255, 115, 42, 245});
-    if (a_pct > 0.02f) {
-        DrawRectangle(left_x, y, (int)(bar_w * a_pct), 3, Fade((Color){255, 200, 120, 255}, 0.55f));
-    }
-    DrawRectangleLines(left_x, y, bar_w, bar_h, (Color){90, 55, 35, 200});
-    /* Ember Legend title — diegetic stage name, not a meter. */
-    const char *legend_label = md_legend_name((MdLegendStage)fight->player_legend);
-    DrawText(legend_label, left_x, y + 14, 16, (Color){255, 155, 75, 235});
+    if (fight->rr_shared_hp) {
+        /* Twin Vein — one shared pool, centered. */
+        float shared_pct = (fight->rr_shared_hp_max > 0.0f)
+                               ? (fight->rr_shared_hp_val / fight->rr_shared_hp_max)
+                               : a_pct;
+        if (shared_pct < 0.0f) {
+            shared_pct = 0.0f;
+        }
+        if (shared_pct > 1.0f) {
+            shared_pct = 1.0f;
+        }
+        const int twin_w = 320;
+        int twin_x = (sw - twin_w) / 2;
+        DrawRectangle(twin_x - 1, y - 1, twin_w + 2, bar_h + 2, (Color){22, 20, 24, 220});
+        DrawRectangle(twin_x, y, twin_w, bar_h, (Color){30, 28, 32, 230});
+        DrawRectangle(twin_x, y, (int)(twin_w * shared_pct), bar_h, (Color){255, 140, 90, 245});
+        if (shared_pct > 0.02f) {
+            DrawRectangle(twin_x, y, (int)(twin_w * shared_pct), 3,
+                          Fade((Color){255, 210, 150, 255}, 0.50f));
+        }
+        DrawRectangleLines(twin_x, y, twin_w, bar_h, (Color){90, 70, 50, 200});
+        const char *twin = "TWIN VEIN";
+        DrawText(twin, (sw - MeasureText(twin, 14)) / 2, y + 14, 14,
+                 (Color){255, 170, 110, 230});
+    } else {
+        /* Ember HP — warm fill against cool-dark track. */
+        DrawRectangle(left_x - 1, y - 1, bar_w + 2, bar_h + 2, (Color){28, 22, 18, 220});
+        DrawRectangle(left_x, y, bar_w, bar_h, (Color){36, 28, 24, 230});
+        DrawRectangle(left_x, y, (int)(bar_w * a_pct), bar_h, (Color){255, 115, 42, 245});
+        if (a_pct > 0.02f) {
+            DrawRectangle(left_x, y, (int)(bar_w * a_pct), 3, Fade((Color){255, 200, 120, 255}, 0.55f));
+        }
+        DrawRectangleLines(left_x, y, bar_w, bar_h, (Color){90, 55, 35, 200});
+        /* Ember Legend title — diegetic stage name, not a meter. */
+        const char *legend_label = md_legend_name((MdLegendStage)fight->player_legend);
+        DrawText(legend_label, left_x, y + 14, 16, (Color){255, 155, 75, 235});
 
-    /* Mercury HP — cool fill against warm-dark track; drains from the right. */
-    DrawRectangle(right_x - 1, y - 1, bar_w + 2, bar_h + 2, (Color){16, 24, 28, 220});
-    DrawRectangle(right_x, y, bar_w, bar_h, (Color){22, 32, 38, 230});
-    DrawRectangle(right_x + (int)(bar_w * (1.0f - b_pct)), y, (int)(bar_w * b_pct), bar_h,
-                  (Color){55, 210, 235, 245});
-    if (b_pct > 0.02f) {
-        int bx = right_x + (int)(bar_w * (1.0f - b_pct));
-        DrawRectangle(bx, y, (int)(bar_w * b_pct), 3, Fade((Color){180, 240, 255, 255}, 0.45f));
+        /* Mercury HP — cool fill against warm-dark track; drains from the right. */
+        DrawRectangle(right_x - 1, y - 1, bar_w + 2, bar_h + 2, (Color){16, 24, 28, 220});
+        DrawRectangle(right_x, y, bar_w, bar_h, (Color){22, 32, 38, 230});
+        DrawRectangle(right_x + (int)(bar_w * (1.0f - b_pct)), y, (int)(bar_w * b_pct), bar_h,
+                      (Color){55, 210, 235, 245});
+        if (b_pct > 0.02f) {
+            int bx = right_x + (int)(bar_w * (1.0f - b_pct));
+            DrawRectangle(bx, y, (int)(bar_w * b_pct), 3, Fade((Color){180, 240, 255, 255}, 0.45f));
+        }
+        DrawRectangleLines(right_x, y, bar_w, bar_h, (Color){40, 80, 95, 200});
     }
-    DrawRectangleLines(right_x, y, bar_w, bar_h, (Color){40, 80, 95, 200});
     /* Facet duel reads as labeled memory (e.g. THE RUSH) — not awakening chrome. */
     char facet_title[40];
     facet_title[0] = '\0';
@@ -552,9 +610,11 @@ static void md_render_hud(const MdGame *game)
     }
     const char *rival_label =
         (facet_title[0] != '\0') ? facet_title : md_awakening_title(fight->rival_awakening);
-    int tw = MeasureText(rival_label, 16);
-    DrawText(rival_label, right_x + bar_w - tw, y + 14, 16,
-             (facet_title[0] != '\0') ? (Color){150, 225, 240, 240} : (Color){110, 225, 240, 235});
+    if (!fight->rr_shared_hp) {
+        int tw = MeasureText(rival_label, 16);
+        DrawText(rival_label, right_x + bar_w - tw, y + 14, 16,
+                 (facet_title[0] != '\0') ? (Color){150, 225, 240, 240} : (Color){110, 225, 240, 235});
+    }
 
     /* Memory / Past Self chip near rival — diegetic, no ML jargon on facets. */
     bool frozen_hud = fight->frozen_rival || md_rival_is_frozen();
@@ -678,18 +738,22 @@ static void md_render_hud(const MdGame *game)
         s_victory_sting_played = false;
     }
     if (fight->match_over || game->scene == MD_SCENE_MATCH_OVER) {
-        /* Victory sting once per results card appearance. */
-        if (!s_victory_sting_played) {
-            s_victory_sting_played = true;
-            md_audio_play(MD_SFX_VICTORY);
-        }
-
         float pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 2.2f));
         const int cy = sh / 2;
         const bool practice = fight->practice_mode;
         const bool past_ok = !practice && md_rival_has_snapshot();
         const bool player_won = !practice && fight->match_winner == MD_FIGHTER_PLAYER;
         const bool rival_won = !practice && fight->match_winner == MD_FIGHTER_RIVAL;
+
+        /* Victory sting once per results card appearance. */
+        if (!s_victory_sting_played) {
+            s_victory_sting_played = true;
+            if (player_won) {
+                md_audio_play(MD_SFX_VICTORY);
+            } else if (rival_won) {
+                md_audio_play(MD_SFX_KO);
+            }
+        }
 
         /* Dim the arena under a heavy curtain — taller band for the results card. */
         DrawRectangle(0, 0, sw, sh, (Color){4, 5, 8, 168});
@@ -805,42 +869,71 @@ static void md_render_hud(const MdGame *game)
                             merc_on, merc_off);
         DrawText("·", (sw - MeasureText("·", 18)) / 2, cy + 22, 18, (Color){120, 115, 108, 190});
 
-        /* Results actions — Rematch stays visually primary (size + ember weight). */
-        static const char *acts[MD_MATCH_OVER_COUNT] = {
-            "Rematch", "Swap arms", "Past Self", "Change arm", "Rift Hub", "Next Facet"
+        /* Results actions — mode-filtered list (only reachable choices). */
+        static const char *act_names[MD_MATCH_OVER_COUNT] = {
+            "Rematch", "Swap arms", "Past Self", "Change arm", "Rift Hub", "Next Facet",
+            "Draft", "Give Up"
         };
         const bool fusion_next = fight->fusion_active &&
                                  (fight->fusion_index + 1) < fight->fusion_len;
-        for (int i = 0; i < MD_MATCH_OVER_COUNT; ++i) {
-            bool sel = (i == game->match_over.cursor);
-            bool disabled = (i == MD_MATCH_OVER_PAST_SELF && !past_ok) ||
-                            (i == MD_MATCH_OVER_FUSION_NEXT && !fusion_next);
-            /* During active fusion gauntlet, soft-disable side paths. */
-            if (fight->fusion_active && i != MD_MATCH_OVER_FUSION_NEXT &&
-                i != MD_MATCH_OVER_REMATCH && i != MD_MATCH_OVER_HUB) {
-                disabled = true;
+        const bool rift_active = game->riftrun.active && !game->riftrun.ended;
+        const bool rift_ended = game->riftrun.ended;
+        const bool rift_draft = game->riftrun.awaiting_draft;
+        const bool rift_mode = rift_active || rift_ended || fight->rift_run_active ||
+                               fight->ghost_rematch;
+
+        MdMatchOverAction opts[MD_MATCH_OVER_COUNT];
+        int opt_n = 0;
+        if (rift_mode) {
+            if (rift_draft) {
+                opts[opt_n++] = MD_MATCH_OVER_RIFT_DRAFT;
             }
-            bool is_rematch = (i == MD_MATCH_OVER_REMATCH);
+            if (rift_active) {
+                opts[opt_n++] = MD_MATCH_OVER_RIFT_GIVE_UP;
+            }
+            opts[opt_n++] = MD_MATCH_OVER_HUB;
+        } else if (fight->fusion_active) {
+            if (fusion_next) {
+                opts[opt_n++] = MD_MATCH_OVER_FUSION_NEXT;
+            }
+            opts[opt_n++] = MD_MATCH_OVER_REMATCH;
+            opts[opt_n++] = MD_MATCH_OVER_HUB;
+        } else {
+            opts[opt_n++] = MD_MATCH_OVER_REMATCH;
+            opts[opt_n++] = MD_MATCH_OVER_SWAP_ARMS;
+            if (past_ok) {
+                opts[opt_n++] = MD_MATCH_OVER_PAST_SELF;
+            }
+            opts[opt_n++] = MD_MATCH_OVER_CHANGE_ARM;
+            opts[opt_n++] = MD_MATCH_OVER_HUB;
+        }
+        if (opt_n < 1) {
+            opts[opt_n++] = MD_MATCH_OVER_HUB;
+        }
+
+        for (int oi = 0; oi < opt_n; ++oi) {
+            int i = (int)opts[oi];
+            bool sel = (i == game->match_over.cursor);
+            bool is_primary = (i == MD_MATCH_OVER_REMATCH || i == MD_MATCH_OVER_RIFT_DRAFT ||
+                               i == MD_MATCH_OVER_FUSION_NEXT);
             Color c;
-            if (disabled) {
-                c = (Color){70, 72, 76, 160};
-            } else if (sel) {
+            if (sel) {
                 c = Fade((Color){255, 190, 95, 255}, 0.88f + 0.12f * pulse);
-            } else if (is_rematch) {
+            } else if (is_primary) {
                 c = (Color){220, 175, 120, 230};
             } else {
                 c = (Color){165, 160, 152, 205};
             }
-            int size = (sel && !disabled) ? 24 : (is_rematch && !disabled ? 20 : 18);
-            int aw = MeasureText(acts[i], size);
-            int ay = cy + 56 + i * 28;
-            if (sel && !disabled) {
+            int size = sel ? 24 : (is_primary ? 20 : 18);
+            int aw = MeasureText(act_names[i], size);
+            int ay = cy + 56 + oi * 28;
+            if (sel) {
                 DrawRectangle((sw - aw) / 2 - 18, ay + 2, 5, size - 2,
                               Fade(ember_on, 0.85f + 0.15f * pulse));
                 DrawRectangle((sw - aw) / 2 - 10, ay - 2, aw + 20, size + 6,
                               Fade((Color){40, 24, 12, 255}, 0.35f));
             }
-            DrawText(acts[i], (sw - aw) / 2, ay, size, c);
+            DrawText(act_names[i], (sw - aw) / 2, ay, size, c);
         }
     } else if (fight->round_over) {
         /* Present owns cinematic banners when its phase is active. */
@@ -1245,6 +1338,10 @@ void md_render_frame(const MdGame *game)
         md_stats_draw(game);
     } else if (game->scene == MD_SCENE_TRIALS) {
         md_trials_ui_draw(game);
+    } else if (game->scene == MD_SCENE_RIFT_RUN) {
+        md_riftrun_ui_draw(game);
+    } else if (game->scene == MD_SCENE_RIFT_DRAFT) {
+        md_riftrun_draft_draw(game);
     } else if (game->scene == MD_SCENE_CREDITS) {
         md_credits_draw(game);
     } else if (game->scene == MD_SCENE_PAUSE) {

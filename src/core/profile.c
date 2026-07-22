@@ -46,11 +46,15 @@ bool md_profile_load(MdProfile *p)
         fscanf(f, "apex_nicks %u\n", &nicks);
         unsigned wt = 0;
         fscanf(f, "whisper_trials %u\n", &wt);
+        unsigned rr_clear = 0, rr_whisper = 0;
+        fscanf(f, "riftrun_cleared %u\nwhisper_riftrun %u\n", &rr_clear, &rr_whisper);
         p->remembers_first_crack = fc != 0;
         p->remembers_twin_regard = tr != 0;
         p->shatter_scar = ss != 0;
         p->apex_nicks = nicks;
         p->whisper_trials_sealed = wt != 0;
+        p->riftrun_cleared = rr_clear != 0;
+        p->whisper_riftrun_seen = rr_whisper != 0;
     }
     fclose(f);
     if (n < 3) {
@@ -88,7 +92,8 @@ bool md_profile_save(const MdProfile *p)
             "ring_outs %u\ntutorial_done %u\nweapon_wins %u %u %u %u\n"
             "remembers_crack %u\nremembers_regard %u\nshatter_scar %u\n"
             "apex_nicks %u\n"
-            "whisper_trials %u\n",
+            "whisper_trials %u\n"
+            "riftrun_cleared %u\nwhisper_riftrun %u\n",
             p->matches_played, p->matches_won, p->matches_lost,
             p->apex_beaten ? 1u : 0u, p->whisper_inferno_seen ? 1u : 0u,
             p->whisper_apex_seen ? 1u : 0u, p->last_weapon,
@@ -96,7 +101,8 @@ bool md_profile_save(const MdProfile *p)
             p->weapon_wins[0], p->weapon_wins[1], p->weapon_wins[2], p->weapon_wins[3],
             p->remembers_first_crack ? 1u : 0u, p->remembers_twin_regard ? 1u : 0u,
             p->shatter_scar ? 1u : 0u, p->apex_nicks,
-            p->whisper_trials_sealed ? 1u : 0u);
+            p->whisper_trials_sealed ? 1u : 0u,
+            p->riftrun_cleared ? 1u : 0u, p->whisper_riftrun_seen ? 1u : 0u);
     fclose(f);
     return true;
 }
@@ -152,7 +158,8 @@ void md_profile_on_match_end(MdProfile *p, const MdFightState *fight)
     if (p == NULL || fight == NULL) {
         return;
     }
-    if (fight->practice_mode || fight->trial_active) {
+    if (fight->practice_mode || fight->trial_active || fight->rift_run_active ||
+        fight->ghost_rematch) {
         return;
     }
     /* Facet / Past Self duels still count chronicle lightly but skip live legend path elsewhere. */

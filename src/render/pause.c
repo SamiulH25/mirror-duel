@@ -3,6 +3,7 @@
 #include "audio/audio.h"
 #include "fight/input.h"
 #include "render/menu.h"
+#include "riftrun/riftrun.h"
 #include "rival/rival.h"
 
 #include "raylib.h"
@@ -76,6 +77,9 @@ void md_pause_update(MdGame *game)
         game->fight.facet_slot = -1;
         game->fight.facet_arch = (int)MD_FACET_NONE;
         game->facets.active_slot = -1;
+        if (game->riftrun.active) {
+            md_riftrun_abort_to_hub(game);
+        }
         md_menu_init(game);
         break;
     case MD_PAUSE_QUIT:
@@ -105,7 +109,10 @@ void md_pause_draw(const MdGame *game)
     DrawText(title, (sw - tw) / 2 + 1, sh / 2 - 96 + 1, 36, Fade(BLACK, 0.45f));
     DrawText(title, (sw - tw) / 2, sh / 2 - 96, 36, kTitle);
 
-    static const char *labels[MD_PAUSE_ENTRY_COUNT] = {"RESUME", "MOVES", "RIFT HUB", "QUIT"};
+    const char *labels[MD_PAUSE_ENTRY_COUNT] = {"RESUME", "MOVES", "RIFT HUB", "QUIT"};
+    if (game->riftrun.active && !game->riftrun.ghost_rematch) {
+        labels[MD_PAUSE_HUB] = "GIVE UP RUN";
+    }
     for (int i = 0; i < MD_PAUSE_ENTRY_COUNT; ++i) {
         bool sel = (i == game->pause.cursor);
         Color c = sel ? kEmberHot : (Color){190, 180, 170, 220};

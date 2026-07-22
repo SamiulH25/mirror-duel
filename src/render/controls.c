@@ -1,5 +1,6 @@
 #include "render/controls.h"
 
+#include "audio/audio.h"
 #include "fight/input.h"
 
 #include "raylib.h"
@@ -52,17 +53,22 @@ void md_controls_update(MdGame *game)
     if (md_input_bindings_listening()) {
         if (md_input_bindings_poll_rebind()) {
             md_input_bindings_save();
+            md_audio_play(MD_SFX_UI_CONFIRM);
         }
         /* Esc cancel is owned by game.c; Back/B also cancels. */
         if (md_input_menu_back()) {
             md_input_bindings_cancel_rebind();
+            md_audio_play(MD_SFX_UI_MOVE);
         }
         return;
     }
 
-    md_input_menu_navigate(&s_cursor, MD_BIND_COUNT, 1);
+    if (md_input_menu_navigate(&s_cursor, MD_BIND_COUNT, 1)) {
+        md_audio_play(MD_SFX_UI_MOVE);
+    }
 
     if (md_input_menu_confirm()) {
+        md_audio_play(MD_SFX_UI_CONFIRM);
         md_input_bindings_begin_rebind((MdActionBind)s_cursor);
         return;
     }
@@ -70,10 +76,12 @@ void md_controls_update(MdGame *game)
     if (IsKeyPressed(KEY_R)) {
         md_input_bindings_reset_defaults();
         md_input_bindings_save();
+        md_audio_play(MD_SFX_UI_CONFIRM);
     }
 
     /* Esc returns via game.c; Backspace / B also leave. */
     if (md_input_menu_back()) {
+        md_audio_play(MD_SFX_UI_MOVE);
         md_controls_return(game);
     }
 }

@@ -196,6 +196,7 @@ void md_settings_ui_update(MdGame *game)
     }
 
     if (md_input_menu_back()) {
+        md_audio_play(MD_SFX_UI_MOVE);
         MdScene ret = game->scene_before_controls;
         if (ret == MD_SCENE_SETTINGS || ret == MD_SCENE_BOOT) {
             ret = MD_SCENE_MENU;

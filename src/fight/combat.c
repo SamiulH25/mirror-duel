@@ -630,9 +630,28 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
         md_combat_push_vfx(fight, MD_VFX_SPARK, contact, dir, spark_str, attacker->ember_team);
     }
 
-    defender->hp -= damage;
-    if (defender->hp < 0.0f) {
-        defender->hp = 0.0f;
+    if (fight->rift_run_active && fight->rr_heavy_only && !from_projectile &&
+        attacker->attack.kind == MD_ATK_LIGHT) {
+        damage = 0.0f;
+    }
+    if (fight->rift_run_active && fight->rr_sudden && fight->rr_sudden_armed && damage > 0.01f &&
+        !blocked) {
+        damage = 9999.0f;
+    }
+
+    if (fight->rift_run_active && fight->rr_shared_hp) {
+        fight->rr_shared_hp_val -= damage;
+        if (fight->rr_shared_hp_val < 0.0f) {
+            fight->rr_shared_hp_val = 0.0f;
+        }
+        fight->fighters[MD_FIGHTER_PLAYER].hp = fight->rr_shared_hp_val;
+        fight->fighters[MD_FIGHTER_RIVAL].hp = fight->rr_shared_hp_val;
+        defender->hp = fight->rr_shared_hp_val;
+    } else {
+        defender->hp -= damage;
+        if (defender->hp < 0.0f) {
+            defender->hp = 0.0f;
+        }
     }
 
     /* Attacker meter on dealt hit (including chip). */

@@ -15,8 +15,10 @@
 #include "render/settings_ui.h"
 #include "render/stats.h"
 #include "render/trials_ui.h"
+#include "render/riftrun_ui.h"
 #include "render/weapon_select.h"
 #include "render/arena_select.h"
+#include "riftrun/riftrun.h"
 #include "rival/rival.h"
 #include "trial/trial.h"
 #include "weapons/weapons.h"
@@ -209,6 +211,11 @@ void md_game_init(MdGame *game)
     md_profile_load(&game->profile);
     md_facet_collection_load(&game->facets);
     md_trial_progress_load(&game->trials);
+    md_riftrun_init(&game->riftrun);
+    md_riftrun_load_meta(&game->riftrun);
+    if (game->profile.riftrun_cleared) {
+        game->riftrun.boons_unlocked = true;
+    }
     md_rival_init();
     md_fight_init(&game->fight);
     game->fight.facet_slot = -1;
@@ -218,6 +225,7 @@ void md_game_init(MdGame *game)
     game->fight.player_legend = (int)md_profile_legend(&game->profile);
     game->match_over.cursor = MD_MATCH_OVER_REMATCH;
     md_render_init(game);
+    (void)md_riftrun_try_resume(game); /* whisper if crash save waits */
     md_menu_begin_boot(game);
 }
 
@@ -241,6 +249,7 @@ void md_game_fixed_update(MdGame *game, float dt)
 
         md_fight_update(&game->fight, dt, &game->camera);
         md_trial_tick(game, dt);
+        md_riftrun_tick(game, dt);
         md_audio_set_hub_bed(false);
         float bed = 0.12f * game->settings.vol_bed;
         md_audio_set_bed(bed);
@@ -251,6 +260,9 @@ void md_game_fixed_update(MdGame *game, float dt)
             if (game->fight.trial_active) {
                 md_trial_on_round_resolved(game);
                 game->fight.trial_active = false;
+            } else if (game->fight.rift_run_active || game->fight.ghost_rematch ||
+                       game->riftrun.active) {
+                md_riftrun_on_match_over(game);
             } else if (game->fight.facet_duel) {
                 bool fusion = game->fight.fusion_active;
                 int fusion_len = game->fight.fusion_len;
@@ -370,17 +382,26 @@ void md_game_handle_input(MdGame *game)
             return;
         }
         if (game->scene == MD_SCENE_SETTINGS || game->scene == MD_SCENE_STATS ||
-            game->scene == MD_SCENE_CREDITS || game->scene == MD_SCENE_TRIALS) {
+            game->scene == MD_SCENE_CREDITS || game->scene == MD_SCENE_TRIALS ||
+            game->scene == MD_SCENE_RIFT_RUN || game->scene == MD_SCENE_RIFT_DRAFT) {
             if (game->scene == MD_SCENE_SETTINGS) {
                 md_settings_save(&game->settings);
             }
-            if (game->scene == MD_SCENE_TRIALS) {
+            if (game->scene == MD_SCENE_TRIALS || game->scene == MD_SCENE_RIFT_RUN) {
+                md_audio_play(MD_SFX_UI_MOVE);
+                md_menu_init(game);
+                return;
+            }
+            if (game->scene == MD_SCENE_RIFT_DRAFT) {
+                md_audio_play(MD_SFX_UI_MOVE);
+                md_riftrun_abort_to_hub(game);
                 md_menu_init(game);
                 return;
             }
             MdScene ret = game->scene_before_controls;
             if (ret == MD_SCENE_SETTINGS || ret == MD_SCENE_STATS || ret == MD_SCENE_BOOT ||
-                ret == MD_SCENE_CREDITS || ret == MD_SCENE_TRIALS) {
+                ret == MD_SCENE_CREDITS || ret == MD_SCENE_TRIALS || ret == MD_SCENE_RIFT_RUN ||
+                ret == MD_SCENE_RIFT_DRAFT) {
                 ret = MD_SCENE_MENU;
             }
             game->scene = ret;
@@ -418,6 +439,12 @@ void md_game_handle_input(MdGame *game)
             game->fight.practice_infinite_hp = false;
             game->fight.practice_drill = MD_DRILL_OFF;
             game->fight.tutorial_active = false;
+            if (game->riftrun.pending_armory) {
+                game->riftrun.pending_armory = false;
+            }
+            if (game->riftrun.active && !game->riftrun.ended) {
+                md_riftrun_abort_to_hub(game);
+            }
             md_menu_init(game);
             return;
         }
@@ -451,9 +478,10 @@ void md_game_handle_input(MdGame *game)
 
     case MD_SCENE_WEAPON_SELECT:
         md_weapon_select_update(game);
-        if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE) ||
-            (md_input_gamepad_connected() &&
-             IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT))) {
+        if (!game->riftrun.pending_armory &&
+            (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE) ||
+             (md_input_gamepad_connected() &&
+              IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT)))) {
             md_rival_shatter();
             game->fight.rival_awakening = 0;
         }
@@ -479,6 +507,14 @@ void md_game_handle_input(MdGame *game)
         md_trials_ui_update(game);
         break;
 
+    case MD_SCENE_RIFT_RUN:
+        md_riftrun_ui_update(game);
+        break;
+
+    case MD_SCENE_RIFT_DRAFT:
+        md_riftrun_draft_update(game);
+        break;
+
     case MD_SCENE_CREDITS:
         md_credits_update(game);
         break;
@@ -501,7 +537,7 @@ void md_game_handle_input(MdGame *game)
             }
             md_present_request_skip(&game->fight.present);
         }
-        if (IsKeyPressed(KEY_R)) {
+        if (IsKeyPressed(KEY_R) && game->fight.practice_mode) {
             md_fight_reset_round(&game->fight);
             md_game_sync_selected_weapon(game);
         }
@@ -527,31 +563,82 @@ void md_game_handle_input(MdGame *game)
                 game->match_over.crystallize_glyph = 0.0f;
             }
         }
-        int cur = game->match_over.cursor;
-        if (md_input_menu_navigate(&cur, MD_MATCH_OVER_COUNT, 1)) {
-            game->match_over.cursor = cur;
+
+        const bool fusion_run = game->fight.fusion_active;
+        const bool fusion_next = fusion_run &&
+                                 (game->fight.fusion_index + 1) < game->fight.fusion_len;
+        const bool rift_active = game->riftrun.active && !game->riftrun.ended;
+        const bool rift_ended = game->riftrun.ended;
+        const bool rift_draft = game->riftrun.awaiting_draft;
+        const bool rift_mode = rift_active || rift_ended || game->fight.rift_run_active ||
+                               game->fight.ghost_rematch;
+        const bool past_ok = !game->fight.practice_mode && md_rival_has_snapshot();
+
+        /* Mode-filtered action list — only reachable choices. */
+        MdMatchOverAction opts[MD_MATCH_OVER_COUNT];
+        int opt_n = 0;
+        if (rift_mode) {
+            if (rift_draft) {
+                opts[opt_n++] = MD_MATCH_OVER_RIFT_DRAFT;
+            }
+            if (rift_active && !rift_ended) {
+                opts[opt_n++] = MD_MATCH_OVER_RIFT_GIVE_UP;
+            }
+            opts[opt_n++] = MD_MATCH_OVER_HUB;
+        } else if (fusion_run) {
+            if (fusion_next) {
+                opts[opt_n++] = MD_MATCH_OVER_FUSION_NEXT;
+            }
+            opts[opt_n++] = MD_MATCH_OVER_REMATCH;
+            opts[opt_n++] = MD_MATCH_OVER_HUB;
+        } else {
+            opts[opt_n++] = MD_MATCH_OVER_REMATCH;
+            opts[opt_n++] = MD_MATCH_OVER_SWAP_ARMS;
+            if (past_ok) {
+                opts[opt_n++] = MD_MATCH_OVER_PAST_SELF;
+            }
+            opts[opt_n++] = MD_MATCH_OVER_CHANGE_ARM;
+            opts[opt_n++] = MD_MATCH_OVER_HUB;
+        }
+        if (opt_n < 1) {
+            opts[opt_n++] = MD_MATCH_OVER_HUB;
+        }
+
+        /* Keep cursor on a valid option index into opts[]. */
+        int opt_i = 0;
+        for (int i = 0; i < opt_n; ++i) {
+            if ((int)opts[i] == game->match_over.cursor) {
+                opt_i = i;
+                break;
+            }
+            if (i == opt_n - 1) {
+                game->match_over.cursor = (int)opts[0];
+                opt_i = 0;
+            }
+        }
+
+        if (md_input_menu_navigate(&opt_i, opt_n, 1)) {
+            game->match_over.cursor = (int)opts[opt_i];
             md_audio_play(MD_SFX_UI_MOVE);
         }
-        if (md_input_menu_confirm() || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_R)) {
-            /* Confirm uses cursor; R always rematch for muscle memory. */
+
+        if (md_input_menu_confirm() || IsKeyPressed(KEY_ENTER) ||
+            (IsKeyPressed(KEY_R) && !rift_mode && !fusion_run)) {
             MdMatchOverAction act = (MdMatchOverAction)game->match_over.cursor;
-            if (IsKeyPressed(KEY_R) && !IsKeyPressed(KEY_ENTER)) {
+            if (IsKeyPressed(KEY_R) && !IsKeyPressed(KEY_ENTER) && !rift_mode && !fusion_run) {
                 act = MD_MATCH_OVER_REMATCH;
             }
-            /* Past Self greyed with no snapshot (or practice) — skip confirm. */
-            if (act == MD_MATCH_OVER_PAST_SELF &&
-                (game->fight.practice_mode || !md_rival_has_snapshot())) {
+            bool allowed = false;
+            for (int i = 0; i < opt_n; ++i) {
+                if (opts[i] == act) {
+                    allowed = true;
+                    break;
+                }
+            }
+            if (!allowed) {
                 break;
             }
-            if (act == MD_MATCH_OVER_FUSION_NEXT &&
-                (!game->fight.fusion_active ||
-                 (game->fight.fusion_index + 1) >= game->fight.fusion_len)) {
-                break;
-            }
-            if (game->fight.fusion_active && act != MD_MATCH_OVER_FUSION_NEXT &&
-                act != MD_MATCH_OVER_REMATCH && act != MD_MATCH_OVER_HUB) {
-                break;
-            }
+            md_audio_play(MD_SFX_UI_CONFIRM);
             switch (act) {
             case MD_MATCH_OVER_REMATCH:
                 md_game_begin_rematch(game, false, false);
@@ -577,6 +664,10 @@ void md_game_handle_input(MdGame *game)
                 game->fight.tutorial_active = false;
                 md_rival_end_facet();
                 md_game_clear_fusion(game);
+                if (game->riftrun.active || game->riftrun.awaiting_draft) {
+                    md_riftrun_abort_to_hub(game);
+                }
+                game->riftrun.ended = false;
                 game->fight.facet_duel = false;
                 game->fight.facet_slot = -1;
                 game->fight.facet_arch = (int)MD_FACET_NONE;
@@ -588,13 +679,23 @@ void md_game_handle_input(MdGame *game)
                     md_menu_init(game);
                 }
                 break;
+            case MD_MATCH_OVER_RIFT_DRAFT:
+                game->riftrun.draft_cursor = 0;
+                game->scene = MD_SCENE_RIFT_DRAFT;
+                break;
+            case MD_MATCH_OVER_RIFT_GIVE_UP:
+                md_riftrun_abort_to_hub(game);
+                md_menu_init(game);
+                break;
             default:
                 break;
             }
             break;
         }
-        /* Legacy hotkeys still work. */
+
+        /* Legacy hotkeys — only when not in Rift/Fusion gauntlet modes. */
         if (IsKeyPressed(KEY_H) || md_input_menu_back()) {
+            md_audio_play(MD_SFX_UI_MOVE);
             md_rival_set_frozen(false);
             game->fight.frozen_rival = false;
             game->fight.practice_mode = false;
@@ -603,19 +704,28 @@ void md_game_handle_input(MdGame *game)
             game->fight.tutorial_active = false;
             md_rival_end_facet();
             md_game_clear_fusion(game);
+            if (game->riftrun.active || game->riftrun.awaiting_draft || game->riftrun.ended) {
+                if (game->riftrun.active && !game->riftrun.ended) {
+                    md_riftrun_abort_to_hub(game);
+                }
+                game->riftrun.ended = false;
+            }
             game->fight.facet_duel = false;
             md_menu_init(game);
-        } else if (IsKeyPressed(KEY_F)) {
-            if (!game->fight.practice_mode && md_rival_has_snapshot()) {
+        } else if (!rift_mode && !fusion_run) {
+            if (IsKeyPressed(KEY_F) && past_ok) {
+                md_audio_play(MD_SFX_UI_CONFIRM);
                 md_game_begin_rematch(game, false, true);
+            } else if (IsKeyPressed(KEY_W) || IsKeyPressed(KEY_TAB)) {
+                md_audio_play(MD_SFX_UI_CONFIRM);
+                md_rival_set_frozen(false);
+                game->fight.frozen_rival = false;
+                md_weapon_select_init(game);
+                game->scene = MD_SCENE_WEAPON_SELECT;
+            } else if (IsKeyPressed(KEY_S)) {
+                md_audio_play(MD_SFX_UI_CONFIRM);
+                md_game_begin_rematch(game, true, false);
             }
-        } else if (IsKeyPressed(KEY_W) || IsKeyPressed(KEY_TAB)) {
-            md_rival_set_frozen(false);
-            game->fight.frozen_rival = false;
-            md_weapon_select_init(game);
-            game->scene = MD_SCENE_WEAPON_SELECT;
-        } else if (IsKeyPressed(KEY_S)) {
-            md_game_begin_rematch(game, true, false);
         }
         break;
     }

@@ -28,6 +28,8 @@ typedef enum MdScene {
     MD_SCENE_PAUSE,          /* soft pause over fight */
     MD_SCENE_STATS,          /* quiet profile inspect */
     MD_SCENE_TRIALS,         /* P11 Rift Trials list */
+    MD_SCENE_RIFT_RUN,       /* Rift Run lobby */
+    MD_SCENE_RIFT_DRAFT,     /* between-node mutation draft */
     MD_SCENE_CREDITS,
     MD_SCENE_COUNT
 } MdScene;
@@ -46,6 +48,7 @@ typedef enum MdMenuEntry {
     MD_MENU_FACE_FACET, /* P10: invite to fight owned facet */
     MD_MENU_FUSION,     /* P12: gauntlet through owned facets */
     MD_MENU_TRIALS,     /* P11: Rift Trials */
+    MD_MENU_RIFT_RUN,   /* Rift Run gauntlet */
     MD_MENU_PRACTICE,
     MD_MENU_SETTINGS,
     MD_MENU_CONTROLS,
@@ -71,6 +74,8 @@ typedef enum MdMatchOverAction {
     MD_MATCH_OVER_CHANGE_ARM,
     MD_MATCH_OVER_HUB,
     MD_MATCH_OVER_FUSION_NEXT, /* P12: continue Facet Fusion gauntlet */
+    MD_MATCH_OVER_RIFT_DRAFT,  /* Rift Run: open mutation draft */
+    MD_MATCH_OVER_RIFT_GIVE_UP,
     MD_MATCH_OVER_COUNT
 } MdMatchOverAction;
 
@@ -262,6 +267,28 @@ typedef struct MdFightState {
     MdMatchHabits habits;       /* live match habit counters */
     bool trial_active;          /* P11: structured challenge bout */
     int trial_id;               /* MdTrialId when trial_active */
+    bool rift_run_active;       /* Rift Run bout — isolated run-brain learning */
+    bool ghost_rematch;         /* Rift Run: facing a saved ghost (no train) */
+    /* Rift Run mutation stamps (preserved across round reset while active) */
+    bool rr_no_block;
+    bool rr_no_dash;
+    bool rr_heavy_only;
+    bool rr_light_only;
+    bool rr_shared_hp;
+    bool rr_sudden;
+    bool rr_lip_law;
+    bool rr_sudden_armed;
+    bool rr_weapon_swapped;
+    bool rr_swap_armed; /* K_SWAP waiting for mid-match trigger */
+    float rr_shared_hp_val;
+    float rr_shared_hp_max;
+    float rr_lip_timer;
+    float rr_dash_cd_mul;     /* player dash cooldown scale; 1 = normal */
+    float rr_arena_radius_mul; /* walkable radius scale; 1 = normal */
+    float rr_meter_start;     /* finisher meter at round start */
+    float rr_hp_start_frac;   /* start HP as fraction of max */
+    float rr_sudden_elapsed;  /* fighting time toward Ember Clock */
+    float rr_rival_lip_timer; /* Lip Law accumulator for rival */
     bool practice_mode;         /* P8: no train/profile; reset-friendly */
     bool practice_infinite_hp;  /* P8 practice: I toggles; both fighters top off */
     int practice_drill;         /* P11: MdPracticeDrill — Teach/Break verb lock */
@@ -298,6 +325,77 @@ typedef struct MdArenaSelectState {
 typedef struct MdTrialSelectState {
     int cursor; /* 0..MD_TRIAL_COUNT-1 */
 } MdTrialSelectState;
+
+typedef struct MdRiftLobbyState {
+    int cursor; /* 0 Begin, 1 Face Ghosts, 2 Back — or ghost index when browsing */
+    int mode;   /* 0 lobby, 1 ghost pick */
+} MdRiftLobbyState;
+
+/* Rift Run — full state lives on MdGame; logic in riftrun/ */
+#define MD_RIFTRUN_NODES 9
+#define MD_RIFTRUN_STACK_MAX 16
+#define MD_RIFTRUN_NEXT_MAX 4
+#define MD_RIFTRUN_GHOST_MAX 8
+#define MD_RIFTRUN_OFFER_COUNT 3
+
+typedef enum MdMutationId {
+    MD_MUT_NONE = 0,
+    MD_MUT_R_SMALL_RING,
+    MD_MUT_R_TOUCH_RIM,
+    MD_MUT_R_NO_BLOCK,
+    MD_MUT_R_SHARED_HP,
+    MD_MUT_R_SUDDEN,
+    MD_MUT_R_SHORT_TIMER,
+    MD_MUT_R_LOW_HP,
+    MD_MUT_R_NO_DASH,
+    MD_MUT_K_ASYM,
+    MD_MUT_K_SWAP,
+    MD_MUT_K_HEAVY_ONLY,
+    MD_MUT_K_LIGHT_ONLY,
+    MD_MUT_K_LOCK_PIT,
+    MD_MUT_K_RIVAL_PICK,
+    MD_MUT_V_LEARN_2X,
+    MD_MUT_V_LEARN_0,
+    MD_MUT_V_STEAL_DEMO,
+    MD_MUT_V_RAGE,
+    MD_MUT_V_SCRIPT_LOCK,
+    MD_MUT_B_HEAL,
+    MD_MUT_B_DASH_CD,
+    MD_MUT_B_METER,
+    MD_MUT_B_SCOUT,
+    MD_MUT_COUNT
+} MdMutationId;
+
+typedef struct MdRiftRunState {
+    bool active;
+    bool cleared;
+    bool ended;
+    bool awaiting_draft;
+    bool ghost_rematch;
+    bool pending_armory; /* weapon select → begin */
+    int ghost_face_id;
+    uint32_t seed;
+    int node; /* 1..9 */
+    int nodes_won;
+    int best_nodes;
+    int clears;
+    MdWeaponId player_weapon;
+    MdWeaponId rival_weapon;
+    bool rival_weapon_set;
+    MdMutationId stack[MD_RIFTRUN_STACK_MAX];
+    int stack_count;
+    MdMutationId next_only[MD_RIFTRUN_NEXT_MAX];
+    int next_only_count;
+    MdMutationId offers[MD_RIFTRUN_OFFER_COUNT];
+    int draft_cursor;
+    int pit_lock_remaining;
+    int pit_lock_id;
+    int pit_history[MD_RIFTRUN_NODES];
+    int pit_history_count;
+    bool boons_unlocked;
+    bool steal_pending;
+    float heal_bank; /* B_HEAL remaining applications */
+} MdRiftRunState;
 
 /* P11 progress — I/O in trial/trial.c */
 #define MD_TRIAL_COUNT 5
@@ -336,6 +434,8 @@ typedef struct MdProfile {
     bool whisper_inferno_seen;
     bool whisper_apex_seen;
     bool whisper_trials_sealed; /* P11: all five Rift Trials cleared */
+    bool riftrun_cleared;       /* cleared a Rift Run once */
+    bool whisper_riftrun_seen;
     bool tutorial_done;
     bool remembers_first_crack; /* Remembers beat fired once */
     bool remembers_twin_regard;
@@ -402,6 +502,7 @@ typedef struct MdGame {
     MdWeaponSelectState weapon_select;
     MdArenaSelectState arena_select;
     MdTrialSelectState trial_select;
+    MdRiftLobbyState rift_lobby;
     MdMenuState menu;
     MdPauseState pause;
     MdMatchOverState match_over;
@@ -409,6 +510,7 @@ typedef struct MdGame {
     MdSettings settings;
     MdFacetCollection facets;
     MdTrialProgress trials;
+    MdRiftRunState riftrun;
     int last_arena_id; /* MdArenaId — Hub backdrop hint */
     Camera3D camera;
     uint64_t tick;

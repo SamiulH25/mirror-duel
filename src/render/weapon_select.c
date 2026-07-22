@@ -8,6 +8,7 @@
 #include "fight/input.h"
 #include "render/arena_select.h"
 #include "rival/rival.h"
+#include "riftrun/riftrun.h"
 #include "weapons/weapons.h"
 
 #include "raylib.h"
@@ -120,12 +121,19 @@ static void md_weapon_select_apply_and_start(MdGame *game)
     game->fight.rival_weapon = rival_id;
     game->fight.asymmetric_weapons = ws->asymmetric;
     md_settings_apply_to_fight(&game->settings, &game->fight);
-    /* Keep weapons; pit pick is next. */
+    /* Keep weapons; pit pick is next — unless Rift Run armory. */
     game->fight.selected_weapon = player_id;
     game->fight.rival_weapon = rival_id;
     game->fight.asymmetric_weapons = ws->asymmetric;
     md_weapon_apply_to_fighter(&game->fight.fighters[MD_FIGHTER_PLAYER], player_id);
     md_weapon_apply_to_fighter(&game->fight.fighters[MD_FIGHTER_RIVAL], rival_id);
+    if (game->riftrun.pending_armory) {
+        game->riftrun.pending_armory = false;
+        md_riftrun_begin(game, player_id);
+        s_confirm_flash = 0.0f;
+        s_confirm_pending = false;
+        return;
+    }
     md_arena_select_init(game);
     game->scene = MD_SCENE_ARENA_SELECT;
 
@@ -192,9 +200,10 @@ void md_weapon_select_update(MdGame *game)
     }
 
     /* Brief pulse when Shatter is pressed (game.c owns the wipe). */
-    if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE) ||
-        (md_input_gamepad_connected() &&
-         IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT))) {
+    if (!game->riftrun.pending_armory &&
+        (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE) ||
+         (md_input_gamepad_connected() &&
+          IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT)))) {
         s_shatter_flash = 0.45f;
     }
     if (s_confirm_pending) {
@@ -205,13 +214,17 @@ void md_weapon_select_update(MdGame *game)
         return;
     }
 
-    if (md_weapon_select_toggle_asymmetric()) {
+    if (!game->riftrun.pending_armory && md_weapon_select_toggle_asymmetric()) {
         ws->asymmetric = !ws->asymmetric;
         ws->focus = 0;
         if (!ws->asymmetric) {
             ws->rival_cursor = ws->cursor;
         }
         md_audio_play(MD_SFX_UI_MOVE);
+    }
+    if (game->riftrun.pending_armory) {
+        ws->asymmetric = false;
+        ws->focus = 0;
     }
 
     if (ws->asymmetric && ws->focus == 1 && md_weapon_select_step_back()) {
@@ -481,23 +494,31 @@ void md_weapon_select_draw(const MdGame *game)
                          (Color){55, 50, 46, 220});
 
     DrawText("Enter · A  confirm", 56, ly + 10, 16, accent_hot);
-    DrawText("T · LB  asymmetric", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
-    DrawText("Esc · Hub", sw / 2 - MeasureText("Esc · Hub", 15) / 2, ly + 10, 15,
-             Fade(kMuted, 0.95f));
-    DrawText("C · Controls", sw / 2 - MeasureText("C · Controls", 15) / 2, ly + 30, 15,
-             Fade(kMuted, 0.90f));
+    if (game->riftrun.pending_armory) {
+        DrawText("Rift Run armory — your arm only", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
+        DrawText("Esc · cancel run", sw / 2 - MeasureText("Esc · cancel run", 15) / 2, ly + 10, 15,
+                 Fade(kMuted, 0.95f));
+        DrawText("C · Controls", sw / 2 - MeasureText("C · Controls", 15) / 2, ly + 30, 15,
+                 Fade(kMuted, 0.90f));
+    } else {
+        DrawText("T · LB  asymmetric", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
+        DrawText("Esc · Hub", sw / 2 - MeasureText("Esc · Hub", 15) / 2, ly + 10, 15,
+                 Fade(kMuted, 0.95f));
+        DrawText("C · Controls", sw / 2 - MeasureText("C · Controls", 15) / 2, ly + 30, 15,
+                 Fade(kMuted, 0.90f));
 
-    {
-        Color shatter_c = (Color){255, 140, 120, 220};
-        if (s_shatter_flash > 0.0f) {
-            float sf = s_shatter_flash / 0.45f;
-            shatter_c = (Color){255, (unsigned char)(180.0f + 40.0f * sf),
-                                (unsigned char)(160.0f + 40.0f * sf), 255};
-            DrawRectangle(sw - 280, ly + 6, 220, footer_h - 12,
-                          Fade((Color){80, 20, 18, 255}, 0.35f * sf));
+        {
+            Color shatter_c = (Color){255, 140, 120, 220};
+            if (s_shatter_flash > 0.0f) {
+                float sf = s_shatter_flash / 0.45f;
+                shatter_c = (Color){255, (unsigned char)(180.0f + 40.0f * sf),
+                                    (unsigned char)(160.0f + 40.0f * sf), 255};
+                DrawRectangle(sw - 280, ly + 6, 220, footer_h - 12,
+                              Fade((Color){80, 20, 18, 255}, 0.35f * sf));
+            }
+            const char *shatter = "Del · Shatter";
+            DrawText(shatter, sw - 56 - MeasureText(shatter, 15), ly + 20, 15, shatter_c);
         }
-        const char *shatter = "Del · Shatter";
-        DrawText(shatter, sw - 56 - MeasureText(shatter, 15), ly + 20, 15, shatter_c);
     }
 
     if (s_confirm_pending && s_confirm_flash > 0.0f) {

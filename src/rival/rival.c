@@ -18,15 +18,19 @@
 #define MD_RIVAL_SAVE_PATH "saves/rival_v2.mdweights"
 
 #define MD_RIVAL_BUFFER_CAP 4096
+#define MD_RIVAL_RUN_BUFFER_CAP 2048
 #define MD_RIVAL_RECORD_STRIDE 2
 #define MD_RIVAL_TRAIN_STEPS 96
 #define MD_RIVAL_TRAIN_LR 0.02f
 #define MD_RIVAL_EVAL_BATCH 96
-#define MD_RIVAL_EDGE_SAFE 2.8f
-#define MD_RIVAL_VOID_LOOK 1.85f
-#define MD_RIVAL_VOID_DASH_LOOK 3.6f
+/* Rim band must exceed dash travel (~4.4u) so outward dashes can't yeet off. */
+#define MD_RIVAL_EDGE_SAFE 5.2f
+#define MD_RIVAL_VOID_LOOK 2.6f
+#define MD_RIVAL_VOID_DASH_LOOK 4.8f
 #define MD_RIVAL_VOID_MARGIN 0.85f
+#define MD_RIVAL_DASH_TRAVEL 4.6f
 #define MD_RIVAL_IDLE_KEEP_EVERY 10
+#define MD_RIVAL_RUN_BRAIN_PATH "saves/riftrun/run_brain.mdweights"
 
 typedef struct MdRivalSample {
     float obs[MD_NN_INPUT];
@@ -39,10 +43,15 @@ typedef struct MdRivalState {
     MdMlp net;
     MdMlp snapshot;
     MdMlp facet; /* P10: active facet policy (separate from Past Self snapshot) */
+    MdMlp run_net; /* isolated Rift Run brain */
     MdRivalSample buffer[MD_RIVAL_BUFFER_CAP];
+    MdRivalSample run_buffer[MD_RIVAL_RUN_BUFFER_CAP];
     int buffer_count;
     int buffer_write;
+    int run_buffer_count;
+    int run_buffer_write;
     uint64_t samples_seen;
+    uint64_t run_samples;
     uint64_t tick;
     uint64_t idle_skip;
     int awakening;
@@ -54,9 +63,18 @@ typedef struct MdRivalState {
     bool has_snapshot;
     bool frozen;
     bool facet_active;
+    bool run_active;
+    int run_learn_mul; /* 0 silence, 1 normal, 2 flood */
+    bool run_script_only;
+    float run_trust_bonus;
 } MdRivalState;
 
 static MdRivalState g_rival;
+
+static uint32_t md_rival_rand(void);
+static float md_rival_randf(void);
+static Vector2 md_rival_void_escape(const MdArenaDef *def, float x, float z);
+static void md_rival_void_nudge(const MdFightState *fight, MdIntent *intent);
 
 static uint32_t md_rival_rand(void)
 {
@@ -78,6 +96,15 @@ static void md_rival_ensure_saves_dir(void)
     struct stat st;
     if (stat("saves", &st) != 0) {
         md_mkdir("saves");
+    }
+}
+
+static void md_rival_ensure_riftrun_dir(void)
+{
+    md_rival_ensure_saves_dir();
+    struct stat st;
+    if (stat("saves/riftrun", &st) != 0) {
+        md_mkdir("saves/riftrun");
     }
 }
 
@@ -106,45 +133,45 @@ static void md_rival_recompute_awakening(void)
     g_rival.trust = trust;
 }
 
-static int md_rival_pick_weighted_index(void)
+static int md_rival_pick_weighted_index_buf(const MdRivalSample *buf, int count)
 {
-    if (g_rival.buffer_count <= 0) {
+    if (count <= 0 || buf == NULL) {
         return 0;
     }
-    /* Two-pass weighted sample without storing a prefix sum of 4k. */
+    /* Two-pass weighted sample without storing a prefix sum. */
     int total = 0;
-    for (int i = 0; i < g_rival.buffer_count; ++i) {
-        total += g_rival.buffer[i].weight > 0 ? g_rival.buffer[i].weight : 1;
+    for (int i = 0; i < count; ++i) {
+        total += buf[i].weight > 0 ? buf[i].weight : 1;
     }
     if (total < 1) {
         total = 1;
     }
     int r = (int)(md_rival_rand() % (uint32_t)total);
-    for (int i = 0; i < g_rival.buffer_count; ++i) {
-        int w = g_rival.buffer[i].weight > 0 ? g_rival.buffer[i].weight : 1;
+    for (int i = 0; i < count; ++i) {
+        int w = buf[i].weight > 0 ? buf[i].weight : 1;
         r -= w;
         if (r < 0) {
             return i;
         }
     }
-    return g_rival.buffer_count - 1;
+    return count - 1;
 }
 
-static float md_rival_eval_accuracy(int batch)
+static float md_rival_eval_accuracy_net(MdMlp *net, const MdRivalSample *buf, int count, int batch)
 {
-    if (g_rival.buffer_count <= 0) {
+    if (count <= 0 || net == NULL || buf == NULL) {
         return 0.0f;
     }
-    if (batch > g_rival.buffer_count) {
-        batch = g_rival.buffer_count;
+    if (batch > count) {
+        batch = count;
     }
 
     MdMlpScratch scratch;
     int correct = 0;
     for (int i = 0; i < batch; ++i) {
-        int idx = md_rival_pick_weighted_index();
-        const MdRivalSample *s = &g_rival.buffer[idx];
-        md_mlp_forward(&g_rival.net, s->obs, &scratch);
+        int idx = md_rival_pick_weighted_index_buf(buf, count);
+        const MdRivalSample *s = &buf[idx];
+        md_mlp_forward(net, s->obs, &scratch);
         int pm = md_mlp_argmax(scratch.move_prob, MD_NN_MOVE_CLASSES);
         int pb = md_mlp_argmax(scratch.btn_prob, MD_NN_BTN_CLASSES);
         if (pm == s->move && pb == s->btn) {
@@ -152,6 +179,25 @@ static float md_rival_eval_accuracy(int batch)
         }
     }
     return (float)correct / (float)batch;
+}
+
+static float md_rival_eval_accuracy(int batch)
+{
+    return md_rival_eval_accuracy_net(&g_rival.net, g_rival.buffer, g_rival.buffer_count, batch);
+}
+
+static void md_rival_train_burst(MdMlp *net, const MdRivalSample *buf, int count, int steps)
+{
+    if (net == NULL || buf == NULL || count < 1 || steps < 1) {
+        return;
+    }
+    float loss_sum = 0.0f;
+    for (int i = 0; i < steps; ++i) {
+        int idx = md_rival_pick_weighted_index_buf(buf, count);
+        const MdRivalSample *s = &buf[idx];
+        loss_sum += md_mlp_train_sample(net, s->obs, s->move, s->btn, MD_RIVAL_TRAIN_LR);
+    }
+    g_rival.last_loss = loss_sum / (float)steps;
 }
 
 static void md_rival_push_inward(const MdFighter *self, float arena, MdIntent *intent)
@@ -176,10 +222,95 @@ static void md_rival_push_inward(const MdFighter *self, float arena, MdIntent *i
         }
     }
     /* Dashes near the rim are how it yeets itself off. */
-    if (r > arena - MD_RIVAL_EDGE_SAFE - 1.0f) {
+    if (r > arena - MD_RIVAL_EDGE_SAFE) {
         intent->dash = false;
     }
-    (void)arena;
+}
+
+/* Hard floor veto: projected walk/dash must stay walkable. Runs on every intent. */
+static void md_rival_stay_on_floor(const MdFightState *fight, MdIntent *intent)
+{
+    if (fight == NULL || intent == NULL) {
+        return;
+    }
+    const MdArenaDef *def = md_arena_get(md_arena_clamp_id(fight->arena_id));
+    if (def == NULL) {
+        return;
+    }
+
+    const MdFighter *self = &fight->fighters[MD_FIGHTER_RIVAL];
+    float arena = fight->arena_radius > 1.0f ? fight->arena_radius : MD_ARENA_RADIUS;
+    if (def->outer_radius > 1.0f) {
+        arena = def->outer_radius;
+    }
+    float x = self->position.x;
+    float z = self->position.z;
+    float self_r = sqrtf(x * x + z * z);
+    bool near_edge = self_r > (arena - MD_RIVAL_EDGE_SAFE);
+
+    if (near_edge) {
+        md_rival_push_inward(self, arena, intent);
+    }
+
+    Vector2 move = intent->move;
+    float mlen = Vector2Length(move);
+    if (mlen > 0.08f) {
+        move = Vector2Scale(move, 1.0f / mlen);
+    } else {
+        move = (Vector2){0.0f, 0.0f};
+        mlen = 0.0f;
+    }
+
+    float look = intent->dash ? MD_RIVAL_DASH_TRAVEL : MD_RIVAL_VOID_LOOK;
+    float nx = x + move.x * look;
+    float nz = z + move.y * look;
+    float mid_x = x + move.x * (look * 0.5f);
+    float mid_z = z + move.y * (look * 0.5f);
+
+    bool here_bad = md_arena_should_fall(def, x, z) || !md_arena_is_walkable(def, x, z);
+    bool ahead_bad = false;
+    if (mlen > 0.08f) {
+        ahead_bad = md_arena_should_fall(def, nx, nz) || !md_arena_is_walkable(def, nx, nz) ||
+                    md_arena_should_fall(def, mid_x, mid_z) || !md_arena_is_walkable(def, mid_x, mid_z);
+    }
+
+    /* Classic / any disk: projected point past lethal rim. */
+    float fall_r = arena - 0.35f;
+    if (mlen > 0.08f) {
+        float nr = sqrtf(nx * nx + nz * nz);
+        if (nr > fall_r) {
+            ahead_bad = true;
+        }
+    }
+
+    if (here_bad || ahead_bad) {
+        Vector2 escape = md_rival_void_escape(def, x, z);
+        if (Vector2Length(escape) < 0.1f && self_r > 1e-3f) {
+            escape = (Vector2){-x / self_r, -z / self_r};
+        }
+        if (Vector2Length(escape) >= 0.1f) {
+            intent->move = escape;
+        }
+        intent->dash = false;
+    } else if (intent->dash && mlen > 0.08f) {
+        /* Extra dash end-point check even when mid looks ok. */
+        float dx = x + move.x * MD_RIVAL_DASH_TRAVEL;
+        float dz = z + move.y * MD_RIVAL_DASH_TRAVEL;
+        float dr = sqrtf(dx * dx + dz * dz);
+        if (dr > fall_r || md_arena_should_fall(def, dx, dz) || !md_arena_is_walkable(def, dx, dz)) {
+            intent->dash = false;
+            /* Soften outward walk so residual move doesn't drift off. */
+            if (self_r > 1e-3f) {
+                float od = move.x * (x / self_r) + move.y * (z / self_r);
+                if (od > 0.05f) {
+                    md_rival_push_inward(self, arena, intent);
+                }
+            }
+        }
+    }
+
+    /* Holes / bridges: keep soft nudge as secondary bias. */
+    md_rival_void_nudge(fight, intent);
 }
 
 /* Soft Crown/Spire void bias — redirect before a fall without freezing aggression. */
@@ -335,9 +466,9 @@ static void md_rival_void_nudge(const MdFightState *fight, MdIntent *intent)
     if (mlen < 0.1f || here_bad) {
         intent->move = escape;
     } else {
-        /* Gentle blend — keep chase flavor, kill the suicidal component. */
-        intent->move.x = move.x * 0.40f + escape.x * 0.60f;
-        intent->move.y = move.y * 0.40f + escape.y * 0.60f;
+        /* Hard prefer escape when look-ahead fails — soft blend still yeeted off. */
+        intent->move.x = move.x * 0.20f + escape.x * 0.80f;
+        intent->move.y = move.y * 0.20f + escape.y * 0.80f;
         float len = Vector2Length(intent->move);
         if (len > 1e-3f) {
             intent->move.x /= len;
@@ -436,6 +567,7 @@ static void md_rival_sanitize(const MdFightState *fight, const MdIntent *scripte
 
     /* Crown well / Spire void — soft bias after edge logic. */
     md_rival_void_nudge(fight, net);
+    md_rival_stay_on_floor(fight, net);
 }
 
 void md_rival_init(void)
@@ -471,6 +603,10 @@ void md_rival_shutdown(void)
 
 void md_rival_shatter(void)
 {
+    /* End run mode first so live shatter never wipes the isolated run_net. */
+    if (g_rival.run_active) {
+        md_rival_end_run();
+    }
     memset(g_rival.buffer, 0, sizeof(g_rival.buffer));
     g_rival.buffer_count = 0;
     g_rival.buffer_write = 0;
@@ -552,13 +688,20 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
         out = *scripted;
     }
     if (!g_rival.ready || fight == NULL) {
+        md_rival_stay_on_floor(fight, &out);
         return out;
     }
 
     /* Practice Teach/Break: stay on scripted verb lock — never blend MLP. */
     if (fight->practice_mode && fight->practice_drill > MD_DRILL_OFF &&
         fight->practice_drill < MD_DRILL_COUNT) {
-        md_rival_void_nudge(fight, &out);
+        md_rival_stay_on_floor(fight, &out);
+        return out;
+    }
+
+    /* Rift Run script lock: sanitized scripted only. */
+    if (g_rival.run_active && g_rival.run_script_only) {
+        md_rival_stay_on_floor(fight, &out);
         return out;
     }
 
@@ -572,6 +715,12 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
 
     /* Near the rim or still very inexperienced: stay on scripted locomotion. */
     float use_net_p = g_rival.trust;
+    if (g_rival.run_active) {
+        use_net_p += g_rival.run_trust_bonus;
+        if (use_net_p > 0.85f) {
+            use_net_p = 0.85f;
+        }
+    }
     if (near_edge) {
         use_net_p *= 0.15f;
     }
@@ -584,7 +733,7 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
         if (near_edge) {
             md_rival_push_inward(self, arena, &safe);
         }
-        md_rival_void_nudge(fight, &safe);
+        md_rival_stay_on_floor(fight, &safe);
         return safe;
     }
 
@@ -592,7 +741,9 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
     md_obs_build(fight, self, opp, obs);
 
     const MdMlp *policy = &g_rival.net;
-    if (g_rival.facet_active) {
+    if (g_rival.run_active) {
+        policy = &g_rival.run_net;
+    } else if (g_rival.facet_active) {
         policy = &g_rival.facet;
     } else if (g_rival.frozen && g_rival.has_snapshot) {
         policy = &g_rival.snapshot;
@@ -604,7 +755,8 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
     int btn_cls = md_mlp_argmax(scratch.btn_prob, MD_NN_BTN_CLASSES);
 
     /* Tiny exploration only on buttons when already in range (never in frozen mode). */
-    if (!g_rival.frozen && dist <= heavy_r + 0.5f && md_rival_randf() < 0.04f) {
+    bool allow_explore = g_rival.run_active || !g_rival.frozen;
+    if (allow_explore && dist <= heavy_r + 0.5f && md_rival_randf() < 0.04f) {
         btn_cls = (int)(md_rival_rand() % MD_NN_BTN_CLASSES);
     }
 
@@ -612,18 +764,25 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
     md_obs_decode_intent(move_cls, btn_cls, &net_intent);
     md_rival_sanitize(fight, scripted, &net_intent);
 
-    /* Hybrid: when far, keep scripted move even after sanitize. */
+    /* Hybrid: when far, keep scripted move even after sanitize — then re-floor. */
     if (dist > heavy_r + 1.5f && scripted != NULL && Vector2Length(scripted->move) > 0.1f) {
         net_intent.move = scripted->move;
-        md_rival_void_nudge(fight, &net_intent);
+        if (scripted->dash && dist > 5.0f && !near_edge) {
+            net_intent.dash = scripted->dash;
+        }
     }
+    md_rival_stay_on_floor(fight, &net_intent);
 
     return net_intent;
 }
 
 void md_rival_record_player(const MdFightState *fight, const MdIntent *player_intent)
 {
-    if (g_rival.frozen || g_rival.facet_active) {
+    if (g_rival.run_active) {
+        if (g_rival.run_learn_mul <= 0) {
+            return; /* silence — no demos into run buffer */
+        }
+    } else if (g_rival.frozen || g_rival.facet_active) {
         return; /* Past Self / facet — no new demos */
     }
     if (!g_rival.ready || fight == NULL || player_intent == NULL || fight->round_over) {
@@ -680,6 +839,16 @@ void md_rival_record_player(const MdFightState *fight, const MdIntent *player_in
     sample.btn = btn;
     sample.weight = weight;
 
+    if (g_rival.run_active) {
+        g_rival.run_buffer[g_rival.run_buffer_write] = sample;
+        g_rival.run_buffer_write = (g_rival.run_buffer_write + 1) % MD_RIVAL_RUN_BUFFER_CAP;
+        if (g_rival.run_buffer_count < MD_RIVAL_RUN_BUFFER_CAP) {
+            g_rival.run_buffer_count += 1;
+        }
+        g_rival.run_samples += 1;
+        return;
+    }
+
     g_rival.buffer[g_rival.buffer_write] = sample;
     g_rival.buffer_write = (g_rival.buffer_write + 1) % MD_RIVAL_BUFFER_CAP;
     if (g_rival.buffer_count < MD_RIVAL_BUFFER_CAP) {
@@ -690,6 +859,16 @@ void md_rival_record_player(const MdFightState *fight, const MdIntent *player_in
 
 void md_rival_on_round_end(void)
 {
+    if (g_rival.run_active) {
+        if (g_rival.run_learn_mul <= 0 || g_rival.run_buffer_count < 24) {
+            return;
+        }
+        int steps = MD_RIVAL_TRAIN_STEPS * g_rival.run_learn_mul;
+        md_rival_train_burst(&g_rival.run_net, g_rival.run_buffer, g_rival.run_buffer_count, steps);
+        g_rival.last_accuracy = md_rival_eval_accuracy_net(
+            &g_rival.run_net, g_rival.run_buffer, g_rival.run_buffer_count, MD_RIVAL_EVAL_BATCH);
+        return;
+    }
     if (g_rival.frozen || g_rival.facet_active) {
         return; /* frozen past-self / facet does not train */
     }
@@ -698,20 +877,18 @@ void md_rival_on_round_end(void)
         return;
     }
 
-    float loss_sum = 0.0f;
-    int steps = MD_RIVAL_TRAIN_STEPS;
-    for (int i = 0; i < steps; ++i) {
-        int idx = md_rival_pick_weighted_index();
-        const MdRivalSample *s = &g_rival.buffer[idx];
-        loss_sum += md_mlp_train_sample(&g_rival.net, s->obs, s->move, s->btn, MD_RIVAL_TRAIN_LR);
-    }
-    g_rival.last_loss = loss_sum / (float)steps;
+    md_rival_train_burst(&g_rival.net, g_rival.buffer, g_rival.buffer_count, MD_RIVAL_TRAIN_STEPS);
     g_rival.last_accuracy = md_rival_eval_accuracy(MD_RIVAL_EVAL_BATCH);
     md_rival_recompute_awakening();
 }
 
 void md_rival_on_match_end(void)
 {
+    if (g_rival.run_active) {
+        md_rival_ensure_riftrun_dir();
+        md_mlp_save(&g_rival.run_net, MD_RIVAL_RUN_BRAIN_PATH);
+        return;
+    }
     if (!g_rival.ready || g_rival.frozen) {
         return;
     }
@@ -719,6 +896,85 @@ void md_rival_on_match_end(void)
     md_mlp_save(&g_rival.net, MD_RIVAL_SAVE_PATH);
     /* Refresh snapshot after a live match so Past Self stays recent. */
     md_rival_capture_snapshot();
+}
+
+void md_rival_begin_run(uint32_t seed)
+{
+    md_mlp_init_random(&g_rival.run_net, seed);
+    memset(g_rival.run_buffer, 0, sizeof(g_rival.run_buffer));
+    g_rival.run_buffer_count = 0;
+    g_rival.run_buffer_write = 0;
+    g_rival.run_samples = 0;
+    g_rival.run_active = true;
+    g_rival.run_learn_mul = 1;
+    g_rival.run_script_only = false;
+    g_rival.run_trust_bonus = 0.0f;
+}
+
+void md_rival_end_run(void)
+{
+    g_rival.run_active = false;
+    g_rival.run_learn_mul = 1;
+    g_rival.run_script_only = false;
+    g_rival.run_trust_bonus = 0.0f;
+}
+
+bool md_rival_run_active(void)
+{
+    return g_rival.run_active;
+}
+
+void md_rival_run_set_learn_mul(int mul)
+{
+    if (mul < 0) {
+        mul = 0;
+    } else if (mul > 2) {
+        mul = 2;
+    }
+    g_rival.run_learn_mul = mul;
+}
+
+void md_rival_run_set_script_only(bool on)
+{
+    g_rival.run_script_only = on;
+}
+
+void md_rival_run_set_trust_bonus(float bonus)
+{
+    g_rival.run_trust_bonus = bonus;
+}
+
+bool md_rival_run_save_ghost_weights(const char *path)
+{
+    if (path == NULL || path[0] == '\0') {
+        return false;
+    }
+    return md_mlp_save(&g_rival.run_net, path);
+}
+
+bool md_rival_run_load_ghost_weights(const char *path)
+{
+    if (path == NULL || path[0] == '\0') {
+        return false;
+    }
+    return md_mlp_load(&g_rival.run_net, path);
+}
+
+void md_rival_run_steal_burst(void)
+{
+    if (!g_rival.run_active || g_rival.run_buffer_count < 1) {
+        return;
+    }
+    /* Bump recent run demos so the next burst prioritizes stolen play. */
+    for (int i = 0; i < g_rival.run_buffer_count; ++i) {
+        if (g_rival.run_buffer[i].weight < 3) {
+            g_rival.run_buffer[i].weight = 3;
+        }
+    }
+    md_rival_train_burst(&g_rival.run_net, g_rival.run_buffer, g_rival.run_buffer_count,
+                         MD_RIVAL_TRAIN_STEPS);
+    g_rival.last_accuracy = md_rival_eval_accuracy_net(
+        &g_rival.run_net, g_rival.run_buffer, g_rival.run_buffer_count, MD_RIVAL_EVAL_BATCH);
 }
 
 int md_rival_awakening(void)
