@@ -251,6 +251,14 @@ void md_game_fixed_update(MdGame *game, float dt)
         md_trial_tick(game, dt);
         md_riftrun_tick(game, dt);
 
+        /* RF1: age Corps radio whispers during Descent fights. */
+        if (game->menu.whisper_timer > 0.0f) {
+            game->menu.whisper_timer -= dt;
+            if (game->menu.whisper_timer < 0.0f) {
+                game->menu.whisper_timer = 0.0f;
+            }
+        }
+
         if (game->fight.match_over) {
             game->match_over.crystallize_glyph = 0.0f;
             game->match_over.cursor = MD_MATCH_OVER_REMATCH;
@@ -571,6 +579,8 @@ void md_game_handle_input(MdGame *game)
         if (rift_mode) {
             if (rift_draft) {
                 opts[opt_n++] = MD_MATCH_OVER_RIFT_DRAFT;
+            } else if (rift_active && !rift_ended) {
+                opts[opt_n++] = MD_MATCH_OVER_RIFT_NEXT;
             }
             if (rift_active && !rift_ended) {
                 opts[opt_n++] = MD_MATCH_OVER_RIFT_GIVE_UP;
@@ -673,6 +683,11 @@ void md_game_handle_input(MdGame *game)
             case MD_MATCH_OVER_RIFT_DRAFT:
                 game->riftrun.draft_cursor = 0;
                 game->scene = MD_SCENE_RIFT_DRAFT;
+                break;
+            case MD_MATCH_OVER_RIFT_NEXT:
+                if (!md_riftrun_advance_node(game)) {
+                    md_menu_init(game);
+                }
                 break;
             case MD_MATCH_OVER_RIFT_GIVE_UP:
                 md_riftrun_abort_to_hub(game);

@@ -1,6 +1,7 @@
 #include "render/vfx.h"
 
 #include "fight/combat.h"
+#include "render/palette.h"
 
 #include "raylib.h"
 #include "raymath.h"
@@ -34,6 +35,7 @@
 #define MD_VFX_LIFE_TRAIL 0.28f
 #define MD_VFX_LIFE_FINISHER 0.65f
 #define MD_VFX_LIFE_AOE 0.55f
+#define MD_VFX_LIFE_FIELD_STRIP 0.55f
 
 static Vector3 s_cam_base_pos;
 static Vector3 s_cam_base_target;
@@ -45,13 +47,13 @@ static int s_action_ready;
 
 static Color md_vfx_team_hot(bool ember)
 {
-    /* Ember orange vs mercury cyan — pushed apart for spark readability. */
-    return ember ? (Color){255, 145, 42, 255} : (Color){70, 235, 250, 255};
+    /* Hot-trace amber vs cold-copy steel — metal/heat, not energy neon. */
+    return ember ? MD_COL_HOT_HI : MD_COL_COLD_HI;
 }
 
 static Color md_vfx_team_core(bool ember)
 {
-    return ember ? (Color){255, 78, 18, 255} : (Color){35, 175, 230, 255};
+    return ember ? MD_COL_RUST : MD_COL_STEEL;
 }
 
 static float md_vfx_clampf(float v, float lo, float hi)
@@ -177,8 +179,8 @@ static void md_vfx_draw_block_flash(const MdVfxEvent *e, float life01, float fla
     Vector3 n = md_vfx_dir_or_forward(e->direction);
     Color tint = md_vfx_team_hot(e->ember);
 
-    DrawSphere(pos, 0.40f * s * fade, Fade(WHITE, 0.62f * fade * wa));
-    DrawSphere(pos, 0.62f * s * fade, Fade((Color){200, 230, 255, 255}, 0.30f * fade * wa));
+    DrawSphere(pos, 0.40f * s * fade, Fade(WHITE, 0.55f * fade * wa));
+    DrawSphere(pos, 0.62f * s * fade, Fade(MD_COL_STEEL, 0.28f * fade * wa));
     DrawSphere(pos, 0.78f * s * fade, Fade(tint, 0.22f * fade));
     DrawCircle3D(pos, 0.82f * s * fade, (Vector3){n.z, 0.0f, -n.x}, 90.0f,
                  Fade(WHITE, 0.78f * fade * wa));
@@ -282,6 +284,62 @@ static void md_vfx_draw_finisher(const MdVfxEvent *e, float life01, float flash_
     DrawCylinderEx(pos, loft, 0.35f * s * fade, 0.02f, 10, Fade(core, 0.45f * fade));
     DrawCircle3D((Vector3){pos.x, 0.06f, pos.z}, (1.0f + grow * 3.5f) * s,
                  (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(hot, 0.55f * fade));
+}
+
+/* RF2 Hard-Swap field strip — military open-frame, not magic bloom. */
+static void md_vfx_draw_field_strip(const MdVfxEvent *e, float life01)
+{
+    float fade = life01;
+    float s = md_vfx_clampf(e->strength, 0.5f, 1.6f);
+    Vector3 pos = e->position;
+    Color steel = (Color){120, 130, 110, 255};
+    Color amber = (Color){220, 160, 70, 255};
+    Color bolt = (Color){255, 200, 110, 255};
+    Color olive = (Color){70, 85, 55, 255};
+
+    /* Service stencil on the deck — rectangular Corps mark, not a rune. */
+    float half = (0.55f + (1.0f - fade) * 0.35f) * s;
+    Vector3 c = {pos.x, 0.05f, pos.z};
+    DrawLine3D((Vector3){c.x - half, c.y, c.z - half * 0.55f},
+               (Vector3){c.x + half, c.y, c.z - half * 0.55f}, Fade(olive, 0.75f * fade));
+    DrawLine3D((Vector3){c.x + half, c.y, c.z - half * 0.55f},
+               (Vector3){c.x + half, c.y, c.z + half * 0.55f}, Fade(olive, 0.75f * fade));
+    DrawLine3D((Vector3){c.x + half, c.y, c.z + half * 0.55f},
+               (Vector3){c.x - half, c.y, c.z + half * 0.55f}, Fade(olive, 0.75f * fade));
+    DrawLine3D((Vector3){c.x - half, c.y, c.z + half * 0.55f},
+               (Vector3){c.x - half, c.y, c.z - half * 0.55f}, Fade(olive, 0.75f * fade));
+    DrawCircle3D(c, half * 1.15f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(amber, 0.22f * fade));
+
+    /* Open plating gap — short steel stubs peeling from the chassis. */
+    Vector3 fwd = e->direction;
+    float fl = sqrtf(fwd.x * fwd.x + fwd.z * fwd.z);
+    if (fl < 1e-3f) {
+        fwd = (Vector3){1.0f, 0.0f, 0.0f};
+    } else {
+        fwd.x /= fl;
+        fwd.z /= fl;
+    }
+    Vector3 right = {-fwd.z, 0.0f, fwd.x};
+    Vector3 chest = {pos.x, pos.y, pos.z};
+    Vector3 a0 = {chest.x - right.x * 0.35f * s, chest.y + 0.15f, chest.z - right.z * 0.35f * s};
+    Vector3 a1 = {chest.x - right.x * 0.55f * s - fwd.x * 0.20f, chest.y + 0.45f,
+                  chest.z - right.z * 0.55f * s - fwd.z * 0.20f};
+    Vector3 b0 = {chest.x + right.x * 0.35f * s, chest.y + 0.15f, chest.z + right.z * 0.35f * s};
+    Vector3 b1 = {chest.x + right.x * 0.55f * s - fwd.x * 0.20f, chest.y + 0.45f,
+                  chest.z + right.z * 0.55f * s - fwd.z * 0.20f};
+    DrawCylinderEx(a0, a1, 0.06f * s, 0.03f, 5, Fade(steel, 0.85f * fade));
+    DrawCylinderEx(b0, b1, 0.06f * s, 0.03f, 5, Fade(steel, 0.85f * fade));
+
+    /* Bolt sparks — brief amber ticks, not orb magic. */
+    for (int i = 0; i < 6; i++) {
+        float a = (float)i * (2.0f * PI / 6.0f) + (1.0f - fade) * 2.0f;
+        float rad = 0.35f + fade * 0.25f;
+        Vector3 tip = {chest.x + cosf(a) * rad, chest.y + 0.1f + (float)(i % 3) * 0.12f,
+                       chest.z + sinf(a) * rad};
+        DrawSphere(tip, 0.04f * s * fade, Fade(bolt, 0.70f * fade));
+        DrawLine3D(chest, tip, Fade(amber, 0.55f * fade));
+    }
 }
 
 /* Ground AoE ring — grows and fades on the deck. */
@@ -398,18 +456,19 @@ static void md_vfx_draw_bow_charge(const MdFighter *f)
     float pulse = 0.85f + 0.15f * sinf((float)GetTime() * 14.0f);
 
     Vector3 hands = {cx + fx * body_r * 1.35f, mid_y, cz + fz * body_r * 1.35f};
-    float orb = body_r * (0.35f + charge * 0.85f) * pulse;
+    float charge_sz = body_r * (0.28f + charge * 0.55f) * pulse;
 
-    DrawSphere(hands, orb * 0.45f, Fade(WHITE, 0.55f + charge * 0.35f));
-    DrawSphere(hands, orb, Fade(core, 0.70f));
-    DrawSphere(hands, orb * 1.55f, Fade(hot, 0.22f + charge * 0.20f));
+    /* Muzzle heat block — boxy charge, not energy orb. */
+    DrawCube(hands, charge_sz * 0.55f, charge_sz * 0.55f, charge_sz * 0.55f,
+             Fade(core, 0.70f));
+    DrawCubeWires(hands, charge_sz, charge_sz, charge_sz, Fade(hot, 0.55f + charge * 0.25f));
 
     /* Side hand sparks + string glow. */
     Vector3 side = {-fz, 0.0f, fx};
     Vector3 left = {hands.x + side.x * body_r * 0.85f, hands.y, hands.z + side.z * body_r * 0.85f};
     Vector3 right = {hands.x - side.x * body_r * 0.85f, hands.y, hands.z - side.z * body_r * 0.85f};
-    DrawSphere(left, orb * 0.35f, Fade(hot, 0.45f));
-    DrawSphere(right, orb * 0.35f, Fade(hot, 0.45f));
+    DrawCube(left, charge_sz * 0.28f, charge_sz * 0.28f, charge_sz * 0.28f, Fade(hot, 0.45f));
+    DrawCube(right, charge_sz * 0.28f, charge_sz * 0.28f, charge_sz * 0.28f, Fade(hot, 0.45f));
     DrawLine3D(left, right, Fade(core, 0.65f));
     DrawLine3D(left, hands, Fade(hot, 0.40f));
     DrawLine3D(right, hands, Fade(hot, 0.40f));
@@ -429,9 +488,9 @@ static void md_vfx_draw_finisher_ready_aura(const MdFighter *f, bool mastery_tin
     Color hot = md_vfx_team_hot(f->ember_team);
     Color core = md_vfx_team_core(f->ember_team);
     if (mastery_tint && f->ember_team) {
-        /* Tier-3 mastery: slightly gold-warm ready aura. */
-        hot = (Color){255, 195, 90, 255};
-        core = (Color){255, 140, 50, 255};
+        /* Tier-3 mastery: slightly brass-warm ready aura. */
+        hot = MD_COL_HOT_HI;
+        core = MD_COL_HOT;
     }
     float body_r = (f->radius > 0.05f) ? f->radius : 0.55f;
     float t = (float)GetTime();
@@ -441,9 +500,11 @@ static void md_vfx_draw_finisher_ready_aura(const MdFighter *f, bool mastery_tin
         center.y = body_r * 1.6f;
     }
 
-    DrawSphere(center, body_r * 1.35f * pulse, Fade(hot, 0.10f * pulse));
+    /* Exhaust haze ring — flat deck wash, not floating energy orb. */
     DrawCircle3D((Vector3){f->position.x, 0.08f, f->position.z}, body_r * (1.4f + 0.25f * pulse),
                  (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(core, 0.35f * pulse));
+    DrawCubeWires(center, body_r * 0.55f * pulse, body_r * 0.55f * pulse, body_r * 0.55f * pulse,
+                  Fade(hot, 0.40f * pulse));
 }
 
 static void md_vfx_draw_attack_telegraphs(const MdFightState *fight, int player_mastery_tier)
@@ -559,6 +620,9 @@ void md_vfx_draw(const MdFightState *fight, int player_mastery_tier)
             break;
         case MD_VFX_AOE_RING:
             md_vfx_draw_aoe_ring(e, md_vfx_life01(e, MD_VFX_LIFE_AOE), flash_mul);
+            break;
+        case MD_VFX_FIELD_STRIP:
+            md_vfx_draw_field_strip(e, md_vfx_life01(e, MD_VFX_LIFE_FIELD_STRIP));
             break;
         default:
             break;

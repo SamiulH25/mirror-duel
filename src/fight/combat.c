@@ -39,6 +39,7 @@ static const float MD_VFX_CLASH_LIFE = 0.30f;
 static const float MD_VFX_TRAIL_LIFE = 0.20f;
 static const float MD_VFX_FINISHER_LIFE = 0.50f;
 static const float MD_VFX_AOE_LIFE = 0.40f;
+static const float MD_VFX_FIELD_STRIP_LIFE = 0.48f;
 
 /* Impact juice tiers — keep light < heavy < finisher readable without touching weapons.c. */
 static const float MD_HIT_SPARK_LIGHT = 0.75f;
@@ -202,6 +203,9 @@ static int md_vfx_evict_score(const MdVfxEvent *e)
     case MD_VFX_AOE_RING:
         kind_pri = 4;
         break;
+    case MD_VFX_FIELD_STRIP:
+        kind_pri = 4;
+        break;
     case MD_VFX_FINISHER:
         kind_pri = 5;
         break;
@@ -239,6 +243,9 @@ void md_combat_push_vfx(MdFightState *fight, MdVfxKind kind, Vector3 pos, Vector
         break;
     case MD_VFX_AOE_RING:
         life = MD_VFX_AOE_LIFE;
+        break;
+    case MD_VFX_FIELD_STRIP:
+        life = MD_VFX_FIELD_STRIP_LIFE;
         break;
     case MD_VFX_SPARK:
     default:
@@ -596,6 +603,25 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
         const MdWeaponDef *ddef = md_weapon_def(defender->weapon);
         md_combat_add_meter(defender, ddef->meter_on_block);
     } else {
+        /* RF2: open-frame Hard-Swap — exposed plating takes extra. */
+        if (fight->hard_swap_enabled && damage > 0.0f) {
+            if (fight->hard_swap_open > 0.0f && defender->id == MD_FIGHTER_PLAYER) {
+                damage *= MD_HARD_SWAP_VULN_MUL;
+            } else if (fight->rr_prime_equal && fight->rival_hard_swap_open > 0.0f &&
+                       defender->id == MD_FIGHTER_RIVAL) {
+                damage *= MD_HARD_SWAP_VULN_MUL;
+            }
+        }
+
+        /* RF2/RF8 Descent dual-arm balance — damp kite/poke for whoever holds the arm. */
+        if (fight->hard_swap_enabled && damage > 0.0f) {
+            if (attacker->weapon == MD_WEAPON_CINDER_BOW) {
+                damage *= 0.88f;
+            } else if (attacker->weapon == MD_WEAPON_RIFT_GLAIVE) {
+                damage *= 0.94f;
+            }
+        }
+
         defender->hit_stun = hit_stun;
         defender->blocking = false;
 

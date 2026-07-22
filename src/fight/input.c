@@ -432,6 +432,18 @@ MdPlayerInput md_input_poll_player(const Camera3D *camera, Vector3 aim_origin)
         out.device = s_last_device;
     }
 
+    /* RF1 Hard-Swap stub — Q / Y (Xbox) / Triangle-ish face-up.
+     * RF2: also cancels an in-progress open-frame strip. */
+    if (IsKeyPressed(KEY_Q)) {
+        out.intent.hard_swap = true;
+        s_last_device = MD_INPUT_DEVICE_KEYBOARD;
+        out.device = MD_INPUT_DEVICE_KEYBOARD;
+    } else if (pad && IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_UP)) {
+        out.intent.hard_swap = true;
+        s_last_device = MD_INPUT_DEVICE_GAMEPAD;
+        out.device = MD_INPUT_DEVICE_GAMEPAD;
+    }
+
     /* Held states (charge / block / dash) — not edge-triggered. */
     if (IsKeyDown(s_binds.key[MD_BIND_HEAVY]) || md_mouse_down(s_binds.mouse[MD_BIND_HEAVY])) {
         out.intent.heavy_held = true;

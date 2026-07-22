@@ -10,6 +10,7 @@
 #include "weapons/weapons.h"
 
 #include "raylib.h"
+#include "render/palette.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -20,10 +21,10 @@ static const Color kPanelEdge = {48, 44, 40, 255};
 static const Color kTitle = {235, 225, 210, 255};
 static const Color kMuted = {150, 145, 138, 220};
 static const Color kHint = {170, 160, 148, 210};
-static const Color kEmber = {255, 120, 50, 255};
-static const Color kEmberHot = {255, 175, 90, 255};
-static const Color kMercury = {70, 200, 220, 255};
-static const Color kMercuryHot = {120, 230, 245, 255};
+static const Color kEmber = MD_COL_HOT;
+static const Color kEmberHot = MD_COL_HOT_HI;
+static const Color kMercury = MD_COL_COLD;
+static const Color kMercuryHot = MD_COL_COLD_HI;
 
 void md_trials_ui_open(MdGame *game)
 {

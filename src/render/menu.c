@@ -21,24 +21,127 @@
 #include "weapons/weapons.h"
 
 #include "raylib.h"
+#include "render/palette.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
-/* Obsidian Rift hub palette */
-static const Color kEmber = {255, 130, 55, 255};
-static const Color kEmberHot = {255, 190, 90, 255};
-static const Color kMercury = {80, 210, 230, 255};
-static const Color kMercurySoft = {140, 220, 235, 255};
+/* Obsidian / Bay 7 palette (Redline Sector surface) */
+static const Color kEmber = MD_COL_HOT;
+static const Color kEmberHot = MD_COL_HOT_HI;
+static const Color kMercury = MD_COL_COLD;
+static const Color kMercurySoft = MD_COL_COLD_HI;
 static const Color kStone = {170, 165, 158, 255};
 static const Color kStoneDim = {110, 108, 104, 255};
 
-/* Ceremonial splash — hold the seal, then settle into Hub. */
+/* Ceremonial splash — hold the seal, then settle into Bay 7. */
 static const float kBootSpan = 2.85f;
 static const float kBootRise = 0.55f;
 static const float kBootFadeOut = 0.55f;
 static const float kHubEnterSpan = 0.55f;
+
+/* RF6: Bay 7 verbs — Descent CTA, invite-only Imprint Scar, Purge Echo Line.
+ * Gym modes stay in enum/handlers but stay hidden from primary nav.
+ * Order is explicit so DESCENT stays the top CTA even when a scar invites. */
+static const MdMenuEntry kBay7PrimaryOrder[] = {
+    MD_MENU_RIFT_RUN,   /* Descent — default verb */
+    MD_MENU_FACE_FACET, /* Imprint Scar — invite only */
+    MD_MENU_SHATTER,    /* Purge Echo Line */
+    MD_MENU_SETTINGS,
+    MD_MENU_CONTROLS,
+    MD_MENU_CREDITS,
+    MD_MENU_QUIT,
+};
+static const int kBay7PrimaryOrderCount =
+    (int)(sizeof(kBay7PrimaryOrder) / sizeof(kBay7PrimaryOrder[0]));
+
+static bool md_menu_scar_invite_open(const MdGame *game)
+{
+    if (game == NULL) {
+        return false;
+    }
+    int slot = game->facets.invite_slot;
+    return slot >= 0 && slot < MD_FACET_MAX && game->facets.slots[slot].occupied;
+}
+
+static bool md_menu_entry_primary(const MdGame *game, MdMenuEntry e)
+{
+    switch (e) {
+    case MD_MENU_RIFT_RUN:
+    case MD_MENU_SETTINGS:
+    case MD_MENU_CONTROLS:
+    case MD_MENU_CREDITS:
+    case MD_MENU_SHATTER:
+    case MD_MENU_QUIT:
+        return true;
+    case MD_MENU_FACE_FACET:
+        return md_menu_scar_invite_open(game);
+    default:
+        return false;
+    }
+}
+
+static int md_menu_primary_count(const MdGame *game)
+{
+    int n = 0;
+    for (int i = 0; i < kBay7PrimaryOrderCount; ++i) {
+        if (md_menu_entry_primary(game, kBay7PrimaryOrder[i])) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+/* Compact index 0..primary_count-1 ↔ MdMenuEntry (Bay 7 order). */
+static MdMenuEntry md_menu_primary_at(const MdGame *game, int compact)
+{
+    int seen = 0;
+    for (int i = 0; i < kBay7PrimaryOrderCount; ++i) {
+        MdMenuEntry e = kBay7PrimaryOrder[i];
+        if (!md_menu_entry_primary(game, e)) {
+            continue;
+        }
+        if (seen == compact) {
+            return e;
+        }
+        seen += 1;
+    }
+    return MD_MENU_RIFT_RUN;
+}
+
+static int md_menu_primary_index(const MdGame *game, MdMenuEntry e)
+{
+    int seen = 0;
+    for (int i = 0; i < kBay7PrimaryOrderCount; ++i) {
+        MdMenuEntry row = kBay7PrimaryOrder[i];
+        if (!md_menu_entry_primary(game, row)) {
+            continue;
+        }
+        if (row == e) {
+            return seen;
+        }
+        seen += 1;
+    }
+    return 0;
+}
+
+static bool md_menu_nav_primary(const MdGame *game, int *entry_cursor)
+{
+    if (entry_cursor == NULL) {
+        return false;
+    }
+    int count = md_menu_primary_count(game);
+    if (count <= 0) {
+        return false;
+    }
+    int compact = md_menu_primary_index(game, (MdMenuEntry)*entry_cursor);
+    if (!md_input_menu_navigate(&compact, count, 1)) {
+        return false;
+    }
+    *entry_cursor = (int)md_menu_primary_at(game, compact);
+    return true;
+}
 
 static Texture2D s_boot_seal;
 static bool s_boot_seal_ok = false;
@@ -111,6 +214,7 @@ static void md_menu_draw_brand_split(int cx, int y, int size, float alpha)
     if (alpha <= 0.01f) {
         return;
     }
+    /* Corps stencil wordmark — no neon bloom. */
     const char *left = "MIRROR";
     const char *right = " DUEL";
     int lw = MeasureText(left, size);
@@ -118,25 +222,16 @@ static void md_menu_draw_brand_split(int cx, int y, int size, float alpha)
     int total = lw + rw;
     int x = cx - total / 2;
 
-    Color ember = Fade(kEmberHot, alpha);
-    Color merc = Fade(kMercurySoft, alpha);
-    Color glow_e = Fade(kEmber, alpha * 0.42f);
-    Color glow_m = Fade(kMercury, alpha * 0.38f);
+    DrawText(left, x + 2, y + 2, size, Fade(BLACK, alpha * 0.45f));
+    DrawText(right, x + lw + 2, y + 2, size, Fade(BLACK, alpha * 0.45f));
+    DrawText(left, x, y, size, Fade(kEmberHot, alpha));
+    DrawText(right, x + lw, y, size, Fade(kMercurySoft, alpha));
 
-    /* Ember / mercury bloom — dual offset for a heavier seal on the wordmark */
-    DrawText(left, x - 3, y + 3, size, Fade(kEmber, alpha * 0.22f));
-    DrawText(right, x + lw + 3, y + 3, size, Fade(kMercury, alpha * 0.20f));
-    DrawText(left, x - 2, y + 2, size, glow_e);
-    DrawText(right, x + lw + 2, y + 2, size, glow_m);
-    DrawText(left, x, y, size, ember);
-    DrawText(right, x + lw, y, size, merc);
-
-    /* Thin rift rule under the brand */
     int rule_y = y + size + 10;
     int rule_w = total + 28;
     int rule_x = cx - rule_w / 2;
-    DrawRectangle(rule_x, rule_y, rule_w / 2, 2, Fade(kEmber, alpha * 0.62f));
-    DrawRectangle(rule_x + rule_w / 2, rule_y, rule_w / 2, 2, Fade(kMercury, alpha * 0.58f));
+    DrawRectangle(rule_x, rule_y, rule_w, 2, Fade(MD_COL_PAPER, alpha * 0.55f));
+    DrawRectangle(rule_x, rule_y, rule_w / 3, 2, Fade(kEmber, alpha * 0.70f));
 }
 
 static void md_menu_draw_soft_veil(int sw, int sh, unsigned char alpha)
@@ -214,9 +309,9 @@ static void md_menu_draw_memory_glyph(int cx, int cy, float alpha, float t)
     DrawLineEx((Vector2){cx, cy - 3.0f}, (Vector2){cx, cy + 3.0f}, 1.0f, soft);
 }
 
-/* Soft mercury mask for Portrait Wall — defeated = cracked / dimmer. Shatter scars, never erases. */
-static void md_menu_draw_mercury_mask(float cx, float cy, float scale, bool defeated, bool invited,
-                                      bool scarred, float t)
+/* Soft lattice plate for Imprint Scar shelf — defeated = cracked / dimmer. */
+static void md_menu_draw_scar_plate(float cx, float cy, float scale, bool defeated, bool invited,
+                                    bool scarred, float t)
 {
     float a = defeated ? 0.42f : 0.82f;
     if (scarred) {
@@ -224,7 +319,7 @@ static void md_menu_draw_mercury_mask(float cx, float cy, float scale, bool defe
     }
     Color plate = Fade(kMercurySoft, a);
     Color rim = Fade(kMercury, a * (invited ? 0.95f : 0.70f));
-    Color void_c = Fade((Color){12, 16, 22, 255}, a * 0.90f);
+    Color grid = Fade((Color){20, 28, 34, 255}, a * 0.90f);
 
     float rx = 11.0f * scale;
     float ry = 14.0f * scale;
@@ -236,16 +331,16 @@ static void md_menu_draw_mercury_mask(float cx, float cy, float scale, bool defe
 
     DrawEllipse((int)cx, (int)cy, rx + 1.5f * scale, ry + 1.5f * scale, rim);
     DrawEllipse((int)cx, (int)cy, rx, ry, plate);
-    /* Eye voids — simple mercury mask silhouette */
-    float eye_y = cy - 2.0f * scale;
-    float eye_dx = 4.0f * scale;
-    float eye_rx = 2.2f * scale;
-    float eye_ry = 2.8f * scale;
-    DrawEllipse((int)(cx - eye_dx), (int)eye_y, eye_rx, eye_ry, void_c);
-    DrawEllipse((int)(cx + eye_dx), (int)eye_y, eye_rx, eye_ry, void_c);
-    /* Soft mouth slit */
-    DrawRectangle((int)(cx - 3.0f * scale), (int)(cy + 4.5f * scale), (int)(6.0f * scale),
-                  (int)(1.4f * scale), void_c);
+    /* Lattice grid — science underneath, not a magic sigil */
+    DrawLineEx((Vector2){cx - rx * 0.55f, cy - ry * 0.35f},
+               (Vector2){cx + rx * 0.55f, cy - ry * 0.35f}, 1.0f * scale, grid);
+    DrawLineEx((Vector2){cx - rx * 0.55f, cy}, (Vector2){cx + rx * 0.55f, cy}, 1.0f * scale, grid);
+    DrawLineEx((Vector2){cx - rx * 0.55f, cy + ry * 0.35f},
+               (Vector2){cx + rx * 0.55f, cy + ry * 0.35f}, 1.0f * scale, grid);
+    DrawLineEx((Vector2){cx - rx * 0.25f, cy - ry * 0.55f},
+               (Vector2){cx - rx * 0.25f, cy + ry * 0.55f}, 1.0f * scale, grid);
+    DrawLineEx((Vector2){cx + rx * 0.25f, cy - ry * 0.55f},
+               (Vector2){cx + rx * 0.25f, cy + ry * 0.55f}, 1.0f * scale, grid);
 
     if (defeated || scarred) {
         Color crack = Fade((Color){40, 48, 58, 255}, defeated ? 0.85f : 0.45f);
@@ -260,9 +355,10 @@ static void md_menu_draw_mercury_mask(float cx, float cy, float scale, bool defe
     }
 }
 
-static void md_menu_draw_portrait_wall(const MdGame *game, int sw, int sh, float t)
+/* RF6: Imprint Scar shelf — owned facets as lattice plates (invite-only rematch). */
+static void md_menu_draw_scar_shelf(const MdGame *game, int sw, int sh, float t, float hub_a)
 {
-    if (game == NULL || !md_facet_any_owned(&game->facets)) {
+    if (game == NULL || !md_facet_any_owned(&game->facets) || hub_a < 0.05f) {
         return;
     }
 
@@ -286,93 +382,75 @@ static void md_menu_draw_portrait_wall(const MdGame *game, int sw, int sh, float
     float mid_y = (float)sh * 0.42f;
     float start_y = mid_y - 0.5f * (float)(n - 1) * gap;
 
+    const char *hdr = "IMPRINT SCARS";
+    int hw = MeasureText(hdr, 12);
+    DrawText(hdr, (int)wall_x - hw / 2, (int)(start_y - 22.0f * scale), 12,
+             Fade(kStoneDim, 0.85f * hub_a));
+
     bool scarred = game->profile.shatter_scar;
     for (int i = 0; i < n; ++i) {
         int slot = owned[i];
         const MdFacetSlot *s = &game->facets.slots[slot];
         bool invited = (slot == game->facets.invite_slot);
         float cy = start_y + (float)i * gap;
-        md_menu_draw_mercury_mask(wall_x, cy, scale, s->defeated, invited, scarred, t);
+        md_menu_draw_scar_plate(wall_x, cy, scale, s->defeated, invited, scarred, t);
     }
 }
 
-static bool md_menu_face_facet_lr_pressed(int *out_dir)
+/* RF6: Dogtag board — after-action echo titles (magnets, not trophies). */
+static void md_menu_draw_dogtag_board(const MdGame *game, int sw, int sh, float hub_a)
 {
-    int dir = 0;
-    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) {
-        dir = -1;
+    if (game == NULL || hub_a < 0.05f) {
+        return;
     }
-    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) {
-        dir = 1;
+    int n = md_riftrun_ghost_count();
+    float board_x = (float)sw * 0.78f;
+    if (board_x < (float)sw - 280.0f) {
+        board_x = (float)sw - 280.0f;
     }
-    if (md_input_gamepad_connected()) {
-        if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_LEFT)) {
-            dir = -1;
-        }
-        if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) {
-            dir = 1;
-        }
-        float lx = GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_X);
-        float ly = GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_Y);
-        static int s_stick_lr_cd = 0;
-        if (s_stick_lr_cd > 0) {
-            s_stick_lr_cd -= 1;
-        } else if (fabsf(lx) > 0.55f && fabsf(lx) >= fabsf(ly)) {
-            dir = (lx > 0.0f) ? 1 : -1;
-            s_stick_lr_cd = 12;
-        }
-    }
-    if (out_dir != NULL) {
-        *out_dir = dir;
-    }
-    return dir != 0;
-}
+    float board_y = (float)sh * 0.22f;
+    int board_w = 240;
+    int board_h = 28 + (n > 0 ? (n < 6 ? n : 6) * 28 : 24);
 
-static bool md_menu_nav_vertical(int *cursor, int count)
-{
-    if (cursor == NULL || count <= 0) {
-        return false;
+    DrawRectangle((int)board_x - 8, (int)board_y - 8, board_w + 16, board_h + 16,
+                  Fade((Color){18, 16, 14, 255}, 0.72f * hub_a));
+    DrawRectangleLinesEx(
+        (Rectangle){board_x - 8.0f, board_y - 8.0f, (float)(board_w + 16), (float)(board_h + 16)},
+        1.0f, Fade(kStoneDim, 0.55f * hub_a));
+
+    const char *hdr = "DOGTAG BOARD";
+    DrawText(hdr, (int)board_x, (int)board_y, 14, Fade(kEmber, 0.80f * hub_a));
+    DrawText("ECHO COPIES", (int)board_x, (int)board_y + 16, 12, Fade(kStoneDim, 0.90f * hub_a));
+
+    if (n <= 0) {
+        DrawText("No copies filed", (int)board_x, (int)board_y + 40, 14,
+                 Fade(kStoneDim, 0.70f * hub_a));
+        return;
     }
-    int c = *cursor;
-    bool moved = false;
-    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) {
-        c -= 1;
-        moved = true;
-    }
-    if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) {
-        c += 1;
-        moved = true;
-    }
-    if (md_input_gamepad_connected()) {
-        if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_UP)) {
-            c -= 1;
-            moved = true;
+
+    int show = n < 6 ? n : 6;
+    for (int i = 0; i < show; ++i) {
+        const MdRiftGhost *g = md_riftrun_ghost_at(i);
+        if (g == NULL || !g->occupied) {
+            continue;
         }
-        if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_DOWN)) {
-            c += 1;
-            moved = true;
-        }
-        float ly = GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_Y);
-        static int s_stick_cd = 0;
-        if (s_stick_cd > 0) {
-            s_stick_cd -= 1;
-        } else if (fabsf(ly) > 0.55f) {
-            c += (ly > 0.0f) ? 1 : -1;
-            moved = true;
-            s_stick_cd = 12;
-        }
+        int ty = (int)board_y + 40 + i * 28;
+        /* Metal dogtag plate */
+        DrawRectangle((int)board_x, ty, board_w - 8, 22, Fade((Color){42, 44, 40, 255}, 0.90f * hub_a));
+        DrawRectangleLinesEx((Rectangle){board_x, (float)ty, (float)(board_w - 8), 22.0f}, 1.0f,
+                             Fade(kMercury, 0.35f * hub_a));
+        DrawCircle((int)board_x + 8, ty + 11, 3.0f, Fade(kStoneDim, 0.80f * hub_a)); /* magnet hole */
+        char row[48];
+        snprintf(row, sizeof(row), "%s", g->title);
+        DrawText(row, (int)board_x + 18, ty + 4, 14,
+                 Fade(g->cleared ? kMercurySoft : kStone, 0.92f * hub_a));
     }
-    if (!moved) {
-        return false;
+    if (n > 6) {
+        char more[24];
+        snprintf(more, sizeof(more), "+%d filed", n - 6);
+        DrawText(more, (int)board_x, (int)board_y + 40 + show * 28, 12,
+                 Fade(kStoneDim, 0.75f * hub_a));
     }
-    while (c < 0) {
-        c += count;
-    }
-    while (c >= count) {
-        c -= count;
-    }
-    *cursor = c;
-    return true;
 }
 
 void md_menu_init(MdGame *game)
@@ -380,10 +458,10 @@ void md_menu_init(MdGame *game)
     if (game == NULL) {
         return;
     }
-    game->menu.cursor = MD_MENU_DUEL;
+    game->menu.cursor = MD_MENU_RIFT_RUN; /* RF0: Descent is the default verb */
     game->menu.shatter_confirm = false;
     game->menu.boot_timer = 0.0f;
-    game->menu.hub_enter = 1.0f; /* instant Hub when not arriving from splash */
+    game->menu.hub_enter = 1.0f; /* instant Bay 7 when not arriving from splash */
     game->fight.rival_awakening = md_rival_awakening();
     game->fight.player_legend = (int)md_profile_legend(&game->profile);
     game->riftrun.ended = false;
@@ -433,7 +511,7 @@ void md_menu_update(MdGame *game)
         return;
     }
 
-    /* Presence fade when Hub arrives from boot (or Credits replay). */
+    /* Presence fade when Bay 7 arrives from boot (or Credits replay). */
     if (game->menu.hub_enter < 1.0f) {
         game->menu.hub_enter += GetFrameTime() / kHubEnterSpan;
         if (game->menu.hub_enter > 1.0f) {
@@ -448,28 +526,39 @@ void md_menu_update(MdGame *game)
         }
     }
 
+    /* Snap off deferred gym rows if a stale cursor lands there. */
+    if (!md_menu_entry_primary(game, (MdMenuEntry)game->menu.cursor)) {
+        game->menu.cursor = MD_MENU_RIFT_RUN;
+    }
+
     int cursor = game->menu.cursor;
-    /* Choice: Left/Right on Face Facet cycles invite_slot among owned facets.
-     * Crystallize still sets invite to the latest born; cycling is optional. */
-    if (cursor == MD_MENU_FACE_FACET && md_facet_owned_count(&game->facets) > 1) {
-        int lr = 0;
-        if (md_menu_face_facet_lr_pressed(&lr)) {
-            if (md_facet_cycle_invite(&game->facets, lr)) {
-                md_audio_play(MD_SFX_UI_MOVE);
-            }
-        }
-        if (md_menu_nav_vertical(&cursor, MD_MENU_ENTRY_COUNT)) {
-            game->menu.cursor = cursor;
-            game->menu.shatter_confirm = false;
-            md_audio_play(MD_SFX_UI_MOVE);
-        }
-    } else if (md_input_menu_navigate(&cursor, MD_MENU_ENTRY_COUNT, 1)) {
+    if (md_menu_nav_primary(game, &cursor)) {
         game->menu.cursor = cursor;
         game->menu.shatter_confirm = false;
         md_audio_play(MD_SFX_UI_MOVE);
     }
 
+    /* [ ] cycles Imprint Scar invite among owned scars (Left/Right stay menu nav). */
+    if (md_menu_scar_invite_open(game)) {
+        if (IsKeyPressed(KEY_LEFT_BRACKET)) {
+            if (md_facet_cycle_invite(&game->facets, -1)) {
+                md_facet_collection_save(&game->facets);
+                md_audio_play(MD_SFX_UI_MOVE);
+            }
+        } else if (IsKeyPressed(KEY_RIGHT_BRACKET)) {
+            if (md_facet_cycle_invite(&game->facets, +1)) {
+                md_facet_collection_save(&game->facets);
+                md_audio_play(MD_SFX_UI_MOVE);
+            }
+        }
+    }
+
     if (!md_input_menu_confirm()) {
+        return;
+    }
+
+    /* Refuse confirm on deferred primary verbs (handlers remain for later phases). */
+    if (!md_menu_entry_primary(game, (MdMenuEntry)game->menu.cursor)) {
         return;
     }
 
@@ -639,21 +728,23 @@ void md_menu_update(MdGame *game)
         md_audio_play(MD_SFX_UI_CONFIRM);
         if (!game->menu.shatter_confirm) {
             game->menu.shatter_confirm = true;
+            snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                     "Purge live echo. Scars remain.");
+            game->menu.whisper_timer = 4.5f;
             break;
         }
+        /* RF6: Purge Echo Line — wipe live echo; Imprint Scars + dogtags stay. */
         md_rival_shatter();
         game->fight.rival_awakening = 0;
         md_rival_end_facet();
         game->fight.facet_duel = false;
-        /* Facets remain as scars; Hub goes darker. */
-        if (md_facet_any_owned(&game->facets)) {
+        if (md_facet_any_owned(&game->facets) || md_riftrun_ghost_count() > 0) {
             game->profile.shatter_scar = true;
             md_profile_save(&game->profile);
-            snprintf(game->menu.whisper, sizeof(game->menu.whisper),
-                     "The live mirror breaks. Memory stays.");
-            game->menu.whisper_timer = 4.5f;
         }
-        /* Ember Legend stays — profile chronicle is untouched. */
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                 "The lattice does not forget. You only silence the live copy.");
+        game->menu.whisper_timer = 5.0f;
         game->menu.shatter_confirm = false;
         break;
     case MD_MENU_QUIT:
@@ -701,7 +792,7 @@ void md_menu_draw(const MdGame *game)
         }
 
         float pulse = 0.50f + 0.50f * (0.5f + 0.5f * sinf(t * 1.8f));
-        const char *tag = "OBSIDIAN RIFT";
+        const char *tag = "REDLINE SECTOR";
         int tw = MeasureText(tag, 18);
         DrawText(tag, (sw - tw) / 2, below, 18,
                  Fade((Color){155, 160, 165, 255}, a * 0.62f * pulse));
@@ -714,7 +805,7 @@ void md_menu_draw(const MdGame *game)
         return;
     }
 
-    /* Hub presence — ease in after boot. */
+    /* Bay 7 presence — ease in after boot. */
     float he = game->menu.hub_enter;
     if (he < 0.0f) {
         he = 0.0f;
@@ -724,7 +815,7 @@ void md_menu_draw(const MdGame *game)
     }
     float hub_a = he * he * (3.0f - 2.0f * he); /* smoothstep */
 
-    /* Shatter scar: darker hub veil (obsidian, not purple). */
+    /* Shatter scar: darker bay veil (obsidian, not purple). */
     unsigned char veil = game->profile.shatter_scar ? (unsigned char)108 : (unsigned char)72;
     veil = (unsigned char)((float)veil * (0.55f + 0.45f * hub_a));
     md_menu_draw_soft_veil(sw, sh, veil);
@@ -741,23 +832,34 @@ void md_menu_draw(const MdGame *game)
     }
     md_menu_draw_brand_split(cx, brand_y, brand_size, hub_a * brand_breath);
 
-    /* Facets owned: mercury glyph under the brand rule (not a text wall). */
+    /* Scars owned: lattice glyph under the brand rule. */
     if (md_facet_any_owned(&game->facets)) {
         md_menu_draw_memory_glyph(cx, brand_y + brand_size + 18, hub_a, t);
     }
 
-    /* Chronicle under brand */
+    /* After-action terminal header under brand */
     char chronicle[128];
     md_profile_chronicle(&game->profile, game->fight.rival_awakening, chronicle, (int)sizeof(chronicle));
     int chron_y = brand_y + brand_size + 22;
     if (md_facet_any_owned(&game->facets)) {
         chron_y += 16;
     }
+    {
+        const char *bay = "BAY 7  ·  DETACHMENT BRD-14  ·  AFTER-ACTION";
+        int bw = MeasureText(bay, 16);
+        DrawText(bay, (sw - bw) / 2, chron_y, 16, Fade(kStoneDim, 0.90f * hub_a));
+        chron_y += 20;
+        const char *sector = "REDLINE SECTOR";
+        int swt = MeasureText(sector, 14);
+        DrawText(sector, (sw - swt) / 2, chron_y, 14, Fade(kEmber, 0.55f * hub_a));
+        chron_y += 22;
+    }
     int cw = MeasureText(chronicle, 18);
     DrawText(chronicle, (sw - cw) / 2, chron_y, 18, Fade(kStone, 0.88f * hub_a));
 
-    /* Portrait Wall — owned facets as mercury masks along the left edge (no stats grid). */
-    md_menu_draw_portrait_wall(game, sw, sh, t);
+    /* Imprint Scar shelf (left) + dogtag board (right). */
+    md_menu_draw_scar_shelf(game, sw, sh, t, hub_a);
+    md_menu_draw_dogtag_board(game, sw, sh, hub_a);
 
     /* Whisper — soft mercury breath when earned */
     if (game->menu.whisper_timer > 0.0f && game->menu.whisper[0] != '\0') {
@@ -778,93 +880,95 @@ void md_menu_draw(const MdGame *game)
     }
 
     /* Soft first-run hint — one line near the menu, never blocks. */
-    if (!game->profile.tutorial_done) {
+    if (!game->profile.tutorial_done && md_riftrun_ghost_count() <= 0) {
         float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.7f));
-        const char *tip = "New to the rift?  DUEL opens a short lesson  ·  Esc in stare skips";
+        const char *tip = "Dogtag board empty.  DESCENT opens the shaft  ·  Esc aborts a sortie";
         int tip_w = MeasureText(tip, 16);
         int tip_y = chron_y + ((game->menu.whisper_timer > 0.0f) ? 56 : 30);
         DrawText(tip, (sw - tip_w) / 2, tip_y, 16, Fade(kEmber, (0.50f + 0.35f * breath) * hub_a));
+    } else if (md_riftrun_ghost_count() > 0 && !game->profile.whisper_dogtag_seen) {
+        /* Tip drawn until maybe_whisper fires; then dogtag flag clears this. */
+        float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.7f));
+        const char *tip = "First dogtag on the wall — rematch as Echo Copies from DESCENT";
+        int tip_w = MeasureText(tip, 16);
+        int tip_y = chron_y + ((game->menu.whisper_timer > 0.0f) ? 56 : 30);
+        DrawText(tip, (sw - tip_w) / 2, tip_y, 16, Fade(kMercurySoft, (0.50f + 0.35f * breath) * hub_a));
     }
 
-    /* Menu stack — bottom-anchored so rows clear the mid-frame twins. */
+    /* Purge confirm subtext — Directive 14-C */
+    if (game->menu.shatter_confirm && (MdMenuEntry)game->menu.cursor == MD_MENU_SHATTER) {
+        const char *confirm = "Confirm PURGE ECHO LINE  ·  Behavioral scars persist per Directive 14-C";
+        int conf_w = MeasureText(confirm, 14);
+        DrawText(confirm, (sw - conf_w) / 2, sh - 56, 14, Fade(kMercurySoft, 0.85f * hub_a));
+    }
+
+    /* Menu stack — Descent CTA + invite Scar + Purge + Settings/Controls/Credits/Quit. */
     static const char *labels[MD_MENU_ENTRY_COUNT] = {
-        "DUEL", "Past Self", "Face Facet", "Facet Fusion", "Trials", "Rift Run", "Practice",
-        "Settings", "Controls", "Chronicle", "Credits", "Shatter Rival", "Quit"
+        "DUEL", "Past Self", "Imprint Scar", "Facet Fusion", "Trials", "DESCENT", "Practice",
+        "Settings", "Controls", "Chronicle", "Credits", "Purge Echo Line", "Quit"
     };
 
     float cta_pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 2.4f));
-    const int row_h = 24;
-    const int duel_gap = 34;
+    const int row_h = 26;
+    const int descent_gap = 34;
+    int primary_n = md_menu_primary_count(game);
     int stack_bottom = sh - 28;
-    int stack_y = stack_bottom - (MD_MENU_ENTRY_COUNT - 1) * row_h - duel_gap;
+    int stack_y = stack_bottom - (primary_n - 1) * row_h - descent_gap;
     int chron_clear = chron_y + (!game->profile.tutorial_done ? 78 : 56);
+    if (game->menu.shatter_confirm) {
+        chron_clear += 8;
+    }
     if (stack_y < chron_clear) {
         /* Prefer compressing toward the bottom over covering twins. */
         stack_y = chron_clear;
     }
 
-    bool facet_invite = md_facet_any_owned(&game->facets) && game->facets.invite_slot >= 0 &&
-                        game->facets.invite_slot < MD_FACET_MAX &&
-                        game->facets.slots[game->facets.invite_slot].occupied;
-    bool facet_fresh = game->facets.pending_arch != (int)MD_FACET_NONE;
-
-    for (int i = 0; i < MD_MENU_ENTRY_COUNT; ++i) {
+    int draw_i = 0;
+    for (int oi = 0; oi < kBay7PrimaryOrderCount; ++oi) {
+        int i = (int)kBay7PrimaryOrder[oi];
+        if (!md_menu_entry_primary(game, (MdMenuEntry)i)) {
+            continue;
+        }
         bool sel = (i == game->menu.cursor);
-        bool disabled = (i == MD_MENU_PAST_SELF && !md_rival_has_snapshot()) ||
-                        (i == MD_MENU_FACE_FACET && !md_facet_any_owned(&game->facets)) ||
-                        (i == MD_MENU_FUSION && md_facet_owned_count(&game->facets) < 2) ||
-                        (i == MD_MENU_RIFT_RUN && !md_riftrun_unlocked(&game->profile));
-        bool primary = (i == MD_MENU_DUEL);
+        bool disabled = (i == MD_MENU_RIFT_RUN && !md_riftrun_unlocked(&game->profile));
+        bool primary = (i == MD_MENU_RIFT_RUN);
+        bool purge = (i == MD_MENU_SHATTER);
+        bool scar = (i == MD_MENU_FACE_FACET);
 
         const char *label = labels[i];
-        char buf[72];
-        if (i == MD_MENU_FACE_FACET && facet_invite) {
-            snprintf(buf, sizeof(buf), "Face %s",
-                     game->facets.slots[game->facets.invite_slot].title);
-            label = buf;
-        } else if (i == MD_MENU_SHATTER && game->menu.shatter_confirm) {
-            snprintf(buf, sizeof(buf), "Confirm Shatter");
-            label = buf;
+        char scar_label[64];
+        if (scar && md_menu_scar_invite_open(game)) {
+            MdFacetArchetype arch = game->facets.slots[game->facets.invite_slot].arch;
+            snprintf(scar_label, sizeof(scar_label), "Imprint Scar  ·  %s",
+                     md_facet_archetype_title(arch));
+            label = scar_label;
         }
-
+        if (purge && game->menu.shatter_confirm && sel) {
+            label = "Confirm Purge";
+        }
         int size = primary ? (sel ? 34 : 30) : (sel ? 22 : 18);
         int lw = MeasureText(label, size);
         int x = (sw - lw) / 2;
-        /* DUEL at stack top; secondary rows step tightly under it. */
-        int y = primary ? stack_y : (stack_y + duel_gap + (i - 1) * row_h);
+        /* DESCENT at stack top; secondary rows step tightly under it. */
+        int y = (draw_i == 0) ? stack_y : (stack_y + descent_gap + (draw_i - 1) * row_h);
 
         Color c;
         if (disabled) {
             c = Fade((Color){70, 72, 76, 160}, hub_a);
-        } else if (i == MD_MENU_FACE_FACET && facet_invite) {
-            /* Subtle ember glow on invite row only — never auto-starts a fight. */
-            float glow = facet_fresh ? (0.40f + 0.30f * cta_pulse) : (0.22f + 0.14f * cta_pulse);
-            if (sel) {
-                glow = facet_fresh ? (0.55f + 0.35f * cta_pulse) : (0.38f + 0.22f * cta_pulse);
-            }
-            DrawText(label, x - 1, y + 1, size, Fade(kEmber, glow * 0.55f * hub_a));
-            if (sel) {
-                DrawRectangle(x - 14, y + size / 2 - 1, 6, 3,
-                              Fade(kEmber, (0.55f + 0.25f * cta_pulse) * hub_a));
-            }
-            c = Fade(facet_fresh ? kEmberHot : kEmber, (0.72f + glow * 0.35f) * hub_a);
-            if (sel && md_facet_owned_count(&game->facets) > 1) {
-                const char *hint = "< >";
-                int hw = MeasureText(hint, 14);
-                DrawText(hint, x + lw + 10, y + (size - 14) / 2, 14, Fade(kStoneDim, 0.65f * hub_a));
-                (void)hw;
-            }
-        } else if (i == MD_MENU_SHATTER && game->menu.shatter_confirm) {
-            c = Fade((Color){255, 120, 95, 255}, hub_a);
         } else if (primary) {
             float glow = sel ? (0.75f + 0.25f * cta_pulse) : (0.55f + 0.20f * cta_pulse);
             c = Fade(kEmberHot, glow * hub_a);
             if (sel) {
-                /* Ember halo behind DUEL */
                 DrawText(label, x - 1, y + 1, size, Fade(kEmber, (0.35f + 0.25f * cta_pulse) * hub_a));
                 DrawRectangle(x - 18, y + size + 6, lw + 36, 2,
                               Fade(kEmber, (0.40f + 0.35f * cta_pulse) * hub_a));
             }
+        } else if (purge && sel) {
+            c = Fade((Color){255, 150, 120, 255}, 0.95f * hub_a);
+            DrawRectangle(x - 14, y + size / 2 - 1, 6, 3, Fade((Color){255, 120, 90, 255}, 0.70f * hub_a));
+        } else if (scar && sel) {
+            c = Fade(kMercurySoft, 0.95f * hub_a);
+            DrawRectangle(x - 14, y + size / 2 - 1, 6, 3, Fade(kMercury, 0.70f * hub_a));
         } else if (sel) {
             c = Fade(kStone, 0.95f * hub_a);
             DrawRectangle(x - 14, y + size / 2 - 1, 6, 3, Fade(kMercury, 0.70f * hub_a));
@@ -873,5 +977,6 @@ void md_menu_draw(const MdGame *game)
         }
 
         DrawText(label, x, y, size, c);
+        draw_i += 1;
     }
 }

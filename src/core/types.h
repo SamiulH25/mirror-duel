@@ -18,7 +18,7 @@
 
 typedef enum MdScene {
     MD_SCENE_BOOT = 0,       /* short brand splash → MENU */
-    MD_SCENE_MENU,           /* M7 Rift Hub */
+    MD_SCENE_MENU,           /* RF0 Bay 7 brief (Descent-first shell) */
     MD_SCENE_WEAPON_SELECT,
     MD_SCENE_ARENA_SELECT, /* P9 pit pick after armory */
     MD_SCENE_FIGHT,
@@ -43,18 +43,18 @@ typedef enum MdLegendStage {
 } MdLegendStage;
 
 typedef enum MdMenuEntry {
-    MD_MENU_DUEL = 0,
-    MD_MENU_PAST_SELF,
-    MD_MENU_FACE_FACET, /* P10: invite to fight owned facet */
-    MD_MENU_FUSION,     /* P12: gauntlet through owned facets */
-    MD_MENU_TRIALS,     /* P11: Rift Trials */
-    MD_MENU_RIFT_RUN,   /* Rift Run gauntlet */
-    MD_MENU_PRACTICE,
+    MD_MENU_DUEL = 0,       /* deferred gym — not Bay 7 primary */
+    MD_MENU_PAST_SELF,      /* deferred Dropped Kit — code kept */
+    MD_MENU_FACE_FACET,     /* RF6: Imprint Scar — invite-only primary */
+    MD_MENU_FUSION,         /* deferred */
+    MD_MENU_TRIALS,         /* deferred gym */
+    MD_MENU_RIFT_RUN,       /* Descent / Sortie — default verb */
+    MD_MENU_PRACTICE,       /* deferred */
     MD_MENU_SETTINGS,
     MD_MENU_CONTROLS,
-    MD_MENU_STATS,
-    MD_MENU_CREDITS, /* P13 */
-    MD_MENU_SHATTER,
+    MD_MENU_STATS,          /* deferred Chronicle */
+    MD_MENU_CREDITS,
+    MD_MENU_SHATTER,        /* RF6: Purge Echo Line — Bay 7 procedure */
     MD_MENU_QUIT,
     MD_MENU_ENTRY_COUNT
 } MdMenuEntry;
@@ -75,6 +75,7 @@ typedef enum MdMatchOverAction {
     MD_MATCH_OVER_HUB,
     MD_MATCH_OVER_FUSION_NEXT, /* P12: continue Facet Fusion gauntlet */
     MD_MATCH_OVER_RIFT_DRAFT,  /* Rift Run: open mutation draft */
+    MD_MATCH_OVER_RIFT_NEXT,   /* RF1: advance node without draft */
     MD_MATCH_OVER_RIFT_GIVE_UP,
     MD_MATCH_OVER_COUNT
 } MdMatchOverAction;
@@ -141,8 +142,17 @@ typedef enum MdVfxKind {
     MD_VFX_CLASH,
     MD_VFX_PROJECTILE_TRAIL,
     MD_VFX_FINISHER,
-    MD_VFX_AOE_RING
+    MD_VFX_AOE_RING,
+    MD_VFX_FIELD_STRIP /* RF2: Hard-Swap open-frame / arm bolt — military, not magic */
 } MdVfxKind;
+
+/* RF2 Hard-Swap timing (Descent). Commitment > spam. */
+#define MD_HARD_SWAP_OPEN_DUR 0.55f
+#define MD_HARD_SWAP_CD 1.60f
+#define MD_HARD_SWAP_CANCEL_CD 0.50f
+#define MD_HARD_SWAP_METER_COST 22.0f
+#define MD_HARD_SWAP_MOVE_MUL 0.38f
+#define MD_HARD_SWAP_VULN_MUL 1.40f /* damage taken while frame open */
 
 typedef struct MdIntent {
     Vector2 move; /* normalized desired move, length <= 1 */
@@ -152,6 +162,7 @@ typedef struct MdIntent {
     bool block;
     bool finisher;
     bool heavy_held; /* bow charge */
+    bool hard_swap;  /* RF1: Hard-Swap active hardpoint (Descent) */
 } MdIntent;
 
 typedef struct MdAttackState {
@@ -289,6 +300,25 @@ typedef struct MdFightState {
     float rr_hp_start_frac;   /* start HP as fraction of max */
     float rr_sudden_elapsed;  /* fighting time toward Ember Clock */
     float rr_rival_lip_timer; /* Lip Law accumulator for rival */
+    float rr_copy_fidelity;   /* RF4: 0..1 cold-copy / habit-rhyme readability */
+    bool rr_prime_equal;      /* RF5: Prime Draft — equal-weight mirror of run build */
+    int rr_descent_node;      /* RF7: 1..N Descent floor for arena skin (0 = none) */
+    int rr_node_challenge;    /* MdMutationId — per-node randomized challenge (0 = clean) */
+    float dogtag_flash;       /* RF5: short dogtag tell (staredown / one-frame) */
+    /* RF2 dual-arm Hard-Swap (Descent only) */
+    bool hard_swap_enabled;
+    MdWeaponId hardpoint[2]; /* L / R mounts — Split Load default */
+    int active_hardpoint;    /* 0 = L, 1 = R — aim/fire map to this arm */
+    float hard_swap_open;    /* >0 = frame open / vulnerable / field strip */
+    float hard_swap_open_max; /* duration stamp for HUD telegraph */
+    float hard_swap_cd;      /* cooldown after swap or cancel */
+    bool hard_swap_pending;  /* swap commits when open expires (cancel clears) */
+    /* RF5 Prime: rival mirrors player hardpoints + Hard-Swap */
+    MdWeaponId rival_hardpoint[2];
+    int rival_active_hardpoint;
+    float rival_hard_swap_open;
+    float rival_hard_swap_cd;
+    bool rival_hard_swap_pending;
     bool practice_mode;         /* P8: no train/profile; reset-friendly */
     bool practice_infinite_hp;  /* P8 practice: I toggles; both fighters top off */
     int practice_drill;         /* P11: MdPracticeDrill — Teach/Break verb lock */
@@ -332,11 +362,56 @@ typedef struct MdRiftLobbyState {
 } MdRiftLobbyState;
 
 /* Rift Run — full state lives on MdGame; logic in riftrun/ */
+/* RF3: full-length Descent (~9 nodes) with hangar upgrade economy. */
 #define MD_RIFTRUN_NODES 9
 #define MD_RIFTRUN_STACK_MAX 16
 #define MD_RIFTRUN_NEXT_MAX 4
 #define MD_RIFTRUN_GHOST_MAX 8
 #define MD_RIFTRUN_OFFER_COUNT 3
+
+typedef enum MdHardpointSlot {
+    MD_HP_LEFT = 0,
+    MD_HP_RIGHT = 1,
+    MD_HP_COUNT = 2
+} MdHardpointSlot;
+
+typedef enum MdFrameClass {
+    MD_FRAME_LIGHT = 0,
+    MD_FRAME_MID,
+    MD_FRAME_HEAVY,
+    MD_FRAME_CLASS_COUNT
+} MdFrameClass;
+
+/* RF3 Corps-issue systems — run-scoped bitflags (Field Strip). */
+typedef enum MdSystemFlag {
+    MD_SYS_NONE = 0,
+    MD_SYS_BOOST = 1 << 0,     /* dash CD ×0.7 (was Quickstep boon) */
+    MD_SYS_HEAT_SINK = 1 << 1, /* start meter 40% (was Kindling) */
+    MD_SYS_REFORM = 1 << 2,    /* soft heal between nodes (was Ember Mend) */
+    MD_SYS_RADAR = 1 << 3      /* peek next pit + rival arm (was Peek) */
+} MdSystemFlag;
+
+/* RF3 hangar Field Strip — Frame / Hardpoint / Systems (not Blacksite). */
+typedef enum MdHangarOfferId {
+    MD_HANGAR_NONE = 0,
+    MD_HANGAR_FRAME_LIGHT,
+    MD_HANGAR_FRAME_MID,
+    MD_HANGAR_FRAME_HEAVY,
+    MD_HANGAR_ARM_BOW,    /* bolt onto RIGHT hardpoint */
+    MD_HANGAR_ARM_GLAIVE, /* bolt onto RIGHT hardpoint */
+    MD_HANGAR_ARM_SHIELD, /* bolt onto RIGHT hardpoint */
+    MD_HANGAR_ARM_BLADES, /* bolt onto LEFT hardpoint */
+    MD_HANGAR_SYS_BOOST,
+    MD_HANGAR_SYS_HEAT,
+    MD_HANGAR_SYS_REFORM,
+    MD_HANGAR_SYS_RADAR,
+    MD_HANGAR_COUNT
+} MdHangarOfferId;
+
+typedef enum MdRiftDraftKind {
+    MD_DRAFT_MUTATION = 0, /* Bay / Blacksite mods */
+    MD_DRAFT_HANGAR = 1    /* Field Strip — Frame / Arm / Systems */
+} MdRiftDraftKind;
 
 typedef enum MdMutationId {
     MD_MUT_NONE = 0,
@@ -363,6 +438,7 @@ typedef enum MdMutationId {
     MD_MUT_B_DASH_CD,
     MD_MUT_B_METER,
     MD_MUT_B_SCOUT,
+    MD_MUT_R_OPEN_FAULT, /* void-span arenas (bridges/wells) — rare challenge */
     MD_MUT_COUNT
 } MdMutationId;
 
@@ -375,14 +451,25 @@ typedef struct MdRiftRunState {
     bool pending_armory; /* weapon select → begin */
     int ghost_face_id;
     uint32_t seed;
-    int node; /* 1..9 */
+    int node; /* 1..MD_RIFTRUN_NODES */
     int nodes_won;
     int best_nodes;
     int clears;
     MdWeaponId player_weapon;
     MdWeaponId rival_weapon;
     bool rival_weapon_set;
-    MdMutationId stack[MD_RIFTRUN_STACK_MAX];
+    /* RF3 loadout — Frame / Hardpoints / Systems / Blacksite stack */
+    MdWeaponId hardpoint[MD_HP_COUNT];
+    int active_hardpoint; /* MdHardpointSlot */
+    MdFrameClass frame;
+    int systems_mask; /* MdSystemFlag bits — run-scoped Corps issue */
+    MdRiftDraftKind draft_kind;
+    MdHangarOfferId hangar_offers[MD_RIFTRUN_OFFER_COUNT];
+    bool hangar_draft_done; /* legacy / resume; schedule uses node */
+    bool pattern_whisper_fired;
+    bool finale_whisper_fired; /* RF5 mid-Prime: "You taught it…" */
+    char contact_callsign[24];
+    MdMutationId stack[MD_RIFTRUN_STACK_MAX]; /* Blacksite mods */
     int stack_count;
     MdMutationId next_only[MD_RIFTRUN_NEXT_MAX];
     int next_only_count;
@@ -392,9 +479,9 @@ typedef struct MdRiftRunState {
     int pit_lock_id;
     int pit_history[MD_RIFTRUN_NODES];
     int pit_history_count;
-    bool boons_unlocked;
+    bool boons_unlocked; /* unlocks Systems on Field Strip (+ legacy boon pool) */
     bool steal_pending;
-    float heal_bank; /* B_HEAL remaining applications */
+    float heal_bank; /* REFORM / B_HEAL remaining applications */
 } MdRiftRunState;
 
 /* P11 progress — I/O in trial/trial.c */
@@ -436,6 +523,8 @@ typedef struct MdProfile {
     bool whisper_trials_sealed; /* P11: all five Rift Trials cleared */
     bool riftrun_cleared;       /* cleared a Rift Run once */
     bool whisper_riftrun_seen;
+    bool whisper_dogtag_seen;   /* RF8: first dogtag / Echo Copy tip */
+    bool whisper_hardswap_seen; /* RF8: Hard-Swap tip on first Descent */
     bool tutorial_done;
     bool remembers_first_crack; /* Remembers beat fired once */
     bool remembers_twin_regard;

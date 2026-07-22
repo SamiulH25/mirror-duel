@@ -5,6 +5,7 @@
 #include "fight/input.h"
 
 #include "raylib.h"
+#include "render/palette.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -244,8 +245,8 @@ void md_settings_ui_draw(const MdGame *game)
     int tw = MeasureText(title, title_sz);
     int title_x = (sw - tw) / 2;
     DrawText(title, title_x + 1, 49, title_sz, Fade(BLACK, 0.40f));
-    DrawText(title, title_x, 48, title_sz, (Color){255, 175, 90, 255});
-    DrawRectangle(title_x, 48 + title_sz + 4, tw, 2, Fade((Color){255, 160, 70, 255}, 0.45f + 0.25f * pulse));
+    DrawText(title, title_x, 48, title_sz, MD_COL_HOT_HI);
+    DrawRectangle(title_x, 48 + title_sz + 4, tw, 2, Fade(MD_COL_HOT, 0.45f + 0.25f * pulse));
 
     char lines[MD_SET_ROW_COUNT][64];
     snprintf(lines[0], 64, "Master volume    %.0f%%", s->vol_master * 100.0f);
@@ -268,9 +269,9 @@ void md_settings_ui_draw(const MdGame *game)
     const int base_y = 118;
     const int row_pitch = 26;
     const int section_gap = 28;
-    const Color ember = (Color){255, 160, 70, 230};
-    const Color merc = (Color){110, 200, 220, 220};
-    const Color stone = (Color){170, 160, 148, 220};
+    const Color ember = MD_COL_HOT;
+    const Color merc = MD_COL_COLD;
+    const Color stone = MD_COL_PAPER;
 
     md_settings_draw_section(sw, base_y - 22, "AUDIO", ember);
     md_settings_draw_section(sw, md_settings_row_y(MD_SET_ROW_SHAKE, base_y, row_pitch, section_gap) - 22,
@@ -280,7 +281,7 @@ void md_settings_ui_draw(const MdGame *game)
 
     for (int i = 0; i < MD_SET_ROW_COUNT; ++i) {
         bool sel = (i == s_cursor);
-        Color c = sel ? (Color){255, 185, 90, 255} : (Color){180, 170, 160, 220};
+        Color c = sel ? MD_COL_HOT_HI : MD_COL_PAPER;
         int y = md_settings_row_y(i, base_y, row_pitch, section_gap);
         int lx = sw / 2 - 160;
         if (sel) {

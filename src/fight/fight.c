@@ -22,13 +22,11 @@
 static const float MD_FIGHTER_RADIUS = 0.6f;
 static const float MD_FIGHTER_HP = 100.0f;
 static const float MD_MAX_SPEED = 8.0f;
-/* Inertia: was accel 48 / friction 28 (near-instant). Lower = weightier coast.
- * Twin-stick aim stays independent of velocity, so momentum plays well.
- * Rim/bridges get extra friction below so Spire doesn't become an ice rink. */
-static const float MD_ACCEL = 30.0f;
-static const float MD_FRICTION = 16.0f;
-static const float MD_FRICTION_RIM = 28.0f;      /* bite harder near lethal lip */
-static const float MD_FRICTION_OVERSPEED = 42.0f; /* dump post-dash carry fast */
+/* Snappier stop/go — less ice-rink coast than 30/16. */
+static const float MD_ACCEL = 44.0f;
+static const float MD_FRICTION = 26.0f;
+static const float MD_FRICTION_RIM = 34.0f;      /* bite harder near outer band */
+static const float MD_FRICTION_OVERSPEED = 48.0f; /* dump post-dash carry fast */
 static const float MD_RIM_FRICTION_BAND = 3.2f;
 static const float MD_DASH_SPEED = 22.0f;
 static const float MD_DASH_DURATION = 0.2f;
@@ -149,17 +147,31 @@ void md_fight_reset_round(MdFightState *fight)
     bool rr_sudden_armed = fight->rr_sudden_armed;
     bool rr_weapon_swapped = fight->rr_weapon_swapped;
     bool rr_swap_armed = fight->rr_swap_armed;
+    bool hard_swap_enabled = fight->hard_swap_enabled;
+    MdWeaponId hardpoint0 = fight->hardpoint[0];
+    MdWeaponId hardpoint1 = fight->hardpoint[1];
+    int active_hardpoint = fight->active_hardpoint;
+    float hard_swap_cd = fight->hard_swap_cd;
     float rr_shared_hp_val = fight->rr_shared_hp_val;
     float rr_shared_hp_max = fight->rr_shared_hp_max;
     float rr_dash_cd_mul = fight->rr_dash_cd_mul;
     float rr_arena_radius_mul = fight->rr_arena_radius_mul;
     float rr_meter_start = fight->rr_meter_start;
     float rr_hp_start_frac = fight->rr_hp_start_frac;
+    float rr_copy_fidelity = fight->rr_copy_fidelity;
+    bool rr_prime_equal = fight->rr_prime_equal;
+    int rr_descent_node = fight->rr_descent_node;
+    MdMutationId rr_node_challenge = (MdMutationId)fight->rr_node_challenge;
+    float dogtag_flash = fight->dogtag_flash;
     int practice_drill = fight->practice_drill;
     int rounds_to_win = fight->rounds_to_win > 0 ? fight->rounds_to_win : MD_ROUNDS_TO_WIN_DEFAULT;
     float hp_max = fight->hp_max_setting > 1.0f ? fight->hp_max_setting : MD_FIGHTER_HP;
     float time_limit = fight->round_time_limit;
     int arena_id = fight->arena_id;
+    MdWeaponId rival_hp0 = fight->rival_hardpoint[0];
+    MdWeaponId rival_hp1 = fight->rival_hardpoint[1];
+    int rival_active_hp = fight->rival_active_hardpoint;
+    float rival_hs_cd = fight->rival_hard_swap_cd;
 
     const MdArenaDef *arena = md_arena_get(md_arena_clamp_id(arena_id));
     Vector3 spawn_p = md_arena_spawn(arena, MD_FIGHTER_PLAYER);
@@ -202,6 +214,20 @@ void md_fight_reset_round(MdFightState *fight)
     fight->rr_sudden_armed = false;
     fight->rr_weapon_swapped = rr_weapon_swapped;
     fight->rr_swap_armed = rr_swap_armed && !rr_weapon_swapped;
+    fight->hard_swap_enabled = hard_swap_enabled;
+    fight->hardpoint[0] = hardpoint0;
+    fight->hardpoint[1] = hardpoint1;
+    fight->active_hardpoint = active_hardpoint;
+    fight->hard_swap_open = 0.0f;
+    fight->hard_swap_open_max = MD_HARD_SWAP_OPEN_DUR;
+    fight->hard_swap_cd = hard_swap_cd;
+    fight->hard_swap_pending = false;
+    fight->rival_hardpoint[0] = rival_hp0;
+    fight->rival_hardpoint[1] = rival_hp1;
+    fight->rival_active_hardpoint = rival_active_hp;
+    fight->rival_hard_swap_open = 0.0f;
+    fight->rival_hard_swap_cd = rival_hs_cd;
+    fight->rival_hard_swap_pending = false;
     fight->rr_shared_hp_val = rr_shared_hp_val;
     fight->rr_shared_hp_max = rr_shared_hp_max;
     fight->rr_lip_timer = 0.0f;
@@ -211,6 +237,11 @@ void md_fight_reset_round(MdFightState *fight)
     fight->rr_arena_radius_mul = rr_arena_radius_mul > 0.05f ? rr_arena_radius_mul : 1.0f;
     fight->rr_meter_start = rr_meter_start;
     fight->rr_hp_start_frac = rr_hp_start_frac > 0.05f ? rr_hp_start_frac : 1.0f;
+    fight->rr_copy_fidelity = rr_copy_fidelity;
+    fight->rr_prime_equal = rr_prime_equal;
+    fight->rr_descent_node = rr_descent_node;
+    fight->rr_node_challenge = (int)rr_node_challenge;
+    fight->dogtag_flash = dogtag_flash;
     (void)rr_sudden_armed;
     fight->practice_drill = practice_drill;
     fight->rounds_to_win = rounds_to_win;
@@ -262,6 +293,9 @@ void md_fight_reset_round(MdFightState *fight)
     }
     if (fight->rr_meter_start > 0.0f) {
         fight->fighters[MD_FIGHTER_PLAYER].finisher_meter = fight->rr_meter_start;
+        if (fight->rr_prime_equal) {
+            fight->fighters[MD_FIGHTER_RIVAL].finisher_meter = fight->rr_meter_start;
+        }
     }
 
     if (!match_over) {
@@ -408,8 +442,8 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
         f->velocity.z = dash_dir.y * dash_speed;
         f->dash_timer = MD_DASH_DURATION;
         f->dash_cooldown = MD_DASH_COOLDOWN;
-        if (fight != NULL && f->id == MD_FIGHTER_PLAYER && fight->rr_dash_cd_mul > 0.05f &&
-            fight->rr_dash_cd_mul < 0.999f) {
+        if (fight != NULL && fight->rr_dash_cd_mul > 0.05f && fight->rr_dash_cd_mul < 0.999f &&
+            (f->id == MD_FIGHTER_PLAYER || fight->rr_prime_equal)) {
             f->dash_cooldown *= fight->rr_dash_cd_mul;
         }
         f->facing_yaw = atan2f(dash_dir.y, dash_dir.x);
@@ -973,6 +1007,14 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
     /* Cinematic clock uses wall dt; returns scaled dt for combat sim. */
     float sim_dt = md_present_update(fight, dt);
 
+    /* RF5 dogtag flash tell — ages on wall clock during Prime staredown. */
+    if (fight->dogtag_flash > 0.0f) {
+        fight->dogtag_flash -= dt;
+        if (fight->dogtag_flash < 0.0f) {
+            fight->dogtag_flash = 0.0f;
+        }
+    }
+
     /* Hitstop: pause sim, only age VFX (wall clock). */
     if (fight->hitstop_timer > 0.0f) {
         fight->hitstop_timer -= dt;
@@ -1035,6 +1077,107 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
     MdIntent intents[MD_MAX_FIGHTERS];
     intents[MD_FIGHTER_PLAYER] = player_in.intent;
 
+    /* RF2/RF8 Hard-Swap: open-frame commitment (Descent + Echo Copy rematch). */
+    if (fight->hard_swap_enabled && (fight->rift_run_active || fight->ghost_rematch)) {
+        MdFighter *p = &fight->fighters[MD_FIGHTER_PLAYER];
+
+        if (fight->hard_swap_cd > 0.0f) {
+            fight->hard_swap_cd -= sim_dt;
+            if (fight->hard_swap_cd < 0.0f) {
+                fight->hard_swap_cd = 0.0f;
+            }
+        }
+
+        if (fight->hard_swap_open > 0.0f) {
+            /* Cancel: press Hard-Swap again while open — abort strip, short cool, no flip. */
+            if (player_in.intent.hard_swap && fight->hard_swap_pending) {
+                fight->hard_swap_open = 0.0f;
+                fight->hard_swap_pending = false;
+                fight->hard_swap_cd = MD_HARD_SWAP_CANCEL_CD;
+                md_audio_play(MD_SFX_UI_MOVE);
+            } else {
+                fight->hard_swap_open -= sim_dt;
+                /* Open frame: no fire / block / dash; crawl; aim still tracks for commit. */
+                intents[MD_FIGHTER_PLAYER].light = false;
+                intents[MD_FIGHTER_PLAYER].heavy = false;
+                intents[MD_FIGHTER_PLAYER].finisher = false;
+                intents[MD_FIGHTER_PLAYER].dash = false;
+                intents[MD_FIGHTER_PLAYER].block = false;
+                intents[MD_FIGHTER_PLAYER].heavy_held = false;
+                intents[MD_FIGHTER_PLAYER].move.x *= MD_HARD_SWAP_MOVE_MUL;
+                intents[MD_FIGHTER_PLAYER].move.y *= MD_HARD_SWAP_MOVE_MUL;
+                p->blocking = false;
+
+                if (fight->hard_swap_open <= 0.0f) {
+                    fight->hard_swap_open = 0.0f;
+                    if (fight->hard_swap_pending) {
+                        int next = (fight->active_hardpoint == 0) ? 1 : 0;
+                        fight->active_hardpoint = next;
+                        MdWeaponId nw = fight->hardpoint[next];
+                        fight->selected_weapon = nw;
+                        md_weapon_apply_to_fighter(p, nw);
+                        p->weapon = nw;
+                        p->finisher_meter -= MD_HARD_SWAP_METER_COST;
+                        if (p->finisher_meter < 0.0f) {
+                            p->finisher_meter = 0.0f;
+                        }
+                        fight->hard_swap_pending = false;
+                        fight->hard_swap_cd = MD_HARD_SWAP_CD;
+                        {
+                            Vector3 pos = p->position;
+                            pos.y += 0.9f;
+                            Vector3 up = {0.0f, 1.0f, 0.0f};
+                            md_combat_push_vfx(fight, MD_VFX_FIELD_STRIP, pos, up, 1.15f, true);
+                            md_combat_push_vfx(fight, MD_VFX_SPARK, pos, up, 0.85f, true);
+                        }
+                        /* RF7: Hard-Swap commit punch — brief shake, not a combat overhaul. */
+                        if (0.42f > fight->camera_shake) {
+                            fight->camera_shake = 0.42f;
+                        }
+                        md_audio_play(MD_SFX_UI_CONFIRM);
+                    }
+                }
+            }
+        } else if (player_in.intent.hard_swap && fight->hard_swap_cd <= 0.0f &&
+                   fight->hardpoint[0] != fight->hardpoint[1] &&
+                   p->attack.phase == MD_PHASE_NONE && p->hit_stun <= 0.0f) {
+            fight->hard_swap_open_max = MD_HARD_SWAP_OPEN_DUR;
+            fight->hard_swap_open = MD_HARD_SWAP_OPEN_DUR;
+            fight->hard_swap_pending = true;
+            memset(&p->attack, 0, sizeof(p->attack));
+            p->blocking = false;
+            intents[MD_FIGHTER_PLAYER].light = false;
+            intents[MD_FIGHTER_PLAYER].heavy = false;
+            intents[MD_FIGHTER_PLAYER].finisher = false;
+            intents[MD_FIGHTER_PLAYER].dash = false;
+            intents[MD_FIGHTER_PLAYER].block = false;
+            intents[MD_FIGHTER_PLAYER].heavy_held = false;
+            intents[MD_FIGHTER_PLAYER].move.x *= MD_HARD_SWAP_MOVE_MUL;
+            intents[MD_FIGHTER_PLAYER].move.y *= MD_HARD_SWAP_MOVE_MUL;
+            {
+                Vector3 pos = p->position;
+                pos.y += 0.55f;
+                Vector3 fwd = {cosf(p->facing_yaw), 0.0f, sinf(p->facing_yaw)};
+                md_combat_push_vfx(fight, MD_VFX_FIELD_STRIP, pos, fwd, 0.75f, true);
+            }
+            /* RF7: open-frame telegraph nudge. */
+            if (0.28f > fight->camera_shake) {
+                fight->camera_shake = 0.28f;
+            }
+            md_audio_play(MD_SFX_UI_MOVE);
+        }
+
+        /* Active-arm aim/fire: keep selected_weapon locked to active hardpoint. */
+        if (fight->active_hardpoint >= 0 && fight->active_hardpoint < 2) {
+            MdWeaponId aw = fight->hardpoint[fight->active_hardpoint];
+            if (p->weapon != aw && fight->hard_swap_open <= 0.0f) {
+                fight->selected_weapon = aw;
+                md_weapon_apply_to_fighter(p, aw);
+                p->weapon = aw;
+            }
+        }
+    }
+
     bool can_record = !fight->practice_mode && !fight->facet_duel && !fight->frozen_rival &&
                       !fight->trial_active;
     if (fight->rift_run_active) {
@@ -1046,9 +1189,99 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
 
     MdIntent scripted = md_rival_combat_intent(fight);
     intents[MD_FIGHTER_RIVAL] = md_rival_decide(fight, &scripted);
-    /* Live mirror / Rift Run — Past Self / facet / practice / trials never record demos. */
+
+    /* RF5 Prime: rival Hard-Swap mirrors player rules (equal weight Split Load). */
+    if (fight->rr_prime_equal && fight->hard_swap_enabled && fight->rift_run_active &&
+        !fight->ghost_rematch) {
+        MdFighter *r = &fight->fighters[MD_FIGHTER_RIVAL];
+        if (fight->rival_hard_swap_cd > 0.0f) {
+            fight->rival_hard_swap_cd -= sim_dt;
+            if (fight->rival_hard_swap_cd < 0.0f) {
+                fight->rival_hard_swap_cd = 0.0f;
+            }
+        }
+        if (fight->rival_hard_swap_open > 0.0f) {
+            if (intents[MD_FIGHTER_RIVAL].hard_swap && fight->rival_hard_swap_pending) {
+                fight->rival_hard_swap_open = 0.0f;
+                fight->rival_hard_swap_pending = false;
+                fight->rival_hard_swap_cd = MD_HARD_SWAP_CANCEL_CD;
+            } else {
+                fight->rival_hard_swap_open -= sim_dt;
+                intents[MD_FIGHTER_RIVAL].light = false;
+                intents[MD_FIGHTER_RIVAL].heavy = false;
+                intents[MD_FIGHTER_RIVAL].finisher = false;
+                intents[MD_FIGHTER_RIVAL].dash = false;
+                intents[MD_FIGHTER_RIVAL].block = false;
+                intents[MD_FIGHTER_RIVAL].heavy_held = false;
+                intents[MD_FIGHTER_RIVAL].move.x *= MD_HARD_SWAP_MOVE_MUL;
+                intents[MD_FIGHTER_RIVAL].move.y *= MD_HARD_SWAP_MOVE_MUL;
+                r->blocking = false;
+                if (fight->rival_hard_swap_open <= 0.0f) {
+                    fight->rival_hard_swap_open = 0.0f;
+                    if (fight->rival_hard_swap_pending) {
+                        int next = (fight->rival_active_hardpoint == 0) ? 1 : 0;
+                        fight->rival_active_hardpoint = next;
+                        MdWeaponId nw = fight->rival_hardpoint[next];
+                        fight->rival_weapon = nw;
+                        md_weapon_apply_to_fighter(r, nw);
+                        r->weapon = nw;
+                        r->finisher_meter -= MD_HARD_SWAP_METER_COST;
+                        if (r->finisher_meter < 0.0f) {
+                            r->finisher_meter = 0.0f;
+                        }
+                        fight->rival_hard_swap_pending = false;
+                        fight->rival_hard_swap_cd = MD_HARD_SWAP_CD;
+                        {
+                            Vector3 pos = r->position;
+                            pos.y += 0.9f;
+                            Vector3 up = {0.0f, 1.0f, 0.0f};
+                            md_combat_push_vfx(fight, MD_VFX_FIELD_STRIP, pos, up, 1.15f, false);
+                            md_combat_push_vfx(fight, MD_VFX_SPARK, pos, up, 0.85f, false);
+                        }
+                    }
+                }
+            }
+        } else if (intents[MD_FIGHTER_RIVAL].hard_swap && fight->rival_hard_swap_cd <= 0.0f &&
+                   fight->rival_hardpoint[0] != fight->rival_hardpoint[1] &&
+                   r->attack.phase == MD_PHASE_NONE && r->hit_stun <= 0.0f) {
+            fight->rival_hard_swap_open = MD_HARD_SWAP_OPEN_DUR;
+            fight->rival_hard_swap_pending = true;
+            memset(&r->attack, 0, sizeof(r->attack));
+            r->blocking = false;
+            intents[MD_FIGHTER_RIVAL].light = false;
+            intents[MD_FIGHTER_RIVAL].heavy = false;
+            intents[MD_FIGHTER_RIVAL].finisher = false;
+            intents[MD_FIGHTER_RIVAL].dash = false;
+            intents[MD_FIGHTER_RIVAL].block = false;
+            intents[MD_FIGHTER_RIVAL].heavy_held = false;
+            intents[MD_FIGHTER_RIVAL].move.x *= MD_HARD_SWAP_MOVE_MUL;
+            intents[MD_FIGHTER_RIVAL].move.y *= MD_HARD_SWAP_MOVE_MUL;
+            {
+                Vector3 pos = r->position;
+                pos.y += 0.55f;
+                Vector3 fwd = {cosf(r->facing_yaw), 0.0f, sinf(r->facing_yaw)};
+                md_combat_push_vfx(fight, MD_VFX_FIELD_STRIP, pos, fwd, 0.75f, false);
+            }
+        }
+        if (fight->rival_active_hardpoint >= 0 && fight->rival_active_hardpoint < 2) {
+            MdWeaponId aw = fight->rival_hardpoint[fight->rival_active_hardpoint];
+            if (r->weapon != aw && fight->rival_hard_swap_open <= 0.0f) {
+                fight->rival_weapon = aw;
+                md_weapon_apply_to_fighter(r, aw);
+                r->weapon = aw;
+            }
+        }
+    }
+
+    /* Live mirror / Rift Run — Past Self / facet / practice / trials never record demos.
+     * RF2: while frame is open, log sanitized intents (no phantom swings) but keep Hard-Swap. */
     if (can_record) {
-        md_rival_record_player(fight, &player_in.intent);
+        MdIntent record_in = player_in.intent;
+        if (fight->hard_swap_enabled && fight->hard_swap_open > 0.0f) {
+            record_in = intents[MD_FIGHTER_PLAYER];
+            record_in.hard_swap = player_in.intent.hard_swap;
+        }
+        md_rival_record_player(fight, &record_in);
     }
 
     md_fight_update_tutorial(fight, &player_in.intent, sim_dt);
@@ -1080,17 +1313,20 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
         }
     }
 
-    /* Rival snaps to player when committing an attack or holding a bow charge. */
+    /* Rival snaps to player when committing an attack or holding a bow charge.
+     * RF8 Descent: style copy (partial snap) — not aimbot hard-lock. */
     {
         const MdIntent *ri = &intents[MD_FIGHTER_RIVAL];
+        float rival_snap =
+            (fight->rift_run_active || fight->ghost_rematch) ? 0.68f : 1.0f;
         if (rival->attack.phase == MD_PHASE_CHARGE) {
-            md_aim_assist_on_attack(rival, player, MD_ATK_HEAVY);
+            md_aim_assist_on_attack_frac(rival, player, MD_ATK_HEAVY, rival_snap);
         } else if (ri->finisher) {
-            md_aim_assist_on_attack(rival, player, MD_ATK_FINISHER);
+            md_aim_assist_on_attack_frac(rival, player, MD_ATK_FINISHER, rival_snap);
         } else if (ri->light) {
-            md_aim_assist_on_attack(rival, player, MD_ATK_LIGHT);
+            md_aim_assist_on_attack_frac(rival, player, MD_ATK_LIGHT, rival_snap);
         } else if (ri->heavy || ri->heavy_held) {
-            md_aim_assist_on_attack(rival, player, MD_ATK_HEAVY);
+            md_aim_assist_on_attack_frac(rival, player, MD_ATK_HEAVY, rival_snap);
         }
     }
 

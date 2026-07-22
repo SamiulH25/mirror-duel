@@ -1,15 +1,32 @@
 # Mirror Duel — Ideas & Brainstorm
 
-> Living scratchpad. Not a commitment to build. Last updated: 2026-07-20.
-> Solid platform (M0–M7). This file is for *what comes next*.
+> Living scratchpad. Not a commitment to build. Last updated: 2026-07-22.
+> Solid platform (M0–M7 + Rift Run / music alpha). This file is for *what comes next*.
 >
-> **Build sequence:** ideas here are scheduled in [ROADMAP.md](ROADMAP.md) as phases **P8–P13**.
+> **Build sequence (shipped / in flight):** [ROADMAP.md](ROADMAP.md) phases **P8–P13**.
+> **Post-alpha direction (exploring):** [docs/RIFT_FRAMES.md](docs/RIFT_FRAMES.md) — mech loadout roguelike + clone pilots.
 
 ---
 
-## Active thread: Facets of the Mirror × The Rift Remembers
+## Active thread: Rift Frames (mech descent × clones of you)
+
+**Pitch:** Own the playtester “mech combat” feel inside a **low-tech military / high-tech imprint** world (**Redline Sector**). Gauntlet upgrades forge your frame; enemy contacts are drafts you don’t recognize; late floors fight like you; finale is **The Prime Draft** — equal weight.
+
+**Why now:** Alpha already has Rift Run, run-brain, mutations, ghosts, dual-stick loadout vibes. This is a framing + systems elevation, not a greenfield genre reboot.
+
+**Do not lose:** doppelganger soul, Shatter/scar ethics, “something was kept,” no ML jargon in Hub.
+
+→ Full systems notes: **[docs/RIFT_FRAMES.md](docs/RIFT_FRAMES.md)**  
+→ Lore (active): **[docs/LORE_WORLD.md](docs/LORE_WORLD.md)** — Redline Sector / Imprint Corps  
+→ Lore (archived forge pass): [docs/LORE_KILN.md](docs/LORE_KILN.md)
+
+---
+
+## Prior thread: Facets of the Mirror × The Rift Remembers
 
 **Core fantasy:** The rift doesn’t just train one rival — it *keeps versions of you*. Lore and systems are the same story told two ways: silhouettes you can fight, and atmosphere that proves the world noticed.
+
+*Still fertile — may merge into Rift Frames as scarred hardpoints / Remembers beats. See also Facets section below.*
 
 ### Linked pitch
 Every strong habit you show in a duel can crystallize into a **Facet** — a frozen snapshot of *how* you were fighting (not just weight file #N). The Hub’s chronicle and ambience react when facets exist: cracks, whispers, twin poses, glyph light. Fighting a facet is Rematch Past Self with a **personality label and diegetic reason**. Unlocking lore beats unlocks (or reveals) facets, and vice versa.

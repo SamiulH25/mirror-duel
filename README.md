@@ -1,10 +1,10 @@
-# Mirror Duel
+# Mirror Duel: Redline Sector
 
-Stylish 1v1 arena fighter (Obsidian Rift): ember you vs a mercury rival that learns your habits. C11 + raylib, hand-rolled MLP — no game engine, no PyTorch.
+Stylish 1v1 Descent fighter — ember you vs cold-copy contacts that learn your habits. C11 + raylib, hand-rolled MLP — no game engine, no PyTorch.
 
-**Version:** `1.1.1` — *Twin Rift* (`MD_VERSION_STRING` in `src/core/version.h`).
+**Version:** `1.3.0` — *Redline Sector* (`MD_VERSION_STRING` in `src/core/version.h`).
 
-See [PLAN.md](PLAN.md) for the design bible (M0–M7) and [ROADMAP.md](ROADMAP.md) for post-M7 phases (P8–P13). Ideas scratchpad: [IDEAS.md](IDEAS.md).
+Headline mode is **Descent** (Bay 7 brief → 9-node shaft → Prime Draft). See [docs/RIFT_FRAMES.md](docs/RIFT_FRAMES.md) and [docs/RF_PHASES.md](docs/RF_PHASES.md). Legacy design bible: [PLAN.md](PLAN.md). Ideas scratchpad: [IDEAS.md](IDEAS.md).
 
 ## Requirements (Linux)
 

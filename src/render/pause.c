@@ -7,6 +7,7 @@
 #include "rival/rival.h"
 
 #include "raylib.h"
+#include "render/palette.h"
 
 #include <math.h>
 #include <string.h>
@@ -16,8 +17,8 @@ static const Color kCurtain = {4, 5, 8, 175};
 static const Color kBand = {10, 11, 14, 235};
 static const Color kTitle = {235, 225, 210, 255};
 static const Color kMuted = {160, 150, 140, 220};
-static const Color kEmber = {255, 120, 48, 255};
-static const Color kEmberHot = {255, 185, 90, 255};
+static const Color kEmber = MD_COL_HOT;
+static const Color kEmberHot = MD_COL_HOT_HI;
 
 void md_pause_open(MdGame *game)
 {
@@ -109,9 +110,9 @@ void md_pause_draw(const MdGame *game)
     DrawText(title, (sw - tw) / 2 + 1, sh / 2 - 96 + 1, 36, Fade(BLACK, 0.45f));
     DrawText(title, (sw - tw) / 2, sh / 2 - 96, 36, kTitle);
 
-    const char *labels[MD_PAUSE_ENTRY_COUNT] = {"RESUME", "MOVES", "RIFT HUB", "QUIT"};
+    const char *labels[MD_PAUSE_ENTRY_COUNT] = {"RESUME", "MOVES", "BAY 7", "QUIT"};
     if (game->riftrun.active && !game->riftrun.ghost_rematch) {
-        labels[MD_PAUSE_HUB] = "GIVE UP RUN";
+        labels[MD_PAUSE_HUB] = "ABORT SORTIE";
     }
     for (int i = 0; i < MD_PAUSE_ENTRY_COUNT; ++i) {
         bool sel = (i == game->pause.cursor);

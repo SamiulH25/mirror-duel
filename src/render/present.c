@@ -85,10 +85,17 @@ void md_present_begin_ko(MdFightState *fight, int focus_fighter)
     p->phase = MD_PRESENT_KO_SLOWMO;
     p->timer = MD_PRESENT_KO_DUR;
     p->time_scale = MD_PRESENT_KO_SCALE;
-    p->cam_zoom = MD_PRESENT_KO_ZOOM;
+    /* RF7: Descent KO leans in slightly harder for trailer-readable ceremony. */
+    p->cam_zoom = fight->rift_run_active ? (MD_PRESENT_KO_ZOOM + 0.10f) : MD_PRESENT_KO_ZOOM;
+    if (p->cam_zoom > 0.92f) {
+        p->cam_zoom = 0.92f;
+    }
     p->focus_fighter = focus_fighter;
     p->skip_requested = false;
     fight->round_end_timer = 0.0f;
+    if (fight->rift_run_active && 0.55f > fight->camera_shake) {
+        fight->camera_shake = 0.55f;
+    }
 }
 
 void md_present_begin_ringout(MdFightState *fight, int fallen_fighter)

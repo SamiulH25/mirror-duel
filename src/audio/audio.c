@@ -28,35 +28,36 @@ static float s_music_fade;      /* 0..1 volume scale during crossfade */
 static int s_music_fade_dir;    /* -1 out, 0 hold, +1 in */
 static char s_music_path[512];
 
+/* File IDs unchanged — feeling rename only (see docs/RF_PHASES.md S5). */
 static const char *md_music_filename(MdMusicId id)
 {
     switch (id) {
     case MD_MUSIC_BOOT:
-        return "boot.ogg";
+        return "boot.ogg"; /* Corps seal / cold boot */
     case MD_MUSIC_HUB:
-        return "hub.ogg";
+        return "hub.ogg"; /* Bay 7 muddy hangar */
     case MD_MUSIC_ARMORY:
-        return "armory.ogg";
+        return "armory.ogg"; /* hardpoint issue bay */
     case MD_MUSIC_TRIALS:
-        return "trials.ogg";
+        return "trials.ogg"; /* deferred gym */
     case MD_MUSIC_RIFT_LOBBY:
-        return "rift_lobby.ogg";
+        return "rift_lobby.ogg"; /* Descent brief / sortie lobby */
     case MD_MUSIC_RIFT_DRAFT:
-        return "rift_draft.ogg";
+        return "rift_draft.ogg"; /* Field-Strip / Bay draft */
     case MD_MUSIC_FIGHT:
-        return "fight.ogg";
+        return "fight.ogg"; /* deferred Hub duel */
     case MD_MUSIC_FIGHT_FACET:
-        return "fight_facet.ogg";
+        return "fight_facet.ogg"; /* deferred scar invite */
     case MD_MUSIC_FIGHT_PRACTICE:
-        return "fight_practice.ogg";
+        return "fight_practice.ogg"; /* deferred practice */
     case MD_MUSIC_FIGHT_PAST:
-        return "fight_past.ogg";
+        return "fight_past.ogg"; /* deferred Dropped Kit */
     case MD_MUSIC_RIFT_FIGHT:
-        return "rift_fight.ogg";
+        return "rift_fight.ogg"; /* Descent floors surplus→lab */
     case MD_MUSIC_RESULTS:
-        return "results.ogg";
+        return "results.ogg"; /* after-action terminal */
     case MD_MUSIC_PAUSE:
-        return "pause.ogg";
+        return "pause.ogg"; /* Abort Sortie overlay */
     default:
         return NULL;
     }
@@ -386,6 +387,27 @@ static Sound md_gen_crystallize(void)
     return md_sound_from_wave(&w);
 }
 
+/* RF7: short Corps radio chirp — static burst + mid beep (not a music bed). */
+static Sound md_gen_radio(void)
+{
+    Wave w = md_wave_alloc(0.28f);
+    short *buf = (short *)w.data;
+    unsigned int rng = 0xB14D10u;
+    for (unsigned int i = 0; i < w.frameCount; ++i) {
+        float t = (float)i / (float)MD_AUDIO_SR;
+        float env = md_env_exp(t, 0.28f, 0.008f);
+        float static_burst = md_noise(&rng) * expf(-t * 18.0f);
+        float carrier = sinf(2.0f * MD_PI * 780.0f * t) * expf(-t * 9.0f);
+        float chirp = (t < 0.04f || t > 0.12f)
+                          ? 0.0f
+                          : sinf(2.0f * MD_PI * (520.0f + (t - 0.04f) * 1800.0f) * t) *
+                                expf(-(t - 0.04f) * 14.0f);
+        float click = (t < 0.012f) ? (1.0f - t / 0.012f) * 0.55f : 0.0f;
+        buf[i] = md_to_s16(env * (0.22f * static_burst + 0.16f * carrier + 0.20f * chirp + 0.12f * click));
+    }
+    return md_sound_from_wave(&w);
+}
+
 static void md_music_unload(void)
 {
     if (!s_music_loaded) {
@@ -484,6 +506,7 @@ void md_audio_init(void)
     s_sfx[MD_SFX_VICTORY] = md_gen_victory();
     s_sfx[MD_SFX_SPLASH] = md_gen_splash();
     s_sfx[MD_SFX_CRYSTALLIZE] = md_gen_crystallize();
+    s_sfx[MD_SFX_RADIO] = md_gen_radio();
 
     s_muted = false;
     s_music_fade = 0.0f;

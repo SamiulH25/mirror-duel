@@ -2,11 +2,13 @@
 
 > Phased roadmap from the ideas board ([IDEAS.md](IDEAS.md)).  
 > Platform complete through **M7** (Hub, Legend/Awakening, Past Self, arenas = Classic only).  
-> Last updated: 2026-07-20.
+> Last updated: 2026-07-22.
 
 **Priority order (unchanged):** Fun / juice → Spectacle → Weapon & arena expression → Rival learning → Code elegance.
 
 **North star for this roadmap:** The game feels *content-rich* and *finished* — a living rift you return to — without becoming an RPG or online service.
+
+**Post-alpha exploration (not scheduled into P8–P13 yet):** [docs/RIFT_FRAMES.md](docs/RIFT_FRAMES.md) — mech loadout roguelike, clone pilots, equal-weight finale. Capture decisions there as we go; promote into a P14+ phase when we commit to build.
 
 ---
 

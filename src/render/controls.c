@@ -4,6 +4,7 @@
 #include "fight/input.h"
 
 #include "raylib.h"
+#include "render/palette.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -14,9 +15,9 @@ static const Color kPanelEdge = {48, 44, 40, 255};
 static const Color kTitle = {235, 225, 210, 255};
 static const Color kMuted = {160, 150, 140, 220};
 static const Color kHint = {200, 190, 175, 230};
-static const Color kEmber = {255, 120, 48, 255};
-static const Color kEmberHot = {255, 185, 90, 255};
-static const Color kMercury = {90, 200, 220, 230};
+static const Color kEmber = MD_COL_HOT;
+static const Color kEmberHot = MD_COL_HOT_HI;
+static const Color kMercury = MD_COL_COLD;
 static const Color kRowBg = {22, 20, 24, 245};
 static const Color kRowIdle = {55, 50, 46, 220};
 

@@ -603,6 +603,7 @@ void md_rival_shutdown(void)
 
 void md_rival_shatter(void)
 {
+    /* RF6 Purge Echo Line: wipe live echo + snapshot; run-brain / scars / ghosts stay. */
     /* End run mode first so live shatter never wipes the isolated run_net. */
     if (g_rival.run_active) {
         md_rival_end_run();
@@ -716,9 +717,13 @@ MdIntent md_rival_decide(const MdFightState *fight, const MdIntent *scripted)
     /* Near the rim or still very inexperienced: stay on scripted locomotion. */
     float use_net_p = g_rival.trust;
     if (g_rival.run_active) {
+        /* RF4: run-brain only — never blend live/snapshot weights during Descent. */
         use_net_p += g_rival.run_trust_bonus;
-        if (use_net_p > 0.85f) {
-            use_net_p = 0.85f;
+        if (g_rival.run_learn_mul <= 0) {
+            use_net_p *= 0.45f; /* Act I damp / Silence — scripted floor wins */
+        }
+        if (use_net_p > 0.72f) {
+            use_net_p = 0.72f; /* RF8: style copy ceiling — not aimbot */
         }
     }
     if (near_edge) {
@@ -820,8 +825,16 @@ void md_rival_record_player(const MdFightState *fight, const MdIntent *player_in
         }
     }
 
+    bool opp_pressuring =
+        (opp->attack.phase == MD_PHASE_STARTUP || opp->attack.phase == MD_PHASE_ACTIVE) &&
+        dist <= heavy_r + 1.5f;
+
     unsigned char weight = 1;
-    if (btn == MD_BTN_LIGHT || btn == MD_BTN_HEAVY || btn == MD_BTN_FINISHER) {
+    if (btn == MD_BTN_HARD_SWAP) {
+        /* Panic swaps (low HP / under pressure) weigh heavier for imprint. */
+        float hp_frac = self->hp / (self->hp_max > 1.0f ? self->hp_max : 100.0f);
+        weight = (hp_frac < 0.35f || opp_pressuring) ? 5 : 3;
+    } else if (btn == MD_BTN_LIGHT || btn == MD_BTN_HEAVY || btn == MD_BTN_FINISHER) {
         weight = (dist <= heavy_r + 0.25f) ? 4 : 1;
     } else if (btn == MD_BTN_BLOCK &&
                (opp->attack.phase == MD_PHASE_STARTUP || opp->attack.phase == MD_PHASE_ACTIVE)) {
@@ -900,6 +913,7 @@ void md_rival_on_match_end(void)
 
 void md_rival_begin_run(uint32_t seed)
 {
+    /* Isolated Descent brain — fresh weights; never shares live/snapshot/facet. */
     md_mlp_init_random(&g_rival.run_net, seed);
     memset(g_rival.run_buffer, 0, sizeof(g_rival.run_buffer));
     g_rival.run_buffer_count = 0;

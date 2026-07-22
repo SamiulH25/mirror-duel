@@ -14,7 +14,8 @@ enum {
     MD_BTN_HEAVY = 2,
     MD_BTN_DASH = 3,
     MD_BTN_BLOCK = 4,
-    MD_BTN_FINISHER = 5
+    MD_BTN_FINISHER = 5,
+    MD_BTN_HARD_SWAP = 6 /* RF2: panic / commitment Hard-Swap timing */
 };
 
 void md_obs_build(const MdFightState *fight, const MdFighter *self, const MdFighter *opp,

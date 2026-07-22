@@ -3,6 +3,7 @@
 #include "core/mastery.h"
 #include "facet/facet.h"
 #include "rival/rival.h"
+#include "riftrun/riftrun.h"
 #include "trial/trial.h"
 
 #include <stdio.h>
@@ -48,6 +49,8 @@ bool md_profile_load(MdProfile *p)
         fscanf(f, "whisper_trials %u\n", &wt);
         unsigned rr_clear = 0, rr_whisper = 0;
         fscanf(f, "riftrun_cleared %u\nwhisper_riftrun %u\n", &rr_clear, &rr_whisper);
+        unsigned dog = 0, hswap = 0;
+        fscanf(f, "whisper_dogtag %u\nwhisper_hardswap %u\n", &dog, &hswap);
         p->remembers_first_crack = fc != 0;
         p->remembers_twin_regard = tr != 0;
         p->shatter_scar = ss != 0;
@@ -55,6 +58,8 @@ bool md_profile_load(MdProfile *p)
         p->whisper_trials_sealed = wt != 0;
         p->riftrun_cleared = rr_clear != 0;
         p->whisper_riftrun_seen = rr_whisper != 0;
+        p->whisper_dogtag_seen = dog != 0;
+        p->whisper_hardswap_seen = hswap != 0;
     }
     fclose(f);
     if (n < 3) {
@@ -93,7 +98,8 @@ bool md_profile_save(const MdProfile *p)
             "remembers_crack %u\nremembers_regard %u\nshatter_scar %u\n"
             "apex_nicks %u\n"
             "whisper_trials %u\n"
-            "riftrun_cleared %u\nwhisper_riftrun %u\n",
+            "riftrun_cleared %u\nwhisper_riftrun %u\n"
+            "whisper_dogtag %u\nwhisper_hardswap %u\n",
             p->matches_played, p->matches_won, p->matches_lost,
             p->apex_beaten ? 1u : 0u, p->whisper_inferno_seen ? 1u : 0u,
             p->whisper_apex_seen ? 1u : 0u, p->last_weapon,
@@ -102,7 +108,8 @@ bool md_profile_save(const MdProfile *p)
             p->remembers_first_crack ? 1u : 0u, p->remembers_twin_regard ? 1u : 0u,
             p->shatter_scar ? 1u : 0u, p->apex_nicks,
             p->whisper_trials_sealed ? 1u : 0u,
-            p->riftrun_cleared ? 1u : 0u, p->whisper_riftrun_seen ? 1u : 0u);
+            p->riftrun_cleared ? 1u : 0u, p->whisper_riftrun_seen ? 1u : 0u,
+            p->whisper_dogtag_seen ? 1u : 0u, p->whisper_hardswap_seen ? 1u : 0u);
     fclose(f);
     return true;
 }
@@ -266,6 +273,15 @@ void md_profile_maybe_whisper(MdGame *game)
         snprintf(game->menu.whisper, sizeof(game->menu.whisper),
                  "Five seals. The rift keeps the quiet.");
         game->menu.whisper_timer = 5.5f;
+        md_profile_save(&game->profile);
+        return;
+    }
+    /* RF8 — first dogtag filed → Echo Copy tip on Bay 7. */
+    if (md_riftrun_ghost_count() > 0 && !game->profile.whisper_dogtag_seen) {
+        game->profile.whisper_dogtag_seen = true;
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                 "First dogtag filed. Echo Copies wait on the wall.");
+        game->menu.whisper_timer = 5.0f;
         md_profile_save(&game->profile);
     }
 }

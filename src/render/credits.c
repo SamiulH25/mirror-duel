@@ -6,15 +6,15 @@
 #include "render/menu.h"
 
 #include "raylib.h"
+#include "render/palette.h"
 
 #include <math.h>
 #include <stdio.h>
 
 /* Match Hub palette — Obsidian Rift */
-static const Color kEmberHot = {255, 190, 90, 255};
-static const Color kEmber = {255, 130, 55, 255};
-static const Color kMercury = {80, 210, 230, 255};
-static const Color kMercurySoft = {140, 220, 235, 255};
+static const Color kEmberHot = MD_COL_HOT_HI;
+static const Color kEmber = MD_COL_HOT;
+static const Color kMercurySoft = MD_COL_COLD_HI;
 static const Color kStone = {170, 165, 158, 255};
 static const Color kStoneDim = {110, 108, 104, 255};
 
@@ -30,21 +30,16 @@ static void md_credits_draw_brand_split(int cx, int y, int size, float alpha)
     int total = lw + rw;
     int x = cx - total / 2;
 
-    Color ember = Fade(kEmberHot, alpha);
-    Color merc = Fade(kMercurySoft, alpha);
-    Color glow_e = Fade(kEmber, alpha * 0.40f);
-    Color glow_m = Fade(kMercury, alpha * 0.35f);
-
-    DrawText(left, x - 2, y + 2, size, glow_e);
-    DrawText(right, x + lw + 2, y + 2, size, glow_m);
-    DrawText(left, x, y, size, ember);
-    DrawText(right, x + lw, y, size, merc);
+    DrawText(left, x + 2, y + 2, size, Fade(BLACK, alpha * 0.45f));
+    DrawText(right, x + lw + 2, y + 2, size, Fade(BLACK, alpha * 0.45f));
+    DrawText(left, x, y, size, Fade(kEmberHot, alpha));
+    DrawText(right, x + lw, y, size, Fade(kMercurySoft, alpha));
 
     int rule_y = y + size + 10;
     int rule_w = total + 24;
     int rule_x = cx - rule_w / 2;
-    DrawRectangle(rule_x, rule_y, rule_w / 2, 2, Fade(kEmber, alpha * 0.55f));
-    DrawRectangle(rule_x + rule_w / 2, rule_y, rule_w / 2, 2, Fade(kMercury, alpha * 0.50f));
+    DrawRectangle(rule_x, rule_y, rule_w, 2, Fade(MD_COL_PAPER, alpha * 0.50f));
+    DrawRectangle(rule_x, rule_y, rule_w / 3, 2, Fade(kEmber, alpha * 0.65f));
 }
 
 void md_credits_open(MdGame *game)

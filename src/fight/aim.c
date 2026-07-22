@@ -103,7 +103,8 @@ void md_aim_update_facing(MdFighter *player, const MdFightState *fight, const Md
     }
 }
 
-void md_aim_assist_on_attack(MdFighter *attacker, const MdFighter *defender, MdAttackKind kind)
+void md_aim_assist_on_attack_frac(MdFighter *attacker, const MdFighter *defender, MdAttackKind kind,
+                                  float rival_snap01)
 {
     if (attacker == NULL || defender == NULL || kind == MD_ATK_NONE) {
         return;
@@ -117,9 +118,21 @@ void md_aim_assist_on_attack(MdFighter *attacker, const MdFighter *defender, MdA
 
     float target_yaw = md_yaw_to_target(attacker, defender);
 
-    /* Rival: full snap so glaive/bow commits aren't aimed at empty air from kiting. */
+    /* Rival: Hub = full snap; Descent = partial (style copy, not aimbot). */
     if (attacker->id != MD_FIGHTER_PLAYER) {
-        attacker->facing_yaw = target_yaw;
+        float snap = rival_snap01;
+        if (snap < 0.0f) {
+            snap = 0.0f;
+        }
+        if (snap > 1.0f) {
+            snap = 1.0f;
+        }
+        if (snap >= 0.999f) {
+            attacker->facing_yaw = target_yaw;
+        } else {
+            float delta = md_angle_diff(attacker->facing_yaw, target_yaw) * snap;
+            attacker->facing_yaw += delta;
+        }
         return;
     }
 
@@ -138,6 +151,11 @@ void md_aim_assist_on_attack(MdFighter *attacker, const MdFighter *defender, MdA
         float delta = md_angle_diff(attacker->facing_yaw, target_yaw) * pull;
         attacker->facing_yaw += delta;
     }
+}
+
+void md_aim_assist_on_attack(MdFighter *attacker, const MdFighter *defender, MdAttackKind kind)
+{
+    md_aim_assist_on_attack_frac(attacker, defender, kind, 1.0f);
 }
 
 float md_aim_melee_forgiveness_radius(const MdFighter *attacker, const MdFighter *defender)

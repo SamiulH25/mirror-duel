@@ -3,6 +3,7 @@
 #include "render/controls.h"
 #include "render/credits.h"
 #include "render/menu.h"
+#include "render/palette.h"
 #include "render/pause.h"
 #include "render/settings_ui.h"
 #include "render/stats.h"
@@ -52,7 +53,7 @@ static const char *md_hud_weapon_name(MdWeaponId id)
 #define MD_CAM_POS_Z 20.0f
 #define MD_CAM_FOVY 42.0f
 
-static const Color kClear = {6, 7, 10, 255};
+static const Color kClear = {12, 11, 9, 255}; /* dusty bay black, not rift void */
 
 /* Diegetic facet label — "The Rush" → "THE RUSH". */
 static void md_render_facet_title_upper(MdFacetArchetype arch, char *out, int out_n)
@@ -69,7 +70,7 @@ static void md_render_facet_title_upper(MdFacetArchetype arch, char *out, int ou
     out[i] = '\0';
 }
 
-/* Tiny mercury diamond — Hub / Match Over memory glyph. */
+/* Tiny Corps stencil diamond — Hub / Match Over memory glyph (no cyan). */
 static void md_render_draw_mercury_glyph_2d(int cx, int cy, float scale, float alpha)
 {
     if (alpha <= 0.02f || scale <= 0.01f) {
@@ -80,8 +81,8 @@ static void md_render_draw_mercury_glyph_2d(int cx, int cy, float scale, float a
     Vector2 right = {(float)cx + 5.0f * s, (float)cy};
     Vector2 bot = {(float)cx, (float)cy + 7.0f * s};
     Vector2 left = {(float)cx - 5.0f * s, (float)cy};
-    Color merc = Fade((Color){110, 210, 230, 255}, alpha);
-    Color soft = Fade((Color){70, 150, 170, 255}, alpha * 0.55f);
+    Color merc = Fade(MD_COL_COLD_HI, alpha);
+    Color soft = Fade(MD_COL_COLD, alpha * 0.55f);
     DrawLineEx(top, right, 1.5f * s, merc);
     DrawLineEx(right, bot, 1.5f * s, merc);
     DrawLineEx(bot, left, 1.5f * s, merc);
@@ -108,7 +109,7 @@ static void md_render_draw_weapon(const MdFighter *f, float cx, float cz, float 
                            hilt.z + fz * radius * 2.0f};
             DrawCylinderEx(hilt, tip, radius * 0.12f, 0.02f, 6, rim);
             DrawLine3D(hilt, tip, accent);
-            DrawSphere(hilt, radius * 0.14f, accent);
+            DrawCube(hilt, radius * 0.22f, radius * 0.22f, radius * 0.22f, accent);
         }
         break;
     }
@@ -123,7 +124,7 @@ static void md_render_draw_weapon(const MdFighter *f, float cx, float cz, float 
                            tip.z - fz * radius * 0.35f - sz * radius * 0.45f};
         DrawCylinderEx(blade_a, tip, radius * 0.06f, 0.01f, 5, accent);
         DrawCylinderEx(blade_b, tip, radius * 0.06f, 0.01f, 5, accent);
-        DrawSphere(tip, radius * 0.16f, accent);
+        DrawCube(tip, radius * 0.22f, radius * 0.18f, radius * 0.28f, accent);
         break;
     }
     case MD_WEAPON_CINDER_BOW: {
@@ -137,15 +138,16 @@ static void md_render_draw_weapon(const MdFighter *f, float cx, float cz, float 
         DrawCylinderEx(bot, mid_limb, radius * 0.07f, radius * 0.09f, 5, rim);
         DrawCylinderEx(mid_limb, top, radius * 0.09f, radius * 0.07f, 5, rim);
         DrawLine3D(top, bot, Fade(accent, 0.85f)); /* string */
-        DrawSphere(mid_limb, radius * 0.12f, accent);
+        DrawCube(mid_limb, radius * 0.18f, radius * 0.18f, radius * 0.18f, accent);
         break;
     }
     case MD_WEAPON_MERCURY_SHIELD: {
-        /* Round shield disc + short stabbing tip. */
+        /* Boxy riot plate + short stabbing tip (not energy disc). */
         Vector3 disc = {cx + fx * radius * 1.35f, mid_y + radius * 0.1f, cz + fz * radius * 1.35f};
-        DrawSphere(disc, radius * 0.72f, Fade(rim, 0.55f));
-        DrawCircle3D(disc, radius * 1.15f, (Vector3){-fz, 0.0f, fx}, 90.0f, Fade(accent, 0.90f));
-        DrawCircle3D(disc, radius * 0.70f, (Vector3){-fz, 0.0f, fx}, 90.0f, Fade(rim, 0.70f));
+        DrawCube(disc, radius * 0.22f, radius * 1.35f, radius * 1.15f, Fade(MD_COL_STEEL, 0.75f));
+        DrawCubeWires(disc, radius * 0.22f, radius * 1.35f, radius * 1.15f, Fade(accent, 0.90f));
+        DrawCube((Vector3){disc.x + fx * radius * 0.08f, disc.y, disc.z + fz * radius * 0.08f},
+                 radius * 0.10f, radius * 0.95f, radius * 0.80f, Fade(rim, 0.55f));
         Vector3 tip = {disc.x + fx * radius * 1.1f, disc.y, disc.z + fz * radius * 1.1f};
         DrawCylinderEx(disc, tip, radius * 0.10f, 0.02f, 5, accent);
         break;
@@ -185,11 +187,11 @@ void md_render_arena(const MdFightState *fight)
 
 void md_render_fighter(const MdFighter *f, int awakening_stage)
 {
-    md_render_fighter_ex(f, awakening_stage, 0.0f, false);
+    md_render_fighter_ex(f, awakening_stage, 0.0f, false, 0.0f);
 }
 
 void md_render_fighter_ex(const MdFighter *f, int awakening_stage, float plating_pulse,
-                          bool reduce_flash)
+                          bool reduce_flash, float cold_copy)
 {
     if (f == NULL) {
         return;
@@ -214,44 +216,60 @@ void md_render_fighter_ex(const MdFighter *f, int awakening_stage, float plating
     if (plating_pulse > 1.0f) {
         plating_pulse = 1.0f;
     }
+    if (cold_copy < 0.0f) {
+        cold_copy = 0.0f;
+    }
+    if (cold_copy > 1.0f) {
+        cold_copy = 1.0f;
+    }
 
-    /* Team materials: ember (warm Legend) vs mercury (cold Awakening). */
+    /* Team materials: hot-trace (dirty amber) vs cold-copy (gray-green steel). */
     Color body;
     Color rim;
     Color accent;
     if (f->ember_team) {
-        /* SPARK soft → INFERNO full heat — stage scales body/rim like mercury. */
-        body = (Color){(unsigned char)(58 + stage * 10), (unsigned char)(30 + stage * 6),
-                       (unsigned char)(22 + stage * 3), 255};
-        rim = (Color){(unsigned char)(230 + stage * 8), (unsigned char)(100 + stage * 20),
-                      (unsigned char)(40 + stage * 10), 255};
-        accent = (Color){255, (unsigned char)(155 + stage * 22), (unsigned char)(70 + stage * 18),
-                         255};
+        body = (Color){(unsigned char)(48 + stage * 6), (unsigned char)(40 + stage * 4),
+                       (unsigned char)(28 + stage * 2), 255};
+        rim = MD_COL_HOT;
+        accent = MD_COL_HOT_HI;
         if (plating_pulse > 0.01f) {
-            rim = (Color){(unsigned char)((float)rim.r + (255.0f - (float)rim.r) * plating_pulse * 0.45f),
-                          (unsigned char)((float)rim.g + (255.0f - (float)rim.g) * plating_pulse * 0.40f),
-                          (unsigned char)((float)rim.b + (255.0f - (float)rim.b) * plating_pulse * 0.30f),
-                          255};
-            accent = (Color){(unsigned char)((float)accent.r + (255.0f - (float)accent.r) * plating_pulse * 0.5f),
-                             (unsigned char)((float)accent.g + (255.0f - (float)accent.g) * plating_pulse * 0.45f),
-                             (unsigned char)((float)accent.b + (255.0f - (float)accent.b) * plating_pulse * 0.35f),
-                             255};
+            rim = (Color){(unsigned char)((float)rim.r + (40.0f) * plating_pulse),
+                          (unsigned char)((float)rim.g + (30.0f) * plating_pulse),
+                          (unsigned char)((float)rim.b + (10.0f) * plating_pulse), 255};
         }
     } else {
-        body = (Color){(unsigned char)(18 + stage * 6), (unsigned char)(28 + stage * 8),
-                       (unsigned char)(36 + stage * 10), 255};
-        rim = (Color){(unsigned char)(70 + stage * 20), (unsigned char)(180 + stage * 15),
-                      (unsigned char)(200 + stage * 12), 255};
-        accent = (Color){(unsigned char)(140 + stage * 20), (unsigned char)(210 + stage * 10),
-                         (unsigned char)(220 + stage * 8), 255};
-        if (plating_pulse > 0.01f) {
-            rim = (Color){(unsigned char)((float)rim.r + (255.0f - (float)rim.r) * plating_pulse * 0.45f),
-                          (unsigned char)((float)rim.g + (255.0f - (float)rim.g) * plating_pulse * 0.35f),
-                          (unsigned char)((float)rim.b + (255.0f - (float)rim.b) * plating_pulse * 0.25f), 255};
-            accent = (Color){(unsigned char)((float)accent.r + (255.0f - (float)accent.r) * plating_pulse * 0.5f),
-                             (unsigned char)((float)accent.g + (255.0f - (float)accent.g) * plating_pulse * 0.4f),
-                             (unsigned char)((float)accent.b + (255.0f - (float)accent.b) * plating_pulse * 0.3f),
-                             255};
+        body = (Color){(unsigned char)(36 + stage * 4), (unsigned char)(42 + stage * 5),
+                       (unsigned char)(40 + stage * 4), 255};
+        rim = MD_COL_COLD;
+        accent = MD_COL_COLD_HI;
+        if (cold_copy > 0.02f) {
+            Color poly_body = MD_COL_STEEL;
+            Color poly_rim = MD_COL_COLD_HI;
+            float cc = cold_copy;
+            body = (Color){(unsigned char)((float)body.r * (1.0f - cc * 0.55f) + (float)poly_body.r * cc * 0.55f),
+                           (unsigned char)((float)body.g * (1.0f - cc * 0.55f) + (float)poly_body.g * cc * 0.55f),
+                           (unsigned char)((float)body.b * (1.0f - cc * 0.55f) + (float)poly_body.b * cc * 0.55f),
+                           255};
+            rim = (Color){(unsigned char)((float)rim.r * (1.0f - cc) + (float)poly_rim.r * cc),
+                          (unsigned char)((float)rim.g * (1.0f - cc) + (float)poly_rim.g * cc),
+                          (unsigned char)((float)rim.b * (1.0f - cc) + (float)poly_rim.b * cc), 255};
+            float pulse_floor = 0.12f + cc * 0.20f;
+            plating_pulse = plating_pulse > pulse_floor ? plating_pulse : pulse_floor;
+
+            if (cc > 0.55f) {
+                float drift = (cc - 0.55f) / 0.45f;
+                if (drift > 1.0f) {
+                    drift = 1.0f;
+                }
+                Color ember_rim = MD_COL_HOT;
+                rim = (Color){(unsigned char)((float)rim.r * (1.0f - drift * 0.35f) +
+                                              (float)ember_rim.r * drift * 0.35f),
+                              (unsigned char)((float)rim.g * (1.0f - drift * 0.35f) +
+                                              (float)ember_rim.g * drift * 0.35f),
+                              (unsigned char)((float)rim.b * (1.0f - drift * 0.35f) +
+                                              (float)ember_rim.b * drift * 0.35f),
+                              255};
+            }
         }
     }
 
@@ -276,39 +294,6 @@ void md_render_fighter_ex(const MdFighter *f, int awakening_stage, float plating
         accent = reduce_flash ? (Color){240, 230, 210, 255} : WHITE;
     }
 
-    Vector3 foot = {cx, base_y + radius * 0.15f, cz};
-    Vector3 head = {cx, base_y + height, cz};
-
-    /* Dash afterimage trail — faded ghost capsules along recent velocity. */
-    if (f->dash_timer > 0.0f) {
-        float spd = sqrtf(f->velocity.x * f->velocity.x + f->velocity.z * f->velocity.z);
-        if (spd > 0.5f) {
-            float inv = 1.0f / spd;
-            float bx = -f->velocity.x * inv;
-            float bz = -f->velocity.z * inv;
-            Color trail = f->ember_team ? (Color){255, 140, 55, 255} : (Color){80, 210, 230, 255};
-            for (int g = 1; g <= 4; g++) {
-                float back = (float)g * 0.55f;
-                float fade = (1.0f - (float)g * 0.22f) * 0.45f;
-                Vector3 gfoot = {cx + bx * back, foot.y, cz + bz * back};
-                Vector3 ghead = {cx + bx * back, head.y, cz + bz * back};
-                DrawCapsule(gfoot, ghead, radius * (1.0f - (float)g * 0.08f), 8, 6,
-                            Fade(trail, fade));
-                DrawSphere((Vector3){gfoot.x, gfoot.y + height * 0.45f, gfoot.z},
-                           radius * 0.35f * fade, Fade(trail, fade * 0.8f));
-            }
-        }
-    }
-
-    DrawCapsule(foot, head, radius, 12, 8, body);
-    DrawCapsuleWires(foot, head, radius * 1.02f, 10, 6, Fade(rim, 0.75f));
-
-    /* Shoulder band + head orb for silhouette readability */
-    DrawSphere((Vector3){cx, base_y + height * 0.72f, cz}, radius * 0.95f, Fade(rim, 0.55f));
-    DrawSphere((Vector3){cx, base_y + height + radius * 0.35f, cz}, radius * 0.72f, accent);
-    DrawSphereWires((Vector3){cx, base_y + height + radius * 0.35f, cz}, radius * 0.76f, 8, 8,
-                    Fade(rim, 0.90f));
-
     /* Facing / weapon axes: yaw 0 faces +X. */
     float fx = cosf(f->facing_yaw);
     float fz = sinf(f->facing_yaw);
@@ -317,69 +302,111 @@ void md_render_fighter_ex(const MdFighter *f, int awakening_stage, float plating
     float mid_y = base_y + height * 0.45f;
     float hand_y = base_y + height * 0.52f;
 
-    md_render_draw_weapon(f, cx, cz, mid_y, hand_y, radius, fx, fz, sx, sz, rim, accent);
-
-    /* Progressive plating — Ember Legend (warm) or Mercury Awakening (cold). */
-    {
-        float plate_a = 0.25f + 0.18f * (float)stage + plating_pulse * 0.45f;
-        if (plate_a > 0.95f) {
-            plate_a = 0.95f;
-        }
-        /* SPARK / MERCURY: soft shoulder ember or mercury bead. */
-        DrawSphere((Vector3){cx + radius * 0.55f, base_y + height * 0.55f, cz},
-                   radius * (0.28f + plating_pulse * 0.12f), Fade(rim, plate_a));
-        /* KINDLED / HOLLOW: crack beads along the other shoulder. */
-        if (stage >= 1 || plating_pulse > 0.2f) {
-            DrawSphere((Vector3){cx - radius * 0.55f, base_y + height * 0.55f, cz},
-                       radius * (0.28f + plating_pulse * 0.12f), Fade(rim, plate_a));
-            if (f->ember_team) {
-                /* Ember cracks — small heat freckles along the torso. */
-                DrawSphere((Vector3){cx + radius * 0.25f, base_y + height * 0.42f, cz + radius * 0.4f},
-                           radius * 0.12f, Fade(accent, 0.40f + 0.12f * (float)stage));
-                DrawSphere((Vector3){cx - radius * 0.30f, base_y + height * 0.62f, cz - radius * 0.25f},
-                           radius * 0.10f, Fade(rim, 0.35f + 0.12f * (float)stage));
+    /* Dash afterimage — boxy chassis ghosts (dust trail, not neon capsules). */
+    if (f->dash_timer > 0.0f) {
+        float spd = sqrtf(f->velocity.x * f->velocity.x + f->velocity.z * f->velocity.z);
+        if (spd > 0.5f) {
+            float inv = 1.0f / spd;
+            float bx = -f->velocity.x * inv;
+            float bz = -f->velocity.z * inv;
+            Color trail = f->ember_team ? MD_COL_HOT : MD_COL_COLD;
+            for (int g = 1; g <= 3; g++) {
+                float back = (float)g * 0.50f;
+                float fade = (1.0f - (float)g * 0.28f) * 0.35f;
+                Vector3 gp = {cx + bx * back, base_y + height * 0.45f, cz + bz * back};
+                DrawCube(gp, radius * 0.9f, height * 0.55f, radius * 0.7f, Fade(trail, fade));
             }
-        }
-        /* BLAZE / ECHO: idle heat core. */
-        if (stage >= 2 || plating_pulse > 0.35f) {
-            DrawSphere((Vector3){cx, base_y + height * 0.35f, cz + radius * 0.35f},
-                       radius * (0.22f + plating_pulse * 0.1f), Fade(accent, 0.45f + plating_pulse * 0.4f));
-            if (f->ember_team) {
-                DrawSphere((Vector3){cx, base_y + height * 0.50f, cz},
-                           radius * (0.55f + 0.08f * (float)stage), Fade(rim, 0.12f + 0.06f * (float)stage));
-            }
-        }
-        /* INFERNO / APEX: full plating shell + ground ring. */
-        if (stage >= 3 || plating_pulse > 0.5f) {
-            DrawSphereWires((Vector3){cx, base_y + height * 0.6f, cz},
-                            radius * (1.15f + plating_pulse * 0.35f), 10, 10,
-                            Fade(accent, 0.55f + plating_pulse * 0.35f));
-            DrawCircle3D((Vector3){cx, base_y + 0.08f, cz}, radius * (1.6f + plating_pulse * 0.8f),
-                         (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(rim, 0.35f + plating_pulse * 0.4f));
-        }
-        if (plating_pulse > 0.05f) {
-            float ring = radius * (1.8f + plating_pulse * 1.4f);
-            DrawCircle3D((Vector3){cx, base_y + 0.06f, cz}, ring, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                         Fade(accent, 0.25f + plating_pulse * 0.45f));
-            DrawSphere((Vector3){cx, base_y + height * 0.55f, cz}, radius * (1.4f + plating_pulse * 0.6f),
-                       Fade(rim, 0.08f + plating_pulse * 0.12f));
         }
     }
+
+    /* Primary silhouette: boxy Frame chassis (not capsule + glowing orb). */
+    {
+        Color plate = body;
+        Color edge = Fade(rim, 0.85f);
+        float torso_h = height * 0.55f;
+        float torso_y = base_y + height * 0.42f;
+        /* Legs / lower block */
+        DrawCube((Vector3){cx + sx * radius * 0.28f, base_y + height * 0.18f,
+                           cz + sz * radius * 0.28f},
+                 radius * 0.42f, height * 0.36f, radius * 0.42f, Fade(body, 0.95f));
+        DrawCube((Vector3){cx - sx * radius * 0.28f, base_y + height * 0.18f,
+                           cz - sz * radius * 0.28f},
+                 radius * 0.42f, height * 0.36f, radius * 0.42f, Fade(body, 0.95f));
+        /* Hip skirt */
+        DrawCube((Vector3){cx, base_y + height * 0.28f, cz}, radius * 1.25f, radius * 0.36f,
+                 radius * 0.85f, plate);
+        DrawCubeWires((Vector3){cx, base_y + height * 0.28f, cz}, radius * 1.25f, radius * 0.36f,
+                      radius * 0.85f, edge);
+        /* Torso block */
+        DrawCube((Vector3){cx, torso_y, cz}, radius * 1.05f, torso_h, radius * 0.85f, plate);
+        DrawCubeWires((Vector3){cx, torso_y, cz}, radius * 1.05f, torso_h, radius * 0.85f, edge);
+        /* Chest slab */
+        DrawCube((Vector3){cx + fx * radius * 0.42f, base_y + height * 0.48f,
+                           cz + fz * radius * 0.42f},
+                 radius * 0.95f, radius * 1.05f, radius * 0.32f, Fade(body, 0.90f));
+        DrawCubeWires((Vector3){cx + fx * radius * 0.42f, base_y + height * 0.48f,
+                                cz + fz * radius * 0.42f},
+                      radius * 0.95f, radius * 1.05f, radius * 0.32f, Fade(rim, 0.60f));
+        /* Cockpit block (box, not orb) */
+        DrawCube((Vector3){cx + fx * radius * 0.15f, base_y + height * 0.78f,
+                           cz + fz * radius * 0.15f},
+                 radius * 0.72f, radius * 0.55f, radius * 0.62f, Fade(accent, 0.55f));
+        DrawCubeWires((Vector3){cx + fx * radius * 0.15f, base_y + height * 0.78f,
+                                cz + fz * radius * 0.15f},
+                      radius * 0.72f, radius * 0.55f, radius * 0.62f, edge);
+        /* Pauldrons */
+        float sy = base_y + height * 0.62f;
+        DrawCube((Vector3){cx + sx * radius * 1.05f, sy, cz + sz * radius * 1.05f},
+                 radius * 0.78f, radius * 0.42f, radius * 0.62f, plate);
+        DrawCubeWires((Vector3){cx + sx * radius * 1.05f, sy, cz + sz * radius * 1.05f},
+                      radius * 0.78f, radius * 0.42f, radius * 0.62f, edge);
+        DrawCube((Vector3){cx - sx * radius * 1.05f, sy, cz - sz * radius * 1.05f},
+                 radius * 0.78f, radius * 0.42f, radius * 0.62f, plate);
+        DrawCubeWires((Vector3){cx - sx * radius * 1.05f, sy, cz - sz * radius * 1.05f},
+                      radius * 0.78f, radius * 0.42f, radius * 0.62f, edge);
+        /* Hardpoint rail stubs */
+        float hy = base_y + height * 0.52f;
+        DrawCube((Vector3){cx + sx * radius * 1.45f, hy, cz + sz * radius * 1.45f},
+                 radius * 0.55f, radius * 0.22f, radius * 0.22f, Fade(rim, 0.75f));
+        DrawCube((Vector3){cx - sx * radius * 1.45f, hy, cz - sz * radius * 1.45f},
+                 radius * 0.55f, radius * 0.22f, radius * 0.22f, Fade(rim, 0.75f));
+        /* Exhaust vent (hot-trace only) — recessed cube, not glow orb */
+        if (f->ember_team) {
+            DrawCube((Vector3){cx + fx * radius * 0.55f, base_y + height * 0.38f,
+                               cz + fz * radius * 0.55f},
+                     radius * 0.28f, radius * 0.18f, radius * 0.22f,
+                     Fade(accent, 0.50f + plating_pulse * 0.25f));
+        }
+        /* Armor stages: extra plates / vents — no aura spheres */
+        if (stage >= 1) {
+            DrawCube((Vector3){cx - fx * radius * 0.35f, base_y + height * 0.55f,
+                               cz - fz * radius * 0.35f},
+                     radius * 0.55f, radius * 0.70f, radius * 0.22f, Fade(body, 0.88f));
+        }
+        if (stage >= 2) {
+            DrawCube((Vector3){cx, base_y + height * 0.92f, cz}, radius * 0.45f, radius * 0.22f,
+                     radius * 0.45f, Fade(rim, 0.55f));
+        }
+        if (stage >= 3) {
+            DrawCubeWires((Vector3){cx, torso_y, cz}, radius * 1.25f, torso_h * 1.08f,
+                          radius * 1.05f, Fade(accent, 0.45f));
+        }
+    }
+
+    md_render_draw_weapon(f, cx, cz, mid_y, hand_y, radius, fx, fz, sx, sz, rim, accent);
 
     /* Soft contact shadow on the deck */
     DrawCircle3D((Vector3){cx, 0.04f, cz}, radius * 1.15f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                  Fade(BLACK, 0.45f));
 
-    /* Blocking: cold barrier disc in front of the fighter. */
+    /* Blocking: steel plate disc (not cyan energy). */
     if (f->blocking) {
         Vector3 disc = {cx + fx * (radius * 1.55f), mid_y + radius * 0.15f, cz + fz * (radius * 1.55f)};
-        /* Shield weapon already shows a disc; boost when actively blocking. */
         float boost = (f->weapon == MD_WEAPON_MERCURY_SHIELD) ? 1.15f : 1.0f;
-        DrawSphere(disc, radius * 0.55f * boost, Fade((Color){210, 230, 245, 255}, 0.35f));
-        DrawCircle3D(disc, radius * 1.05f * boost, (Vector3){-fz, 0.0f, fx}, 90.0f,
-                     Fade(WHITE, 0.75f));
-        DrawCircle3D(disc, radius * 1.25f * boost, (Vector3){-fz, 0.0f, fx}, 90.0f,
-                     Fade((Color){140, 200, 230, 255}, 0.40f));
+        DrawCube(disc, radius * 0.15f * boost, radius * 1.1f * boost, radius * 1.1f * boost,
+                 Fade(MD_COL_STEEL, 0.55f));
+        DrawCubeWires(disc, radius * 0.15f * boost, radius * 1.1f * boost, radius * 1.1f * boost,
+                      Fade(MD_COL_RIM, 0.80f));
     }
 }
 
@@ -425,19 +452,42 @@ static void md_render_hud(const MdGame *game)
             int tnw = MeasureText(tn, 13);
             DrawText(tn, sw - 24 - tnw, 64, 13, (Color){160, 140, 115, 175});
         } else if (fight->rift_run_active || fight->ghost_rematch || game->riftrun.active) {
-            char node[48];
+            char node[64];
             if (fight->ghost_rematch) {
-                snprintf(node, sizeof(node), "RUN GHOST");
+                snprintf(node, sizeof(node), "ECHO COPY");
             } else {
-                snprintf(node, sizeof(node), "RIFT RUN · NODE %d/%d", game->riftrun.node,
+                snprintf(node, sizeof(node), "DESCENT · %s %d/%d",
+                         md_riftrun_node_label(game->riftrun.node), game->riftrun.node,
                          MD_RIFTRUN_NODES);
             }
             int nw = MeasureText(node, 13);
             DrawText(node, sw - 24 - nw, 64, 13, (Color){255, 150, 80, 200});
-            /* Mutation stack under pit label (not over control legend). */
+            if (!fight->ghost_rematch && game->riftrun.contact_callsign[0] != '\0') {
+                char cs[48];
+                snprintf(cs, sizeof(cs), "CONTACT %s", game->riftrun.contact_callsign);
+                int cw = MeasureText(cs, 12);
+                DrawText(cs, sw - 24 - cw, 80, 12, Fade(MD_COL_COLD_HI, 0.90f));
+            } else if (fight->ghost_rematch) {
+                const char *echo = "ECHO COPY REMATCH";
+                int ew = MeasureText(echo, 12);
+                DrawText(echo, sw - 24 - ew, 80, 12, Fade(MD_COL_COLD_HI, 0.85f));
+            }
+            /* Node challenge chip + Blacksite stack. */
+            int chip_y = 98;
+            if (fight->rr_node_challenge != (int)MD_MUT_NONE) {
+                const char *ch = md_riftrun_mut_name((MdMutationId)fight->rr_node_challenge);
+                char label[48];
+                snprintf(label, sizeof(label), "LAW · %s", ch);
+                int w = MeasureText(label, 12) + 14;
+                int x = sw - 24 - w;
+                DrawRectangle(x, chip_y, w, 18, (Color){22, 18, 12, 230});
+                DrawRectangle(x, chip_y, 3, 18, MD_COL_HOT);
+                DrawText(label, x + 8, chip_y + 2, 12, MD_COL_HOT_HI);
+                chip_y += 22;
+            }
             if (game->riftrun.stack_count > 0) {
                 int x = sw - 24;
-                int y = 82;
+                int y = chip_y;
                 for (int i = game->riftrun.stack_count - 1; i >= 0 && i >= game->riftrun.stack_count - 6;
                      --i) {
                     const char *nm = md_riftrun_mut_name(game->riftrun.stack[i]);
@@ -449,7 +499,7 @@ static void md_render_hud(const MdGame *game)
                 }
             }
             if (fight->rr_sudden_armed) {
-                const char *sd = "EMBER CLOCK";
+                const char *sd = "CONTACT CLOCK";
                 DrawText(sd, (sw - MeasureText(sd, 16)) / 2, 58, 16,
                          Fade((Color){255, 120, 50, 255},
                               0.7f + 0.3f * (0.5f + 0.5f * sinf((float)GetTime() * 5.0f))));
@@ -457,14 +507,37 @@ static void md_render_hud(const MdGame *game)
         }
     }
 
-    Color ember_on = (Color){255, 140, 55, 245};
+    Color ember_on = MD_COL_HOT_HI;
+    ember_on.a = 245;
     Color ember_off = (Color){42, 30, 24, 200};
-    Color merc_on = (Color){70, 220, 240, 245};
-    Color merc_off = (Color){24, 34, 40, 200};
+    Color merc_on = MD_COL_COLD_HI;
+    merc_on.a = 245;
+    Color merc_off = (Color){28, 32, 28, 200};
 
     md_render_draw_pips(24, 74, fight->player_wins, rounds, ember_on, ember_off);
     md_render_draw_pips(sw - 24 - (rounds - 1) * 20, 74, fight->rival_wins, rounds, merc_on,
                         merc_off);
+
+    /* RF4 Corps radio whisper — Pattern match / Imprint bleed / Callsign match (static). */
+    if (game->menu.whisper_timer > 0.0f && game->menu.whisper[0] != '\0' &&
+        (fight->rift_run_active || game->riftrun.active)) {
+        float life = game->menu.whisper_timer;
+        float alpha = life > 0.5f ? 1.0f : (life / 0.5f);
+        float t = (float)GetTime();
+        float static_flicker = 0.82f + 0.18f * (0.5f + 0.5f * sinf(t * 37.0f));
+        int jitter = ((int)(sinf(t * 53.0f) * 2.4f));
+        int ww = MeasureText(game->menu.whisper, 18);
+        int bx = (sw - ww) / 2 - 16 + jitter;
+        DrawRectangle(bx, sh - 78, ww + 32, 28, Fade((Color){12, 12, 10, 255}, 0.72f * alpha));
+        /* Soft static hash lines */
+        for (int i = 0; i < 3; ++i) {
+            int ly = sh - 76 + i * 8 + ((int)(t * 40.0f + (float)i * 11.0f) % 3);
+            DrawRectangle(bx + 4, ly, ww + 24, 1,
+                          Fade(MD_COL_COLD, 0.14f * alpha * static_flicker));
+        }
+        DrawText(game->menu.whisper, (sw - ww) / 2 + jitter, sh - 72, 18,
+                 Fade(MD_COL_PAPER, 0.92f * alpha * static_flicker));
+    }
 
     /* Center round timer when enabled in Settings. */
     if (fight->round_time_limit > 0.01f) {
@@ -565,40 +638,39 @@ static void md_render_hud(const MdGame *game)
         }
         const int twin_w = 320;
         int twin_x = (sw - twin_w) / 2;
-        DrawRectangle(twin_x - 1, y - 1, twin_w + 2, bar_h + 2, (Color){22, 20, 24, 220});
-        DrawRectangle(twin_x, y, twin_w, bar_h, (Color){30, 28, 32, 230});
-        DrawRectangle(twin_x, y, (int)(twin_w * shared_pct), bar_h, (Color){255, 140, 90, 245});
+        DrawRectangle(twin_x - 1, y - 1, twin_w + 2, bar_h + 2, (Color){22, 20, 18, 220});
+        DrawRectangle(twin_x, y, twin_w, bar_h, (Color){30, 28, 24, 230});
+        DrawRectangle(twin_x, y, (int)(twin_w * shared_pct), bar_h, MD_COL_HOT);
         if (shared_pct > 0.02f) {
             DrawRectangle(twin_x, y, (int)(twin_w * shared_pct), 3,
-                          Fade((Color){255, 210, 150, 255}, 0.50f));
+                          Fade(MD_COL_HOT_HI, 0.50f));
         }
         DrawRectangleLines(twin_x, y, twin_w, bar_h, (Color){90, 70, 50, 200});
         const char *twin = "TWIN VEIN";
-        DrawText(twin, (sw - MeasureText(twin, 14)) / 2, y + 14, 14,
-                 (Color){255, 170, 110, 230});
+        DrawText(twin, (sw - MeasureText(twin, 14)) / 2, y + 14, 14, MD_COL_HOT_HI);
     } else {
-        /* Ember HP — warm fill against cool-dark track. */
+        /* Hot-trace integrity — dirty amber fill. */
         DrawRectangle(left_x - 1, y - 1, bar_w + 2, bar_h + 2, (Color){28, 22, 18, 220});
         DrawRectangle(left_x, y, bar_w, bar_h, (Color){36, 28, 24, 230});
-        DrawRectangle(left_x, y, (int)(bar_w * a_pct), bar_h, (Color){255, 115, 42, 245});
+        DrawRectangle(left_x, y, (int)(bar_w * a_pct), bar_h, MD_COL_HOT);
         if (a_pct > 0.02f) {
-            DrawRectangle(left_x, y, (int)(bar_w * a_pct), 3, Fade((Color){255, 200, 120, 255}, 0.55f));
+            DrawRectangle(left_x, y, (int)(bar_w * a_pct), 3, Fade(MD_COL_HOT_HI, 0.55f));
         }
         DrawRectangleLines(left_x, y, bar_w, bar_h, (Color){90, 55, 35, 200});
         /* Ember Legend title — diegetic stage name, not a meter. */
         const char *legend_label = md_legend_name((MdLegendStage)fight->player_legend);
-        DrawText(legend_label, left_x, y + 14, 16, (Color){255, 155, 75, 235});
+        DrawText(legend_label, left_x, y + 14, 16, MD_COL_HOT_HI);
 
-        /* Mercury HP — cool fill against warm-dark track; drains from the right. */
-        DrawRectangle(right_x - 1, y - 1, bar_w + 2, bar_h + 2, (Color){16, 24, 28, 220});
-        DrawRectangle(right_x, y, bar_w, bar_h, (Color){22, 32, 38, 230});
+        /* Cold-copy integrity — olive/steel fill; drains from the right. */
+        DrawRectangle(right_x - 1, y - 1, bar_w + 2, bar_h + 2, (Color){18, 20, 18, 220});
+        DrawRectangle(right_x, y, bar_w, bar_h, (Color){26, 30, 26, 230});
         DrawRectangle(right_x + (int)(bar_w * (1.0f - b_pct)), y, (int)(bar_w * b_pct), bar_h,
-                      (Color){55, 210, 235, 245});
+                      MD_COL_COLD);
         if (b_pct > 0.02f) {
             int bx = right_x + (int)(bar_w * (1.0f - b_pct));
-            DrawRectangle(bx, y, (int)(bar_w * b_pct), 3, Fade((Color){180, 240, 255, 255}, 0.45f));
+            DrawRectangle(bx, y, (int)(bar_w * b_pct), 3, Fade(MD_COL_COLD_HI, 0.45f));
         }
-        DrawRectangleLines(right_x, y, bar_w, bar_h, (Color){40, 80, 95, 200});
+        DrawRectangleLines(right_x, y, bar_w, bar_h, (Color){55, 70, 55, 200});
     }
     /* Facet duel reads as labeled memory (e.g. THE RUSH) — not awakening chrome. */
     char facet_title[40];
@@ -613,7 +685,7 @@ static void md_render_hud(const MdGame *game)
     if (!fight->rr_shared_hp) {
         int tw = MeasureText(rival_label, 16);
         DrawText(rival_label, right_x + bar_w - tw, y + 14, 16,
-                 (facet_title[0] != '\0') ? (Color){150, 225, 240, 240} : (Color){110, 225, 240, 235});
+                 (facet_title[0] != '\0') ? MD_COL_COLD_HI : MD_COL_COLD);
     }
 
     /* Memory / Past Self chip near rival — diegetic, no ML jargon on facets. */
@@ -627,13 +699,13 @@ static void md_render_hud(const MdGame *game)
         int chip_w = (bw > sw_sub ? bw : sw_sub) + 28;
         int chip_x = right_x + bar_w - chip_w;
         int chip_y = y + 34;
-        DrawRectangle(chip_x, chip_y, chip_w, 40, (Color){10, 16, 22, 230});
+        DrawRectangle(chip_x, chip_y, chip_w, 40, (Color){14, 16, 14, 230});
         DrawRectangleLinesEx((Rectangle){(float)chip_x, (float)chip_y, (float)chip_w, 40.0f}, 1.5f,
-                             Fade((Color){90, 210, 230, 255}, 0.45f + 0.40f * fp));
-        DrawRectangle(chip_x, chip_y, 4, 40, Fade((Color){100, 220, 240, 255}, 0.70f + 0.30f * fp));
+                             Fade(MD_COL_COLD, 0.45f + 0.40f * fp));
+        DrawRectangle(chip_x, chip_y, 4, 40, Fade(MD_COL_COLD_HI, 0.70f + 0.30f * fp));
         DrawText(badge, chip_x + 14, chip_y + 4, 18,
-                 Fade((Color){150, 230, 245, 255}, 0.85f + 0.15f * fp));
-        DrawText(sub, chip_x + 14, chip_y + 22, 14, Fade((Color){140, 175, 190, 255}, 0.90f));
+                 Fade(MD_COL_PAPER, 0.85f + 0.15f * fp));
+        DrawText(sub, chip_x + 14, chip_y + 22, 14, Fade(MD_COL_COLD_HI, 0.90f));
         md_render_draw_mercury_glyph_2d(chip_x - 14, chip_y + 20, 0.85f, 0.35f + 0.25f * fp);
         if (fight->fusion_active && fight->fusion_len > 0) {
             char fus[40];
@@ -641,7 +713,7 @@ static void md_render_hud(const MdGame *game)
                      fight->fusion_len);
             int fw = MeasureText(fus, 14);
             DrawText(fus, chip_x + chip_w - fw, chip_y + 44, 14,
-                     Fade((Color){180, 200, 210, 255}, 0.85f));
+                     Fade(MD_COL_PAPER, 0.85f));
         }
     } else if (frozen_hud) {
         float fp = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 2.4f));
@@ -652,13 +724,13 @@ static void md_render_hud(const MdGame *game)
         int chip_w = (bw > sw_sub ? bw : sw_sub) + 28;
         int chip_x = right_x + bar_w - chip_w;
         int chip_y = y + 34;
-        DrawRectangle(chip_x, chip_y, chip_w, 40, (Color){12, 22, 28, 230});
+        DrawRectangle(chip_x, chip_y, chip_w, 40, (Color){14, 16, 14, 230});
         DrawRectangleLinesEx((Rectangle){(float)chip_x, (float)chip_y, (float)chip_w, 40.0f}, 1.5f,
-                             Fade((Color){90, 210, 230, 255}, 0.45f + 0.40f * fp));
-        DrawRectangle(chip_x, chip_y, 4, 40, Fade((Color){100, 220, 240, 255}, 0.70f + 0.30f * fp));
+                             Fade(MD_COL_COLD, 0.45f + 0.40f * fp));
+        DrawRectangle(chip_x, chip_y, 4, 40, Fade(MD_COL_COLD_HI, 0.70f + 0.30f * fp));
         DrawText(badge, chip_x + 14, chip_y + 4, 18,
-                 Fade((Color){140, 230, 245, 255}, 0.85f + 0.15f * fp));
-        DrawText(sub, chip_x + 14, chip_y + 22, 14, Fade((Color){150, 190, 205, 255}, 0.90f));
+                 Fade(MD_COL_PAPER, 0.85f + 0.15f * fp));
+        DrawText(sub, chip_x + 14, chip_y + 22, 14, Fade(MD_COL_COLD_HI, 0.90f));
     }
 
     /* Current weapon + mastery whisper + finisher meter. Asymmetric: both kits named. */
@@ -677,6 +749,77 @@ static void md_render_hud(const MdGame *game)
     {
         const char *mastery = md_mastery_title(weapon_id, &game->profile);
         DrawText(mastery, left_x, y + 56, 14, (Color){200, 160, 110, 210});
+    }
+    if (fight->hard_swap_enabled && (fight->rift_run_active || fight->ghost_rematch)) {
+        /* RF2: laminated-spec loadout card — Corps stencil, not freeform HUD chrome. */
+        const char *lname = md_hud_weapon_name(fight->hardpoint[0]);
+        const char *rname = md_hud_weapon_name(fight->hardpoint[1]);
+        const int card_x = left_x - 4;
+        const int card_y = y + 70;
+        const int card_w = 268;
+        const int card_h = 54;
+        DrawRectangle(card_x, card_y, card_w, card_h, (Color){16, 18, 16, 235});
+        DrawRectangleLinesEx(
+            (Rectangle){(float)card_x, (float)card_y, (float)card_w, (float)card_h}, 1.5f,
+            (Color){90, 110, 85, 210});
+        DrawRectangle(card_x, card_y, 3, card_h, (Color){180, 150, 70, 230});
+        {
+            char hdr[48];
+            snprintf(hdr, sizeof(hdr), "FRAME %s  ·  SPLIT",
+                     md_riftrun_frame_name(game->riftrun.frame));
+            DrawText(hdr, card_x + 10, card_y + 4, 11, (Color){160, 175, 140, 220});
+        }
+
+        /* L / R hardpoint rows */
+        Color l_col = fight->active_hardpoint == 0 ? (Color){255, 190, 90, 245}
+                                                   : (Color){140, 150, 130, 200};
+        Color r_col = fight->active_hardpoint == 1 ? (Color){255, 190, 90, 245}
+                                                   : (Color){140, 150, 130, 200};
+        char lrow[72];
+        char rrow[72];
+        snprintf(lrow, sizeof(lrow), "L-ARM  %s%s", lname,
+                 fight->active_hardpoint == 0 ? "  ◂ ACTIVE" : "");
+        snprintf(rrow, sizeof(rrow), "R-ARM  %s%s", rname,
+                 fight->active_hardpoint == 1 ? "  ◂ ACTIVE" : "");
+        DrawText(lrow, card_x + 10, card_y + 20, 13, l_col);
+        DrawText(rrow, card_x + 10, card_y + 36, 13, r_col);
+
+        /* Hard-Swap telegraph strip under the card */
+        const int strip_y = card_y + card_h + 4;
+        const int strip_w = card_w;
+        float open_max =
+            fight->hard_swap_open_max > 0.05f ? fight->hard_swap_open_max : MD_HARD_SWAP_OPEN_DUR;
+        if (fight->hard_swap_open > 0.0f) {
+            float frac = fight->hard_swap_open / open_max;
+            if (frac < 0.0f) {
+                frac = 0.0f;
+            }
+            if (frac > 1.0f) {
+                frac = 1.0f;
+            }
+            DrawRectangle(card_x, strip_y, strip_w, 14, (Color){40, 22, 12, 230});
+            DrawRectangle(card_x, strip_y, (int)((float)strip_w * frac), 14,
+                          (Color){255, 140, 55, 240});
+            DrawRectangleLinesEx(
+                (Rectangle){(float)card_x, (float)strip_y, (float)strip_w, 14.0f}, 1.0f,
+                (Color){255, 170, 80, 220});
+            DrawText("FRAME OPEN  ·  Q/Y CANCEL", card_x + 6, strip_y + 1, 11,
+                     (Color){255, 230, 190, 245});
+        } else if (fight->hard_swap_cd > 0.0f) {
+            float cd_frac = fight->hard_swap_cd / MD_HARD_SWAP_CD;
+            if (cd_frac > 1.0f) {
+                cd_frac = 1.0f;
+            }
+            DrawRectangle(card_x, strip_y, strip_w, 14, (Color){18, 24, 28, 230});
+            DrawRectangle(card_x, strip_y, (int)((float)strip_w * (1.0f - cd_frac)), 14,
+                          (Color){70, 120, 130, 200});
+            DrawText("HARD-SWAP  ·  COOLING", card_x + 6, strip_y + 1, 11,
+                     (Color){150, 200, 210, 220});
+        } else {
+            DrawRectangle(card_x, strip_y, strip_w, 14, (Color){18, 22, 18, 220});
+            DrawText("HARD-SWAP  ·  Q / Y  READY", card_x + 6, strip_y + 1, 11,
+                     (Color){170, 190, 150, 210});
+        }
     }
 
     if (fight->asymmetric_weapons) {
@@ -701,6 +844,9 @@ static void md_render_hud(const MdGame *game)
     const int meter_w = 220;
     const int meter_h = 12;
     int meter_y = y + 76;
+    if (fight->hard_swap_enabled && (fight->rift_run_active || fight->ghost_rematch)) {
+        meter_y = y + 146;
+    }
     DrawText("FINISHER", left_x, meter_y, 15, (Color){200, 190, 175, 220});
     DrawRectangle(left_x - 1, meter_y + 19, meter_w + 2, meter_h + 2, (Color){28, 22, 18, 220});
     DrawRectangle(left_x, meter_y + 20, meter_w, meter_h, (Color){32, 28, 26, 230});
@@ -763,45 +909,58 @@ static void md_render_hud(const MdGame *game)
         DrawRectangle(0, cy - 188, sw, 4, Fade(top_edge, 0.60f * pulse));
         DrawRectangle(0, cy + 208, sw, 4, Fade(bot_edge, 0.50f * pulse));
 
-        const char *eyebrow = practice ? "PRACTICE" : "MATCH OVER";
+        const bool rift_mode = fight->rift_run_active || fight->ghost_rematch ||
+                               (game->riftrun.active || game->riftrun.ended);
+        const char *eyebrow = practice ? "PRACTICE" : (rift_mode ? "CONTACT CLOSED" : "MATCH OVER");
         Color eyebrow_c = (Color){165, 156, 145, 225};
         if (player_won) {
-            eyebrow = "VICTORY";
+            eyebrow = rift_mode ? "SORTIE CLEAR" : "VICTORY";
             eyebrow_c = Fade((Color){255, 175, 90, 255}, 0.85f + 0.15f * pulse);
         } else if (rival_won) {
-            eyebrow = "DEFEAT";
+            eyebrow = rift_mode ? "FRAME DOWN" : "DEFEAT";
             eyebrow_c = Fade((Color){110, 200, 220, 255}, 0.85f + 0.15f * pulse);
         }
         int ew = MeasureText(eyebrow, 20);
         DrawText(eyebrow, (sw - ew) / 2, cy - 168, 20, eyebrow_c);
 
         const char *headline = "DRAW";
-        const char *sub = "Neither held the rift";
+        const char *sub = rift_mode ? "Neither held the range" : "Neither held the rift";
         Color wc = (Color){200, 190, 178, 235};
         if (practice) {
             headline = "PRACTICE COMPLETE";
             sub = "No scars · the chronicle sleeps";
             wc = (Color){215, 205, 190, 245};
         } else if (player_won) {
-            headline = "EMBER WINS";
-            sub = "The rift remembers your fire";
+            if (rift_mode) {
+                headline = "OPERATOR HOLDS";
+                sub = fight->rr_prime_equal ? "Prime Draft logged — equal weight"
+                                            : "Contact stamped. Descend when ready.";
+            } else {
+                headline = "EMBER WINS";
+                sub = "The rift remembers your fire";
+            }
             wc = (Color){255, 150, 60, 255};
         } else if (rival_won) {
-            headline = "MERCURY WINS";
-            sub = "The mirror claimed this bout";
-            wc = (Color){70, 215, 235, 255};
+            if (rift_mode) {
+                headline = "CONTACT HOLDS";
+                sub = "After-action: frame not recovered";
+            } else {
+                headline = "MERCURY WINS";
+                sub = "The mirror claimed this bout";
+            }
+            wc = MD_COL_COLD_HI;
         }
         int hsz = practice ? 44 : 56;
         int hw = MeasureText(headline, hsz);
         DrawText(headline, (sw - hw) / 2 + 2, cy - 132, hsz, Fade(BLACK, 0.55f));
         DrawText(headline, (sw - hw) / 2, cy - 134, hsz, wc);
-        /* Soft glow wash behind the result. */
+        /* Soft paper wash behind the result — no neon bloom. */
         if (!practice) {
-            Color wash = player_won ? (Color){255, 120, 40, 255}
-                                    : (rival_won ? (Color){40, 160, 190, 255}
-                                                 : (Color){140, 130, 120, 255});
+            Color wash = player_won ? MD_COL_HOT
+                                    : (rival_won ? MD_COL_COLD
+                                                 : MD_COL_STEEL);
             DrawRectangle((sw - hw) / 2 - 24, cy - 140, hw + 48, hsz + 16,
-                          Fade(wash, 0.08f + 0.04f * pulse));
+                          Fade(wash, 0.10f + 0.04f * pulse));
         }
         /* Crystallize: tiny mercury glyph flash above the result card. */
         if (game->match_over.crystallize_glyph > 0.01f) {
@@ -871,22 +1030,25 @@ static void md_render_hud(const MdGame *game)
 
         /* Results actions — mode-filtered list (only reachable choices). */
         static const char *act_names[MD_MATCH_OVER_COUNT] = {
-            "Rematch", "Swap arms", "Past Self", "Change arm", "Rift Hub", "Next Facet",
-            "Draft", "Give Up"
+            "Rematch", "Swap arms", "Past Self", "Change arm", "Bay 7", "Next Facet",
+            "Field Strip", "Continue Descent", "Abort Sortie"
         };
         const bool fusion_next = fight->fusion_active &&
                                  (fight->fusion_index + 1) < fight->fusion_len;
         const bool rift_active = game->riftrun.active && !game->riftrun.ended;
         const bool rift_ended = game->riftrun.ended;
         const bool rift_draft = game->riftrun.awaiting_draft;
-        const bool rift_mode = rift_active || rift_ended || fight->rift_run_active ||
+        /* Recompute for action list (eyebrow already used rift_mode above). */
+        const bool rift_list = rift_active || rift_ended || fight->rift_run_active ||
                                fight->ghost_rematch;
 
         MdMatchOverAction opts[MD_MATCH_OVER_COUNT];
         int opt_n = 0;
-        if (rift_mode) {
+        if (rift_list) {
             if (rift_draft) {
                 opts[opt_n++] = MD_MATCH_OVER_RIFT_DRAFT;
+            } else if (rift_active && !rift_ended) {
+                opts[opt_n++] = MD_MATCH_OVER_RIFT_NEXT;
             }
             if (rift_active) {
                 opts[opt_n++] = MD_MATCH_OVER_RIFT_GIVE_UP;
@@ -915,7 +1077,7 @@ static void md_render_hud(const MdGame *game)
             int i = (int)opts[oi];
             bool sel = (i == game->match_over.cursor);
             bool is_primary = (i == MD_MATCH_OVER_REMATCH || i == MD_MATCH_OVER_RIFT_DRAFT ||
-                               i == MD_MATCH_OVER_FUSION_NEXT);
+                               i == MD_MATCH_OVER_RIFT_NEXT || i == MD_MATCH_OVER_FUSION_NEXT);
             Color c;
             if (sel) {
                 c = Fade((Color){255, 190, 95, 255}, 0.88f + 0.12f * pulse);
@@ -1052,6 +1214,26 @@ static void md_render_present_overlays(const MdFightState *fight)
     int sh = GetScreenHeight();
 
     if (phase == MD_PRESENT_STAREDOWN) {
+        /* RF5: short dogtag flash tell on Prime — genotype stamp matches yours. */
+        if (fight->rr_prime_equal && fight->dogtag_flash > 0.0f) {
+            float a = fight->dogtag_flash / 0.22f;
+            if (a > 1.0f) {
+                a = 1.0f;
+            }
+            if (a < 0.0f) {
+                a = 0.0f;
+            }
+            DrawRectangle(0, 0, sw, sh, Fade((Color){230, 225, 210, 255}, 0.22f * a));
+            const char *tag = "B-07";
+            int tw = MeasureText(tag, 48);
+            DrawText(tag, (sw - tw) / 2 + 1, sh / 2 - 88, 48, Fade(BLACK, 0.45f * a));
+            DrawText(tag, (sw - tw) / 2, sh / 2 - 90, 48,
+                     Fade((Color){40, 38, 34, 255}, 0.85f * a));
+            const char *sub = "DOGTAG MATCH";
+            int swt = MeasureText(sub, 16);
+            DrawText(sub, (sw - swt) / 2, sh / 2 - 40, 16,
+                     Fade((Color){90, 88, 80, 255}, 0.70f * a));
+        }
         /* Timer counts down from ~1.4s; last beat flashes FIGHT. */
         bool fight_flash = (timer <= 0.45f);
         if (fight_flash) {
@@ -1078,25 +1260,43 @@ static void md_render_present_overlays(const MdFightState *fight)
             bool frozen = fight->frozen_rival || md_rival_is_frozen();
             bool facet = fight->facet_duel && fight->facet_arch > (int)MD_FACET_NONE;
             bool tutorial = fight->tutorial_active;
+            bool prime = fight->rr_prime_equal;
             const char *msg = "…";
             if (facet) {
                 msg = md_facet_archetype_title((MdFacetArchetype)fight->facet_arch);
+            } else if (prime) {
+                msg = "PRIME DRAFT";
+            } else if (fight->rift_run_active) {
+                msg = "WEAPONS FREE";
             } else if (frozen) {
                 msg = "THE PAST SELF FORMS";
             } else if (tutorial) {
                 msg = "TUTORIAL";
             }
-            int size = (frozen || tutorial || facet) ? 32 : 56;
+            int size = (frozen || tutorial || facet || prime || fight->rift_run_active) ? 32 : 56;
             int mw = MeasureText(msg, size);
             float breath = 0.45f + 0.55f * (0.5f + 0.5f * sinf((float)GetTime() * 1.6f));
             Color msg_c = (frozen || facet) ? (Color){140, 220, 235, 255}
                                  : (tutorial ? (Color){255, 175, 90, 255}
-                                             : (Color){210, 200, 190, 255});
+                                             : (prime ? (Color){200, 198, 185, 255}
+                                                      : (Color){210, 200, 190, 255}));
             DrawText(msg, (sw - mw) / 2, sh / 2 - 36, size, Fade(msg_c, breath));
 
             /* Pit name once at stare-down — diegetic place, not chrome. */
             {
-                const char *pit = md_arena_name(md_arena_clamp_id(fight->arena_id));
+                const char *pit = prime ? "Briefing Chamber"
+                                        : md_arena_name(md_arena_clamp_id(fight->arena_id));
+                /* RF7: Descent floors read as military range / lab clearance, not wound myth. */
+                if (fight->rift_run_active && !prime && fight->rr_descent_node > 0) {
+                    int n = fight->rr_descent_node;
+                    if (n <= 3) {
+                        pit = "Surplus Range";
+                    } else if (n <= 6) {
+                        pit = "Clearance Strip";
+                    } else {
+                        pit = "Clean-Room Deck";
+                    }
+                }
                 int pw = MeasureText(pit, 20);
                 DrawText(pit, (sw - pw) / 2, sh / 2 + 4, 20,
                          Fade((Color){200, 185, 165, 255}, 0.55f + 0.35f * breath));
@@ -1138,7 +1338,7 @@ static void md_render_present_overlays(const MdFightState *fight)
         float pulse = 0.60f + 0.40f * (0.5f + 0.5f * sinf((float)GetTime() * 3.0f));
         bool frozen = fight->frozen_rival || md_rival_is_frozen();
         bool facet = fight->facet_duel && fight->facet_arch > (int)MD_FACET_NONE;
-        const char *msg = "THE MIRROR REFORMS";
+        const char *msg = fight->rift_run_active ? "FRAME REFORMS" : "THE MIRROR REFORMS";
         if (facet) {
             msg = md_facet_archetype_title((MdFacetArchetype)fight->facet_arch);
         } else if (frozen) {
@@ -1160,10 +1360,10 @@ static void md_render_present_overlays(const MdFightState *fight)
         const char *msg = "ROUND OVER";
         Color c = (Color){240, 230, 220, 245};
         if (fight->ko_fighter >= 0 || phase == MD_PRESENT_KO_SLOWMO) {
-            msg = "KO";
+            msg = fight->rift_run_active ? "FRAME KO" : "KO";
             c = (Color){255, 200, 120, 250};
         } else if (fight->ring_out_fighter >= 0 || phase == MD_PRESENT_RINGOUT) {
-            msg = "RING OUT";
+            msg = fight->rift_run_active ? "RANGE OUT" : "RING OUT";
             c = (Color){120, 210, 235, 250};
         } else if (fight->round_time_limit > 0.01f && fight->round_time_left <= 0.01f &&
                    fight->ko_fighter < 0 && fight->ring_out_fighter < 0) {
@@ -1204,7 +1404,12 @@ void md_render_frame(const MdGame *game)
     }
 
     BeginDrawing();
-    ClearBackground(kClear);
+    if (!hub && game->fight.rr_prime_equal) {
+        /* RF5 briefing-chamber void — cooler fluorescent wash, less abyss. */
+        ClearBackground((Color){14, 15, 18, 255});
+    } else {
+        ClearBackground(kClear);
+    }
 
     BeginMode3D(game->camera);
     /* Hub: ghost last pit behind the twins (swap arena_id for draw only). */
@@ -1248,6 +1453,44 @@ void md_render_frame(const MdGame *game)
         hub_twins[MD_FIGHTER_RIVAL].ember_team = false;
         draw_src = hub_twins;
 
+        /* RF6: muddy hangar read — mud scuffs + floor tape on Bay 7 deck. */
+        {
+            Color mud = Fade((Color){48, 38, 28, 255}, 0.55f);
+            Color mud_dark = Fade((Color){28, 22, 16, 255}, 0.65f);
+            Color tape = Fade((Color){180, 150, 60, 255}, 0.40f);
+            DrawCircle3D((Vector3){-2.4f, 0.045f, 1.8f}, 1.1f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, mud);
+            DrawCircle3D((Vector3){1.6f, 0.045f, -2.2f}, 0.85f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                         mud_dark);
+            DrawCircle3D((Vector3){3.2f, 0.045f, 2.0f}, 0.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, mud);
+            DrawCircle3D((Vector3){-3.8f, 0.045f, -1.4f}, 0.7f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                         mud_dark);
+            /* Sparring pit = marked floor tape, not a cathedral */
+            DrawLine3D((Vector3){-6.0f, 0.06f, -3.5f}, (Vector3){6.0f, 0.06f, -3.5f}, tape);
+            DrawLine3D((Vector3){-6.0f, 0.06f, 3.5f}, (Vector3){6.0f, 0.06f, 3.5f}, tape);
+            DrawLine3D((Vector3){-6.0f, 0.06f, -3.5f}, (Vector3){-6.0f, 0.06f, 3.5f}, tape);
+            DrawLine3D((Vector3){6.0f, 0.06f, -3.5f}, (Vector3){6.0f, 0.06f, 3.5f}, tape);
+        }
+
+        /* RF6: locked lab door beat — biometric scratch marks, never opens. */
+        {
+            Color door = (Color){22, 24, 28, 255};
+            Color frame = (Color){55, 58, 62, 255};
+            Color scratch = Fade((Color){90, 100, 110, 255}, 0.70f);
+            Color led = Fade((Color){255, 140, 40, 255},
+                             0.45f + 0.40f * (0.5f + 0.5f * sinf(ht * 2.2f)));
+            /* Door slab at bay rear */
+            DrawCube((Vector3){0.0f, 2.2f, -9.2f}, 3.2f, 4.4f, 0.18f, door);
+            DrawCubeWires((Vector3){0.0f, 2.2f, -9.2f}, 3.2f, 4.4f, 0.18f, frame);
+            DrawCube((Vector3){0.0f, 2.2f, -9.2f}, 3.6f, 4.8f, 0.08f, Fade(frame, 0.55f));
+            /* Biometric panel + amber LED */
+            DrawCube((Vector3){1.35f, 2.0f, -9.05f}, 0.35f, 0.55f, 0.12f, (Color){30, 32, 36, 255});
+            DrawSphere((Vector3){1.35f, 2.25f, -8.95f}, 0.06f, led);
+            /* Scratch marks on the lock */
+            DrawLine3D((Vector3){1.15f, 1.85f, -9.0f}, (Vector3){1.55f, 2.15f, -9.0f}, scratch);
+            DrawLine3D((Vector3){1.20f, 2.10f, -9.0f}, (Vector3){1.50f, 1.80f, -9.0f}, scratch);
+            DrawLine3D((Vector3){1.10f, 1.95f, -9.0f}, (Vector3){1.58f, 2.00f, -9.0f}, scratch);
+        }
+
         /* Shatter scar: darker veil + cracked floor hint behind the twins. */
         if (game->profile.shatter_scar) {
             DrawCircle3D((Vector3){0.0f, 0.04f, 0.0f}, 7.2f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
@@ -1263,11 +1506,11 @@ void md_render_frame(const MdGame *game)
             DrawLine3D((Vector3){-0.4f, 0.07f, -2.6f}, (Vector3){-2.0f, 0.07f, 0.3f}, crack);
         }
 
-        /* Facets owned: subtle mercury glyph under the twins (mute-test memory). */
+        /* Facets owned: subtle Corps stencil under the twins. */
         if (md_facet_any_owned(&game->facets)) {
             float gbreath = 0.45f + 0.55f * (0.5f + 0.5f * sinf(ht * 1.35f));
-            Color merc = Fade((Color){90, 200, 220, 255}, 0.18f + 0.14f * gbreath);
-            Color merc_soft = Fade((Color){60, 140, 160, 255}, 0.12f + 0.10f * gbreath);
+            Color merc = Fade(MD_COL_COLD, 0.20f + 0.12f * gbreath);
+            Color merc_soft = Fade(MD_COL_OLIVE, 0.14f + 0.10f * gbreath);
             DrawCircle3D((Vector3){0.0f, 0.06f, 0.0f}, 1.15f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                          merc_soft);
             DrawCircle3D((Vector3){0.0f, 0.07f, 0.0f}, 0.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
@@ -1278,12 +1521,29 @@ void md_render_frame(const MdGame *game)
             DrawLine3D((Vector3){-0.55f, 0.08f, 0.0f}, (Vector3){0.0f, 0.08f, -0.85f}, merc);
         }
 
-        /* Slightly hotter rim while idling on the hub. */
+        /* RF6: cold-copy ghost silhouettes on the dogtag wall (right bay). */
+        {
+            int gn = md_riftrun_ghost_count();
+            int show = gn < 4 ? gn : 4;
+            for (int gi = 0; gi < show; ++gi) {
+                float gx = 7.4f;
+                float gz = -2.4f + (float)gi * 1.55f;
+                float gy = 1.1f;
+                float breath = 0.08f * sinf(ht * 1.1f + (float)gi);
+                Color ghost_rim = Fade(MD_COL_COLD_HI, 0.28f + 0.08f * (0.5f + 0.5f * sinf(ht * 1.6f + gi)));
+                Color ghost_body = Fade(MD_COL_COLD, 0.32f);
+                DrawCube((Vector3){gx, gy + breath, gz}, 0.55f, 1.6f, 0.35f, ghost_body);
+                DrawCubeWires((Vector3){gx, gy + breath, gz}, 0.55f, 1.6f, 0.35f, ghost_rim);
+                DrawCube((Vector3){gx, gy + 1.05f + breath, gz}, 0.28f, 0.28f, 0.28f, ghost_rim);
+            }
+        }
+
+        /* Hot-trace player pad vs cold-copy twin pad — dust rings, not neon. */
         float glow = 0.55f + 0.45f * (0.5f + 0.5f * sinf(ht * 1.4f));
         DrawCircle3D((Vector3){-4.6f, 0.05f, 0.35f}, 1.35f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                     Fade((Color){255, 130, 55, 255}, 0.12f + 0.10f * glow));
+                     Fade(MD_COL_HOT, 0.16f + 0.10f * glow));
         DrawCircle3D((Vector3){4.6f, 0.05f, -0.35f}, 1.35f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                     Fade((Color){80, 210, 230, 255}, 0.12f + 0.10f * glow));
+                     Fade(MD_COL_COLD, 0.14f + 0.08f * glow));
     }
 
     float reform_pulse = 0.0f;
@@ -1303,13 +1563,68 @@ void md_render_frame(const MdGame *game)
     for (int i = 0; i < MD_MAX_FIGHTERS; i++) {
         int stage = 0;
         float pulse = 0.0f;
+        float cold = 0.0f;
         if (draw_src[i].ember_team) {
             stage = game->fight.player_legend;
+            /* RF6 Bay 7: hot-trace player plating (no polymer). */
         } else {
             stage = game->fight.rival_awakening;
             pulse = reform_pulse;
+            if (hub) {
+                /* RF6: cold-copy twin on the bay wall / idle showcase. */
+                cold = 0.55f;
+            } else if (game->fight.rift_run_active || game->riftrun.active) {
+                cold = game->fight.rr_copy_fidelity;
+                if (cold < 0.05f && !game->fight.ghost_rematch) {
+                    cold = 0.25f; /* Descent default polymer floor */
+                }
+                /* Act III silhouette convergence — plating stage rhymes player. */
+                if (cold >= 0.75f) {
+                    int pl = game->fight.player_legend;
+                    float blend = (cold - 0.75f) / 0.25f;
+                    if (blend > 1.0f) {
+                        blend = 1.0f;
+                    }
+                    stage = (int)((float)stage * (1.0f - blend) + (float)pl * blend + 0.5f);
+                    if (stage > 3) {
+                        stage = 3;
+                    }
+                }
+            }
         }
-        md_render_fighter_ex(&draw_src[i], stage, pulse, game->fight.reduce_flash);
+        md_render_fighter_ex(&draw_src[i], stage, pulse, game->fight.reduce_flash, cold);
+    }
+    /* RF2: sustained open-frame telegraph while Hard-Swap strips the arm. */
+    if (!hub && game->fight.hard_swap_enabled && game->fight.hard_swap_open > 0.0f) {
+        const MdFighter *p = &draw_src[MD_FIGHTER_PLAYER];
+        float frac = game->fight.hard_swap_open /
+                     (game->fight.hard_swap_open_max > 0.05f ? game->fight.hard_swap_open_max
+                                                             : MD_HARD_SWAP_OPEN_DUR);
+        if (frac < 0.0f) {
+            frac = 0.0f;
+        }
+        if (frac > 1.0f) {
+            frac = 1.0f;
+        }
+        float pulse = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)GetTime() * 14.0f));
+        Color amber = MD_COL_HOT_HI;
+        Color steel = MD_COL_STEEL;
+        float cx = p->position.x;
+        float cz = p->position.z;
+        float by = p->position.y;
+        float r = (p->radius > 0.05f) ? p->radius : 0.55f;
+        /* Exposed chassis band — amber rim where plating is open. */
+        DrawCircle3D((Vector3){cx, by + 0.08f, cz}, r * (1.35f + 0.25f * pulse),
+                     (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(amber, 0.35f + 0.25f * frac));
+        DrawCube((Vector3){cx, by + r * 1.4f, cz}, r * 0.35f * pulse, r * 0.18f * pulse,
+                 r * 0.35f * pulse, Fade(steel, 0.30f + 0.20f * frac));
+        /* Side hatch gaps */
+        float yaw = p->facing_yaw;
+        Vector3 right = {-sinf(yaw), 0.0f, cosf(yaw)};
+        Vector3 g0 = {cx - right.x * r * 0.9f, by + r * 1.1f, cz - right.z * r * 0.9f};
+        Vector3 g1 = {cx + right.x * r * 0.9f, by + r * 1.1f, cz + right.z * r * 0.9f};
+        DrawCube(g0, 0.14f + 0.04f * pulse, 0.10f, 0.14f + 0.04f * pulse, Fade(amber, 0.55f * frac));
+        DrawCube(g1, 0.14f + 0.04f * pulse, 0.10f, 0.14f + 0.04f * pulse, Fade(amber, 0.55f * frac));
     }
     if (!hub) {
         MdWeaponId pw = game->fight.selected_weapon;

@@ -12,6 +12,7 @@
 #include "weapons/weapons.h"
 
 #include "raylib.h"
+#include "render/palette.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -52,13 +53,13 @@ static const Color kPanelEdge = {48, 44, 40, 255};
 static const Color kTitle = {235, 225, 210, 255};
 static const Color kMuted = {160, 150, 140, 220};
 static const Color kHint = {200, 190, 175, 230};
-static const Color kEmber = {255, 120, 48, 255};
-static const Color kEmberHot = {255, 185, 90, 255};
+static const Color kEmber = MD_COL_HOT;
+static const Color kEmberHot = MD_COL_HOT_HI;
 static const Color kCardBg = {22, 20, 24, 245};
 static const Color kCardIdle = {55, 50, 46, 220};
 static const Color kCardText = {220, 212, 200, 255};
-static const Color kMercury = {90, 200, 220, 230};
-static const Color kMercuryHot = {140, 230, 245, 255};
+static const Color kMercury = MD_COL_COLD;
+static const Color kMercuryHot = MD_COL_COLD_HI;
 
 /* Tiny mercury diamond — Armory nick after beating APEX with this arm. */
 static void md_weapon_select_draw_nick(int cx, int cy, float scale, float alpha)

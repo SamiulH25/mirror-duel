@@ -1,6 +1,7 @@
 #include "render/arena.h"
 
 #include "arena/arena_def.h"
+#include "render/palette.h"
 
 #include "raylib.h"
 #include "rlgl.h"
@@ -12,14 +13,14 @@
 #define MD_PI 3.14159265358979323846f
 #endif
 
-/* Obsidian / void palette */
-static const Color kStone = {28, 26, 30, 255};
-static const Color kStoneDeep = {16, 14, 18, 255};
-static const Color kRim = {210, 200, 190, 255};
-static const Color kEmber = {255, 110, 42, 255};
-static const Color kEmberHot = {255, 180, 70, 255};
-static const Color kCyan = {70, 210, 230, 255};
-static const Color kCyanCold = {40, 140, 180, 255};
+/* Redline range — concrete, rust weld, fluorescent wash (no neon rift). */
+static const Color kStone = MD_COL_STONE;
+static const Color kStoneDeep = MD_COL_STONE_DEEP;
+static const Color kRim = MD_COL_RIM;
+static const Color kEmber = MD_COL_RUST;
+static const Color kEmberHot = MD_COL_HOT_HI;
+static const Color kCyan = MD_COL_STEEL;
+static const Color kCyanCold = MD_COL_COLD;
 
 #define MD_ARENA_DRIFT_COUNT 28
 #define MD_ARENA_SUCK_COUNT 36
@@ -78,22 +79,21 @@ static void md_arena_crack_seg(Vector3 a, Vector3 b, Color warm, Color cool, boo
                                float pulse)
 {
     Color c = use_warm ? warm : cool;
-    Color cSoft = use_warm ? Fade(kEmberHot, 0.55f) : Fade(kCyanCold, 0.55f);
-    float glow = 0.70f + 0.30f * pulse;
+    Color cSoft = use_warm ? Fade(MD_COL_RUST, 0.45f) : Fade(MD_COL_STEEL, 0.45f);
+    float glow = 0.55f + 0.20f * pulse; /* weld bead read, not neon breath */
 
     a.y = 0.04f;
     b.y = 0.04f;
     DrawLine3D(a, b, Fade(c, glow));
-    DrawCylinderEx(a, b, 0.035f * (0.9f + 0.15f * pulse), 0.02f, 6, Fade(c, 0.85f * glow));
-    DrawLine3D((Vector3){a.x, 0.06f, a.z}, (Vector3){b.x, 0.06f, b.z}, Fade(cSoft, glow));
+    DrawCylinderEx(a, b, 0.028f, 0.018f, 5, Fade(c, 0.75f * glow));
+    DrawLine3D((Vector3){a.x, 0.055f, a.z}, (Vector3){b.x, 0.055f, b.z}, Fade(cSoft, glow * 0.7f));
 }
 
 static void md_arena_draw_cracks(float radius, float pulse)
 {
-    /* Hand-authored rift veins — warm on one half, cold accents opposite. */
+    /* Deck weld seams / scored concrete — rust vs steel, no lava/cyan nexus. */
     const float r = radius * 0.92f;
 
-    /* Ember primary veins (NE / center) */
     md_arena_crack_seg((Vector3){0.0f, 0.0f, 0.0f}, (Vector3){r * 0.55f, 0.0f, r * 0.35f}, kEmber,
                        kCyan, true, pulse);
     md_arena_crack_seg((Vector3){r * 0.55f, 0.0f, r * 0.35f}, (Vector3){r * 0.88f, 0.0f, r * 0.18f},
@@ -105,7 +105,6 @@ static void md_arena_draw_cracks(float radius, float pulse)
     md_arena_crack_seg((Vector3){-r * 0.48f, 0.0f, r * 0.55f}, (Vector3){-r * 0.72f, 0.0f, r * 0.78f},
                        kEmber, kCyan, true, pulse);
 
-    /* Cold mercury veins (SW opposite) */
     md_arena_crack_seg((Vector3){0.0f, 0.0f, 0.0f}, (Vector3){-r * 0.50f, 0.0f, -r * 0.40f}, kEmber,
                        kCyan, false, pulse);
     md_arena_crack_seg((Vector3){-r * 0.50f, 0.0f, -r * 0.40f},
@@ -117,10 +116,9 @@ static void md_arena_draw_cracks(float radius, float pulse)
     md_arena_crack_seg((Vector3){r * 0.62f, 0.0f, -r * 0.48f}, (Vector3){r * 0.80f, 0.0f, -r * 0.72f},
                        kEmber, kCyan, false, pulse);
 
-    /* Soft core glow at rift nexus — breathes with crack pulse. */
-    float core = 0.30f + 0.20f * pulse;
-    DrawSphere((Vector3){0.0f, 0.05f, 0.0f}, 0.18f + 0.04f * pulse, Fade(kEmberHot, core));
-    DrawSphere((Vector3){0.0f, 0.05f, 0.0f}, 0.10f + 0.03f * pulse, Fade(kCyan, core + 0.05f));
+    /* Center hatch scuff — flat plate, not glowing orbs. */
+    DrawCube((Vector3){0.0f, 0.03f, 0.0f}, 0.55f, 0.04f, 0.55f, Fade(MD_COL_STEEL, 0.55f + 0.15f * pulse));
+    DrawCubeWires((Vector3){0.0f, 0.03f, 0.0f}, 0.55f, 0.04f, 0.55f, Fade(MD_COL_RIM, 0.40f));
 }
 
 static void md_arena_draw_shards(void)
@@ -152,7 +150,7 @@ static void md_arena_draw_shards(void)
     }
 }
 
-/* Soft ember/mercury motes drifting above the deck (time-driven, no heap). */
+/* Dust / grit flecks above the deck (no bloom orbs). */
 static void md_arena_draw_drift_particles(float radius, float t)
 {
     for (int i = 0; i < MD_ARENA_DRIFT_COUNT; i++) {
@@ -160,18 +158,17 @@ static void md_arena_draw_drift_particles(float radius, float t)
         float orbit = fmodf(t * (0.08f + fmodf(seed * 0.13f, 0.12f)) + seed, 1.0f);
         float ang = seed * 1.7f + t * (0.15f + fmodf(seed, 0.25f));
         float rad = radius * (0.15f + 0.70f * fmodf(seed * 0.37f, 1.0f));
-        float y = 0.35f + 1.8f * fabsf(sinf(orbit * PI)) + 0.25f * sinf(t * 1.4f + seed);
-        bool ember = (i & 1) == 0;
-        Color c = ember ? kEmberHot : kCyan;
-        float a = 0.25f + 0.35f * (1.0f - fabsf(orbit * 2.0f - 1.0f));
+        float y = 0.25f + 1.2f * fabsf(sinf(orbit * PI)) + 0.15f * sinf(t * 1.4f + seed);
+        bool warm = (i & 1) == 0;
+        Color c = warm ? MD_COL_MUD : MD_COL_STEEL;
+        float a = 0.18f + 0.22f * (1.0f - fabsf(orbit * 2.0f - 1.0f));
         Vector3 p = {cosf(ang) * rad, y, sinf(ang) * rad};
-        float sz = ember ? 0.07f : 0.06f;
-        DrawSphere(p, sz, Fade(c, a));
-        DrawSphere(p, sz * 1.8f, Fade(c, a * 0.35f));
+        float sz = 0.04f;
+        DrawCube(p, sz, sz * 0.6f, sz, Fade(c, a));
     }
 }
 
-/* Ring-edge rift suck — particles spiral inward and fall into the void. */
+/* Rim dust falling into the shaft — grit, not neon suck. */
 static void md_arena_draw_suck_particles(float radius, float t)
 {
     for (int i = 0; i < MD_ARENA_SUCK_COUNT; i++) {
@@ -181,62 +178,58 @@ static void md_arena_draw_suck_particles(float radius, float t)
         float swirl = ang0 + life * 2.8f + t * 0.4f;
         float rad = radius * (1.02f - life * 0.55f);
         float y = 0.12f - life * 1.6f;
-        bool ember = (i % 3) != 0;
-        Color c = ember ? kEmber : kCyanCold;
-        float a = (1.0f - life) * (0.45f + 0.40f * (ember ? 1.0f : 0.85f));
+        bool warm = (i % 3) != 0;
+        Color c = warm ? MD_COL_RUST : MD_COL_STEEL;
+        float a = (1.0f - life) * 0.40f;
         Vector3 p = {cosf(swirl) * rad, y, sinf(swirl) * rad};
-        float sz = 0.05f + (1.0f - life) * 0.06f;
-        DrawSphere(p, sz, Fade(c, a));
-        if ((i & 3) == 0) {
-            Vector3 outer = {cosf(ang0) * radius * 1.05f, 0.08f, sinf(ang0) * radius * 1.05f};
-            DrawLine3D(outer, p, Fade(c, a * 0.45f));
-        }
+        float sz = 0.035f + (1.0f - life) * 0.04f;
+        DrawCube(p, sz, sz, sz, Fade(c, a));
     }
 }
 
-/* Hollow Crown — deep well shaft + breathing cyan/ember lip. */
+/* Hollow Crown — service shaft: oil stain + rust lip, no energy hearth. */
 static void md_arena_draw_crown_well(const MdArenaHole *h, float pulse, float t)
 {
     float r = h->radius;
     Vector3 c = {h->cx, 0.0f, h->cz};
+    (void)pulse;
 
-    /* Cut the deck: dark plug then nested shaft into the void. */
-    DrawCylinder((Vector3){c.x, -0.05f, c.z}, r, r, 0.12f, 40, (Color){8, 7, 10, 255});
+    /* Cut the deck: nested concrete shaft into black. */
+    DrawCylinder((Vector3){c.x, -0.05f, c.z}, r, r, 0.12f, 40, (Color){14, 12, 10, 255});
     DrawCylinder((Vector3){c.x, -0.70f, c.z}, r * 0.98f, r * 0.88f, 0.75f, 36, kStoneDeep);
     DrawCylinder((Vector3){c.x, -1.55f, c.z}, r * 0.86f, r * 0.55f, 1.05f, 28,
-                 (Color){10, 9, 12, 255});
+                 (Color){12, 10, 8, 255});
     DrawCylinder((Vector3){c.x, -2.40f, c.z}, r * 0.50f, r * 0.18f, 0.95f, 20,
-                 (Color){6, 5, 8, 255});
+                 (Color){8, 6, 5, 255});
 
-    /* Raised stone lip. */
-    DrawCylinderWires((Vector3){c.x, 0.06f, c.z}, r * 1.02f, r * 1.02f, 0.10f, 40, kRim);
+    /* Raised iron lip + hazard paint ticks. */
+    DrawCylinderWires((Vector3){c.x, 0.06f, c.z}, r * 1.02f, r * 1.02f, 0.10f, 40, MD_COL_STEEL);
     DrawCircle3D((Vector3){c.x, 0.05f, c.z}, r * 1.01f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kRim, 0.55f));
-
-    /* Well glow — cyan rim, ember heart below. */
-    float breath = 0.55f + 0.45f * pulse;
+                 Fade(MD_COL_STEEL, 0.55f));
     DrawCircle3D((Vector3){c.x, 0.04f, c.z}, r, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kCyan, 0.30f + 0.25f * breath));
-    DrawCircle3D((Vector3){c.x, 0.03f, c.z}, r * 1.06f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kCyanCold, 0.14f + 0.12f * breath));
-    DrawCircle3D((Vector3){c.x, -0.35f, c.z}, r * 0.82f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kEmber, 0.22f + 0.18f * breath));
-    DrawCircle3D((Vector3){c.x, -0.85f, c.z}, r * 0.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kEmberHot, 0.16f + 0.14f * breath));
-    DrawSphere((Vector3){c.x, -1.15f, c.z}, 0.35f + 0.08f * pulse, Fade(kEmberHot, 0.22f + 0.12f * pulse));
-    DrawSphere((Vector3){c.x, -1.15f, c.z}, 0.18f + 0.05f * pulse, Fade(kCyan, 0.18f + 0.10f * pulse));
+                 Fade(MD_COL_RUST, 0.35f));
+    DrawCircle3D((Vector3){c.x, 0.035f, c.z}, r * 1.06f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(MD_COL_OLIVE, 0.18f));
 
-    /* Motives falling into the well. */
-    for (int i = 0; i < 14; i++) {
+    /* Oil film lower in the shaft — flat discs, not glowing orbs. */
+    DrawCircle3D((Vector3){c.x, -0.45f, c.z}, r * 0.78f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade((Color){28, 24, 18, 255}, 0.55f));
+    DrawCircle3D((Vector3){c.x, -0.95f, c.z}, r * 0.50f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade((Color){18, 14, 10, 255}, 0.70f));
+    DrawCube((Vector3){c.x, -1.20f, c.z}, 0.55f, 0.12f, 0.55f, Fade(MD_COL_RUST, 0.40f));
+
+    /* Debris grit falling in — cubes, not energy motes. */
+    for (int i = 0; i < 12; i++) {
         float seed = (float)i * 1.73f;
-        float life = fmodf(t * (0.28f + fmodf(seed * 0.09f, 0.2f)) + seed, 1.0f);
-        float ang = seed * 2.4f + life * 1.6f;
-        float rad = r * (0.92f - life * 0.75f);
-        float y = 0.08f - life * 2.2f;
-        Color ccol = (i & 1) ? kCyan : kEmber;
-        float a = (1.0f - life) * 0.55f;
-        DrawSphere((Vector3){c.x + cosf(ang) * rad, y, c.z + sinf(ang) * rad},
-                   0.05f + (1.0f - life) * 0.04f, Fade(ccol, a));
+        float life = fmodf(t * (0.22f + fmodf(seed * 0.09f, 0.2f)) + seed, 1.0f);
+        float ang = seed * 2.4f + life * 1.2f;
+        float rad = r * (0.90f - life * 0.70f);
+        float y = 0.06f - life * 2.0f;
+        Color ccol = (i & 1) ? MD_COL_STEEL : MD_COL_RUST;
+        float a = (1.0f - life) * 0.45f;
+        float sz = 0.04f + (1.0f - life) * 0.035f;
+        DrawCube((Vector3){c.x + cosf(ang) * rad, y, c.z + sinf(ang) * rad}, sz, sz, sz,
+                 Fade(ccol, a));
     }
 }
 
@@ -278,38 +271,38 @@ static void md_arena_draw_spire_bridge(const MdArenaBridge *b, float pulse, floa
         }
     }
 
-    /* Ember/cyan edge rails. */
+    /* Rust / steel edge rails — painted pipe, not energy. */
     Vector3 e0a = {b->ax + px * hw, 0.06f, b->az + pz * hw};
     Vector3 e0b = {b->bx + px * hw, 0.06f, b->bz + pz * hw};
     Vector3 e1a = {b->ax - px * hw, 0.06f, b->az - pz * hw};
     Vector3 e1b = {b->bx - px * hw, 0.06f, b->bz - pz * hw};
-    DrawLine3D(e0a, e0b, Fade(kEmber, 0.35f + 0.20f * pulse));
-    DrawLine3D(e1a, e1b, Fade(kCyan, 0.30f + 0.18f * pulse));
-    DrawCylinderEx(e0a, e0b, 0.03f, 0.025f, 4, Fade(kEmberHot, 0.45f));
-    DrawCylinderEx(e1a, e1b, 0.03f, 0.025f, 4, Fade(kCyanCold, 0.40f));
+    DrawLine3D(e0a, e0b, Fade(MD_COL_RUST, 0.40f + 0.12f * pulse));
+    DrawLine3D(e1a, e1b, Fade(MD_COL_STEEL, 0.35f + 0.10f * pulse));
+    DrawCylinderEx(e0a, e0b, 0.03f, 0.025f, 4, Fade(MD_COL_RUST, 0.55f));
+    DrawCylinderEx(e1a, e1b, 0.03f, 0.025f, 4, Fade(MD_COL_STEEL, 0.50f));
 }
 
 static void md_arena_draw_spire_void(float radius, float pulse, float t)
 {
-    /* Soft void under the cross — rings/spheres only (no solid cylinder lid). */
+    /* Dusty void under the cross — no glowing hearths. */
     DrawCircle3D((Vector3){0.0f, -0.55f, 0.0f}, radius * 1.10f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kCyanCold, 0.10f + 0.06f * pulse));
+                 Fade(MD_COL_OLIVE, 0.10f + 0.04f * pulse));
     DrawCircle3D((Vector3){0.0f, -0.95f, 0.0f}, radius * 0.85f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kEmber, 0.08f + 0.06f * pulse));
+                 Fade(MD_COL_RUST, 0.08f + 0.04f * pulse));
     DrawCircle3D((Vector3){0.0f, -1.35f, 0.0f}, radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade((Color){4, 5, 8, 255}, 0.55f));
-    DrawSphere((Vector3){0.0f, -1.4f, 0.0f}, 0.55f + 0.12f * pulse, Fade(kEmberHot, 0.12f + 0.08f * pulse));
-    DrawSphere((Vector3){0.0f, -1.4f, 0.0f}, 0.28f, Fade(kCyan, 0.10f + 0.06f * pulse));
+                 Fade((Color){8, 7, 6, 255}, 0.60f));
+    DrawCube((Vector3){0.0f, -1.35f, 0.0f}, 0.9f, 0.15f, 0.9f, Fade(MD_COL_STONE_DEEP, 0.55f));
 
-    /* Mist motes drifting in the void under the bridges. */
-    for (int i = 0; i < 22; i++) {
+    /* Grit flecks drifting under the bridges. */
+    for (int i = 0; i < 18; i++) {
         float seed = (float)i * 2.17f;
-        float ang = seed + t * (0.12f + fmodf(seed, 0.2f));
+        float ang = seed + t * (0.10f + fmodf(seed, 0.2f));
         float rad = radius * (0.25f + 0.70f * fmodf(seed * 0.41f, 1.0f));
-        float y = -0.35f - 1.4f * fmodf(seed * 0.33f, 1.0f) + 0.2f * sinf(t + seed);
-        Color c = (i & 1) ? kCyanCold : kEmber;
-        float a = 0.12f + 0.10f * (0.5f + 0.5f * sinf(t * 1.3f + seed));
-        DrawSphere((Vector3){cosf(ang) * rad, y, sinf(ang) * rad}, 0.08f, Fade(c, a));
+        float y = -0.35f - 1.4f * fmodf(seed * 0.33f, 1.0f) + 0.15f * sinf(t + seed);
+        Color c = (i & 1) ? MD_COL_STEEL : MD_COL_RUST;
+        float a = 0.14f + 0.08f * (0.5f + 0.5f * sinf(t * 1.1f + seed));
+        float sz = 0.05f + 0.03f * fmodf(seed, 1.0f);
+        DrawCube((Vector3){cosf(ang) * rad, y, sinf(ang) * rad}, sz, sz, sz, Fade(c, a));
     }
 }
 
@@ -345,18 +338,19 @@ static void md_arena_draw_moats_pair(const MdArenaDef *def, float pulse, float t
 
     float mx = 0.5f * (a->cx + b->cx);
     float mz = 0.5f * (a->cz + b->cz);
-    DrawSphere((Vector3){mx, 0.06f, mz}, 0.22f + 0.05f * pulse, Fade(kEmberHot, 0.18f + 0.10f * pulse));
-    DrawSphere((Vector3){mx, 0.06f, mz}, 0.12f, Fade(kCyan, 0.16f + 0.08f * pulse));
+    /* Survey marker plate between moats — painted steel, not nexus orb. */
+    DrawCube((Vector3){mx, 0.05f, mz}, 0.35f, 0.06f, 0.35f, Fade(MD_COL_STEEL, 0.70f));
+    DrawCubeWires((Vector3){mx, 0.05f, mz}, 0.35f, 0.06f, 0.35f, Fade(MD_COL_RUST, 0.55f));
 
-    /* Paired outer accents: ember on well A, mercury on well B. */
+    /* Paired outer accents: rust lip A, olive lip B. */
     DrawCircle3D((Vector3){a->cx, 0.055f, a->cz}, a->radius * 1.12f, (Vector3){1.0f, 0.0f, 0.0f},
-                 90.0f, Fade(kEmber, 0.18f + 0.14f * pulse));
+                 90.0f, Fade(MD_COL_RUST, 0.22f + 0.08f * pulse));
     DrawCircle3D((Vector3){a->cx, 0.05f, a->cz}, a->radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f},
-                 90.0f, Fade(kEmberHot, 0.08f + 0.06f * pulse));
+                 90.0f, Fade(MD_COL_HOT_HI, 0.08f + 0.04f * pulse));
     DrawCircle3D((Vector3){b->cx, 0.055f, b->cz}, b->radius * 1.12f, (Vector3){1.0f, 0.0f, 0.0f},
-                 90.0f, Fade(kCyan, 0.18f + 0.14f * pulse));
+                 90.0f, Fade(MD_COL_OLIVE, 0.22f + 0.08f * pulse));
     DrawCircle3D((Vector3){b->cx, 0.05f, b->cz}, b->radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f},
-                 90.0f, Fade(kCyanCold, 0.08f + 0.06f * pulse));
+                 90.0f, Fade(MD_COL_COLD, 0.08f + 0.04f * pulse));
 
     /* Short paired ticks along the diagonal — twin-wound read. */
     float dx = b->cx - a->cx;
@@ -370,7 +364,7 @@ static void md_arena_draw_moats_pair(const MdArenaDef *def, float pulse, float t
             float x = a->cx + dx * u;
             float z = a->cz + dz * u;
             float tick = 0.55f + 0.08f * sinf(t * 1.8f + (float)i);
-            Color c = (i & 1) ? kEmber : kCyan;
+            Color c = (i & 1) ? MD_COL_RUST : MD_COL_STEEL;
             DrawLine3D((Vector3){x - nx * tick, 0.05f, z - nz * tick},
                        (Vector3){x + nx * tick, 0.05f, z + nz * tick}, Fade(c, 0.28f + 0.12f * pulse));
         }
@@ -439,25 +433,26 @@ static void md_arena_draw_garden_bridge(const MdArenaBridge *b, float pulse, flo
         float thick = 0.045f + 0.035f * fmodf((float)(i + idx) * 0.37f, 1.0f);
         DrawCylinderEx(p0, p1, thick, thick * 0.75f, 3, plate);
         if ((i % 2) == 0) {
-            Color chip = warm_rail ? kEmber : kCyan;
+            Color chip = warm_rail ? MD_COL_RUST : MD_COL_STEEL;
             DrawLine3D(p0, p1, Fade(chip, 0.16f + 0.10f * pulse));
         }
-        /* Occasional broken corner flecks. */
+        /* Occasional broken corner flecks — scrap cubes. */
         if ((i % 4) == 1) {
             Vector3 tip = {x + px * half * 1.08f, 0.07f + wobble, z + pz * half * 1.08f};
-            DrawSphere(tip, 0.06f, Fade(warm_rail ? kEmberHot : kCyan, 0.35f + 0.15f * pulse));
+            DrawCube(tip, 0.08f, 0.06f, 0.08f,
+                     Fade(warm_rail ? MD_COL_HOT_HI : MD_COL_STEEL, 0.40f + 0.10f * pulse));
         }
     }
 
-    /* Broken edge rails — discontinuous, more shard than plank. */
+    /* Broken edge rails — discontinuous, more scrap than neon. */
     Vector3 e0a = {b->ax + px * hw, 0.06f, b->az + pz * hw};
     Vector3 e0b = {b->bx + px * hw, 0.06f, b->bz + pz * hw};
     Vector3 e1a = {b->ax - px * hw, 0.06f, b->az - pz * hw};
     Vector3 e1b = {b->bx - px * hw, 0.06f, b->bz - pz * hw};
-    Color rail_a = warm_rail ? kEmber : kCyan;
-    Color rail_b = warm_rail ? kCyan : kEmber;
-    DrawLine3D(e0a, e0b, Fade(rail_a, 0.28f + 0.18f * pulse));
-    DrawLine3D(e1a, e1b, Fade(rail_b, 0.26f + 0.16f * pulse));
+    Color rail_a = warm_rail ? MD_COL_RUST : MD_COL_STEEL;
+    Color rail_b = warm_rail ? MD_COL_STEEL : MD_COL_RUST;
+    DrawLine3D(e0a, e0b, Fade(rail_a, 0.28f + 0.12f * pulse));
+    DrawLine3D(e1a, e1b, Fade(rail_b, 0.26f + 0.10f * pulse));
 
     /* Segmented rail dashes instead of continuous Spire cylinders. */
     for (int s = 0; s < 5; ++s) {
@@ -470,40 +465,38 @@ static void md_arena_draw_garden_bridge(const MdArenaBridge *b, float pulse, flo
         Vector3 r1 = {e0a.x + (e0b.x - e0a.x) * u1, 0.07f, e0a.z + (e0b.z - e0a.z) * u1};
         Vector3 s0 = {e1a.x + (e1b.x - e1a.x) * u0, 0.07f, e1a.z + (e1b.z - e1a.z) * u0};
         Vector3 s1 = {e1a.x + (e1b.x - e1a.x) * u1, 0.07f, e1a.z + (e1b.z - e1a.z) * u1};
-        DrawCylinderEx(r0, r1, 0.025f, 0.02f, 3, Fade(warm_rail ? kEmberHot : kCyanCold, 0.50f));
-        DrawCylinderEx(s0, s1, 0.025f, 0.02f, 3, Fade(warm_rail ? kCyanCold : kEmberHot, 0.45f));
+        DrawCylinderEx(r0, r1, 0.025f, 0.02f, 3, Fade(warm_rail ? MD_COL_HOT_HI : MD_COL_COLD, 0.50f));
+        DrawCylinderEx(s0, s1, 0.025f, 0.02f, 3, Fade(warm_rail ? MD_COL_COLD : MD_COL_HOT_HI, 0.45f));
     }
 }
 
 static void md_arena_draw_garden_void(float radius, float pulse, float t)
 {
-    /* Fractured void under the panes — rings only, no solid cylinder lid. */
+    /* Fractured void under the panes — mud wash, no energy beds. */
     DrawCircle3D((Vector3){0.0f, -0.50f, 0.0f}, radius * 1.12f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kCyanCold, 0.09f + 0.06f * pulse));
+                 Fade(MD_COL_OLIVE, 0.09f + 0.04f * pulse));
     DrawCircle3D((Vector3){0.0f, -0.88f, 0.0f}, radius * 0.78f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kEmber, 0.09f + 0.07f * pulse));
+                 Fade(MD_COL_RUST, 0.09f + 0.04f * pulse));
     DrawCircle3D((Vector3){0.0f, -1.15f, 0.0f}, radius * 0.48f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kCyan, 0.07f + 0.05f * pulse));
+                 Fade(MD_COL_STEEL, 0.07f + 0.03f * pulse));
     DrawCircle3D((Vector3){0.0f, -1.40f, 0.0f}, radius * 1.22f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade((Color){3, 4, 7, 255}, 0.60f));
+                 Fade((Color){6, 5, 4, 255}, 0.60f));
 
-    /* Offset ember / mercury hearths — garden beds in the void. */
-    DrawSphere((Vector3){-2.4f, -1.35f, 1.8f}, 0.38f + 0.08f * pulse,
-               Fade(kEmberHot, 0.14f + 0.08f * pulse));
-    DrawSphere((Vector3){2.6f, -1.45f, -1.6f}, 0.32f + 0.07f * pulse,
-               Fade(kCyan, 0.12f + 0.07f * pulse));
-    DrawSphere((Vector3){0.0f, -1.55f, 0.0f}, 0.22f, Fade(kEmber, 0.10f + 0.06f * pulse));
+    /* Scrap crates in the void — garden beds become junk piles. */
+    DrawCube((Vector3){-2.4f, -1.35f, 1.8f}, 0.55f, 0.22f, 0.45f, Fade(MD_COL_RUST, 0.45f));
+    DrawCube((Vector3){2.6f, -1.45f, -1.6f}, 0.48f, 0.18f, 0.40f, Fade(MD_COL_STEEL, 0.40f));
+    DrawCube((Vector3){0.0f, -1.55f, 0.0f}, 0.35f, 0.14f, 0.35f, Fade(MD_COL_STONE_DEEP, 0.55f));
 
-    /* Mist motes — keep under Spire's 22. */
-    for (int i = 0; i < 18; i++) {
+    /* Grit motes. */
+    for (int i = 0; i < 16; i++) {
         float seed = (float)i * 2.41f;
-        float ang = seed + t * (0.10f + fmodf(seed, 0.18f));
+        float ang = seed + t * (0.08f + fmodf(seed, 0.18f));
         float rad = radius * (0.20f + 0.72f * fmodf(seed * 0.39f, 1.0f));
-        float y = -0.30f - 1.5f * fmodf(seed * 0.29f, 1.0f) + 0.18f * sinf(t * 1.1f + seed);
-        Color c = (i % 3 == 0) ? kEmberHot : ((i & 1) ? kCyan : kEmber);
-        float a = 0.11f + 0.11f * (0.5f + 0.5f * sinf(t * 1.45f + seed));
-        float sz = 0.06f + 0.03f * fmodf(seed, 1.0f);
-        DrawSphere((Vector3){cosf(ang) * rad, y, sinf(ang) * rad}, sz, Fade(c, a));
+        float y = -0.30f - 1.5f * fmodf(seed * 0.29f, 1.0f) + 0.14f * sinf(t * 1.1f + seed);
+        Color c = (i % 3 == 0) ? MD_COL_HOT_HI : ((i & 1) ? MD_COL_STEEL : MD_COL_RUST);
+        float a = 0.12f + 0.08f * (0.5f + 0.5f * sinf(t * 1.2f + seed));
+        float sz = 0.045f + 0.025f * fmodf(seed, 1.0f);
+        DrawCube((Vector3){cosf(ang) * rad, y, sinf(ang) * rad}, sz, sz, sz, Fade(c, a));
     }
 }
 
@@ -652,26 +645,122 @@ void md_arena_draw(const MdFightState *fight)
         md_arena_draw_cracks(radius, crack_pulse);
     }
 
-    /* Bridge floors own their void motes; skip deck drift/suck. */
+    /* Bridge floors own their void motes; sealed pads skip rim suck. */
     if (aid != MD_ARENA_SPIRE_WALK && aid != MD_ARENA_SHARD_GARDEN) {
         md_arena_draw_drift_particles(radius, t);
-        /* Cage is sealed iron — no void-rim suck. */
-        if (aid != MD_ARENA_CAGE) {
+        bool lethal_rim = (def != NULL) ? def->rim_lethal : true;
+        if (aid != MD_ARENA_CAGE && lethal_rim) {
             md_arena_draw_suck_particles(radius, t);
         }
     }
 
-    /* Soft under-glow ring into the void */
+    /* Soft under-deck wash — mud/rust, not neon void. */
     DrawCircle3D((Vector3){0.0f, -0.55f, 0.0f}, radius * 1.08f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kEmber, 0.18f + 0.08f * crack_pulse));
+                 Fade(MD_COL_RUST, 0.14f + 0.05f * crack_pulse));
     DrawCircle3D((Vector3){0.0f, -0.70f, 0.0f}, radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kCyanCold, 0.12f + 0.06f * crack_pulse));
+                 Fade(MD_COL_OLIVE, 0.10f + 0.04f * crack_pulse));
 
-    /* Rim edge glow — subtle suck halo. */
+    /* Rim edge scuff — dust halo. */
     DrawCircle3D((Vector3){0.0f, 0.04f, 0.0f}, radius * 1.015f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kEmber, 0.12f + 0.10f * crack_pulse));
+                 Fade(MD_COL_RUST, 0.10f + 0.06f * crack_pulse));
     DrawCircle3D((Vector3){0.0f, 0.05f, 0.0f}, radius * 1.03f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kCyanCold, 0.08f + 0.08f * crack_pulse));
+                 Fade(MD_COL_STEEL, 0.07f + 0.05f * crack_pulse));
+
+    /* RF7: Descent floor skins — surplus military early → clean-room strips deeper.
+     * Uses rr_descent_node (1..N) + fidelity; skips bridge voids (own geometry). */
+    if (fight != NULL && fight->rift_run_active && fight->rr_descent_node > 0 &&
+        aid != MD_ARENA_SPIRE_WALK && aid != MD_ARENA_SHARD_GARDEN) {
+        int node = fight->rr_descent_node;
+        float deep = fight->rr_copy_fidelity;
+        if (deep < 0.0f) {
+            deep = 0.0f;
+        }
+        if (deep > 1.0f) {
+            deep = 1.0f;
+        }
+        /* Node band also drives skin even when fidelity stub is low. */
+        float band = 0.0f;
+        if (node >= 7) {
+            band = 0.85f;
+        } else if (node >= 4) {
+            band = 0.45f;
+        } else {
+            band = 0.12f;
+        }
+        float lab = deep > band ? deep : band;
+        if (fight->rr_prime_equal) {
+            lab = 1.0f;
+        }
+        float surplus = 1.0f - lab;
+
+        if (surplus > 0.08f) {
+            /* Surplus range: hazard tape chevrons + olive deck wash + Corps stencil ticks. */
+            Color olive = Fade((Color){78, 82, 52, 255}, 0.10f + 0.10f * surplus);
+            Color tape = Fade((Color){210, 165, 40, 255}, 0.22f + 0.18f * surplus);
+            Color tape_blk = Fade((Color){18, 16, 14, 255}, 0.28f + 0.20f * surplus);
+            DrawCircle3D((Vector3){0.0f, 0.045f, 0.0f}, radius * 0.94f, (Vector3){1.0f, 0.0f, 0.0f},
+                         90.0f, olive);
+            /* Parallel hazard strips across the deck. */
+            for (int s = -2; s <= 2; ++s) {
+                float z = (float)s * (radius * 0.28f);
+                Vector3 a = {-radius * 0.78f, 0.055f, z};
+                Vector3 b = {radius * 0.78f, 0.055f, z};
+                DrawCylinderEx(a, b, 0.06f, 0.05f, 4, tape);
+                DrawCylinderEx((Vector3){a.x, 0.058f, a.z + 0.14f},
+                               (Vector3){b.x, 0.058f, b.z + 0.14f}, 0.04f, 0.035f, 4, tape_blk);
+            }
+            /* Corner stencil ticks — range survey marks. */
+            static const float kTick[4][2] = {
+                {0.62f, 0.62f}, {-0.62f, 0.62f}, {0.62f, -0.62f}, {-0.62f, -0.62f}};
+            for (int i = 0; i < 4; ++i) {
+                float tx = kTick[i][0] * radius;
+                float tz = kTick[i][1] * radius;
+                DrawCube((Vector3){tx, 0.06f, tz}, 0.55f, 0.04f, 0.12f, Fade(tape, 0.55f));
+                DrawCube((Vector3){tx, 0.06f, tz}, 0.12f, 0.04f, 0.55f, Fade(tape, 0.55f));
+            }
+        }
+
+        if (lab > 0.20f) {
+            /* Clean-room: sick fluorescent tubes + sterile strip lanes (no cyan). */
+            float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.05f));
+            Color fluoro = Fade(MD_COL_COLD_HI, (0.06f + 0.10f * lab) * breath);
+            Color lane = Fade(MD_COL_PAPER, 0.14f + 0.18f * lab);
+            Color poly = Fade(MD_COL_STEEL, 0.05f + 0.08f * lab);
+            DrawCircle3D((Vector3){0.0f, 2.6f, 0.0f}, radius * 0.88f, (Vector3){1.0f, 0.0f, 0.0f},
+                         90.0f, fluoro);
+            DrawCircle3D((Vector3){0.0f, 0.05f, 0.0f}, radius * 0.96f, (Vector3){1.0f, 0.0f, 0.0f},
+                         90.0f, poly);
+            /* Orthogonal clean-room strip grid. */
+            for (int s = -3; s <= 3; ++s) {
+                float u = (float)s * (radius * 0.22f);
+                DrawCylinderEx((Vector3){-radius * 0.85f, 0.052f, u},
+                               (Vector3){radius * 0.85f, 0.052f, u}, 0.035f, 0.03f, 4, lane);
+                DrawCylinderEx((Vector3){u, 0.052f, -radius * 0.85f},
+                               (Vector3){u, 0.052f, radius * 0.85f}, 0.035f, 0.03f, 4, lane);
+            }
+            /* Lab door rail hint at far rim — sealed science underneath. */
+            DrawCircle3D((Vector3){0.0f, 0.07f, radius * 0.82f}, 1.1f, (Vector3){1.0f, 0.0f, 0.0f},
+                         90.0f, Fade(MD_COL_COLD, 0.12f + 0.10f * lab));
+        }
+    }
+
+    /* RF5: Prime Draft chamber — briefing-room equal lighting (fluorescent wash). */
+    if (fight != NULL && fight->rr_prime_equal) {
+        float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.15f));
+        Color fluoro = Fade((Color){210, 205, 190, 255}, 0.10f + 0.06f * breath);
+        Color strip = Fade((Color){180, 190, 200, 255}, 0.14f + 0.08f * breath);
+        DrawCircle3D((Vector3){0.0f, 2.8f, 0.0f}, radius * 0.92f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                     fluoro);
+        DrawCircle3D((Vector3){0.0f, 0.06f, 0.0f}, radius * 0.96f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                     Fade((Color){200, 198, 185, 255}, 0.08f + 0.04f * breath));
+        /* Equal pads under both frames — same weight, same light. */
+        DrawCircle3D((Vector3){-4.2f, 0.07f, 0.0f}, 1.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, strip);
+        DrawCircle3D((Vector3){4.2f, 0.07f, 0.0f}, 1.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, strip);
+        DrawCircle3D((Vector3){-4.2f, 0.08f, 0.0f}, 0.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                     Fade(WHITE, 0.10f + 0.06f * breath));
+        DrawCircle3D((Vector3){4.2f, 0.08f, 0.0f}, 0.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                     Fade(WHITE, 0.10f + 0.06f * breath));
+    }
 
     /* Staredown: brighter rim so the arena holds the eye before FIGHT. */
     if (fight != NULL && fight->present.phase == MD_PRESENT_STAREDOWN) {
@@ -689,22 +778,22 @@ void md_arena_draw(const MdFightState *fight)
         DrawCircle3D((Vector3){0.0f, 0.06f, 0.0f}, radius * 1.005f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                      Fade(kEmberHot, (0.48f + 0.40f * breath) * presence));
         DrawCircle3D((Vector3){0.0f, 0.07f, 0.0f}, radius * 0.98f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                     Fade(kCyan, (0.32f + 0.30f * breath) * presence));
+                     Fade(MD_COL_OLIVE, (0.28f + 0.22f * breath) * presence));
         DrawCircle3D((Vector3){0.0f, 0.08f, 0.0f}, radius * 0.72f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                     Fade(WHITE, (0.12f + 0.18f * breath) * presence));
+                     Fade(MD_COL_PAPER, (0.10f + 0.12f * breath) * presence));
     }
 }
 
 void md_arena_draw_overlay(void)
 {
-    /* Cheap fullscreen vignette — soft void edges, no custom shader. */
+    /* Cheap fullscreen vignette — dusty bay edges, no neon wash. */
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
     float t = (float)GetTime();
     float pulse = 0.5f + 0.5f * sinf(t * 1.6f);
-    Color void_edge = {4, 5, 8, (unsigned char)(90.0f + 25.0f * pulse)};
-    Color ember_edge = {40, 18, 10, (unsigned char)(28.0f + 12.0f * pulse)};
-    Color cyan_edge = {8, 28, 34, (unsigned char)(22.0f + 10.0f * pulse)};
+    Color void_edge = {10, 9, 8, (unsigned char)(95.0f + 20.0f * pulse)};
+    Color rust_edge = {42, 22, 12, (unsigned char)(30.0f + 10.0f * pulse)};
+    Color olive_edge = {18, 22, 14, (unsigned char)(24.0f + 8.0f * pulse)};
 
     int band = sh / 7;
     if (band < 48) {
@@ -719,7 +808,7 @@ void md_arena_draw_overlay(void)
     DrawRectangle(0, 0, side, sh, void_edge);
     DrawRectangle(sw - side, 0, side, sh, void_edge);
 
-    /* Thin ember/cyan edge wash for Obsidian Rift atmosphere. */
-    DrawRectangle(0, 0, sw, 6, ember_edge);
-    DrawRectangle(0, sh - 6, sw, 6, cyan_edge);
+    /* Thin rust / olive edge wash — Redline Sector atmosphere. */
+    DrawRectangle(0, 0, sw, 6, rust_edge);
+    DrawRectangle(0, sh - 6, sw, 6, olive_edge);
 }

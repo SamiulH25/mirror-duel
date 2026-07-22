@@ -34,23 +34,24 @@ void md_facet_collection_init(MdFacetCollection *c)
 
 const char *md_facet_archetype_title(MdFacetArchetype arch)
 {
+    /* RF6: Imprint Scar mount labels (habit name, not class name). */
     switch (arch) {
     case MD_FACET_RUSH:
-        return "The Rush";
+        return "Rush Mount";
     case MD_FACET_CAMP:
-        return "The Camp";
+        return "Camp Mount";
     case MD_FACET_EDGE:
-        return "The Edge";
+        return "Panic-Swap Mount";
     case MD_FACET_WALL:
-        return "The Wall";
+        return "Wall Mount";
     case MD_FACET_LONG_ARM:
-        return "Long Arm";
+        return "Bow Mount";
     case MD_FACET_APEX_SCAR:
         return "Apex Scar";
     case MD_FACET_HOLLOW_ECHO:
         return "Hollow Echo";
     default:
-        return "Facet";
+        return "Imprint Scar";
     }
 }
 
@@ -58,21 +59,21 @@ const char *md_facet_archetype_whisper(MdFacetArchetype arch)
 {
     switch (arch) {
     case MD_FACET_RUSH:
-        return "The rift remembers your charge.";
+        return "Imprint Scar filed — Rush Mount.";
     case MD_FACET_CAMP:
-        return "Distance crystallizes. The Camp waits.";
+        return "Imprint Scar filed — Camp Mount.";
     case MD_FACET_EDGE:
-        return "The rim took a shape. The Edge.";
+        return "Imprint Scar filed — Panic-Swap Mount.";
     case MD_FACET_WALL:
-        return "Stone that would not yield — The Wall.";
+        return "Imprint Scar filed — Wall Mount.";
     case MD_FACET_LONG_ARM:
-        return "Reach becomes memory. Long Arm.";
+        return "Imprint Scar filed — Bow Mount.";
     case MD_FACET_APEX_SCAR:
         return "You cut the apex. A scar remains.";
     case MD_FACET_HOLLOW_ECHO:
-        return "After Shatter, something still listens.";
+        return "After Purge, something still listens.";
     default:
-        return "The mirror keeps a piece of you.";
+        return "The lattice kept a habit.";
     }
 }
 

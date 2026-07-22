@@ -26,12 +26,13 @@ static MdRiftGhost s_ghosts[MD_RIFTRUN_GHOST_MAX];
 static int s_ghost_count;
 static uint32_t s_rng;
 
+/* Blacksite mods — Corps stamp names; imprint mods speak bleed, never ML. */
 static const MdMutationDef s_muts[] = {
-    {MD_MUT_R_SMALL_RING, MD_MUT_KIND_RULE, "Shrink", "Walkable radius ×0.82", false, false},
+    {MD_MUT_R_SMALL_RING, MD_MUT_KIND_RULE, "Containment", "Walkable radius ×0.82", false, false},
     {MD_MUT_R_TOUCH_RIM, MD_MUT_KIND_RULE, "Lip Law", "Outer band 0.75s = loss", false, false},
     {MD_MUT_R_NO_BLOCK, MD_MUT_KIND_RULE, "Open Hands", "Block ignored", false, false},
     {MD_MUT_R_SHARED_HP, MD_MUT_KIND_RULE, "Twin Vein", "One shared HP pool", false, false},
-    {MD_MUT_R_SUDDEN, MD_MUT_KIND_RULE, "Ember Clock", "After 30s, next hit ends it", false, false},
+    {MD_MUT_R_SUDDEN, MD_MUT_KIND_RULE, "Contact Clock", "After 30s, next hit ends it", false, false},
     {MD_MUT_R_SHORT_TIMER, MD_MUT_KIND_RULE, "Fuse", "Round timer 45s", false, false},
     {MD_MUT_R_LOW_HP, MD_MUT_KIND_RULE, "Glass", "Start at 70% HP", false, false},
     {MD_MUT_R_NO_DASH, MD_MUT_KIND_RULE, "Rooted", "Dash disabled", false, false},
@@ -40,16 +41,23 @@ static const MdMutationDef s_muts[] = {
     {MD_MUT_K_HEAVY_ONLY, MD_MUT_KIND_KIT, "Heavy Law", "Lights deal 0", false, false},
     {MD_MUT_K_LIGHT_ONLY, MD_MUT_KIND_KIT, "Needle Law", "Heavy/finisher disabled", false, false},
     {MD_MUT_K_LOCK_PIT, MD_MUT_KIND_KIT, "Claimed Floor", "Next 2 nodes locked pit", false, false},
-    {MD_MUT_K_RIVAL_PICK, MD_MUT_KIND_KIT, "Mercury Choice", "Rival counters your arm", false, false},
-    {MD_MUT_V_LEARN_2X, MD_MUT_KIND_RIVAL, "Echo Flood", "Next node: 2× learning", true, false},
-    {MD_MUT_V_LEARN_0, MD_MUT_KIND_RIVAL, "Silence", "Next node: no learn", true, false},
-    {MD_MUT_V_STEAL_DEMO, MD_MUT_KIND_RIVAL, "Theft", "Next node: steal your demos", true, false},
-    {MD_MUT_V_RAGE, MD_MUT_KIND_RIVAL, "Awaken Spike", "Rival trust +0.2", false, true},
-    {MD_MUT_V_SCRIPT_LOCK, MD_MUT_KIND_RIVAL, "Muscle Memory", "Next: scripted only", true, false},
-    {MD_MUT_B_HEAL, MD_MUT_KIND_BOON, "Ember Mend", "Restore 25% between nodes", false, false},
-    {MD_MUT_B_DASH_CD, MD_MUT_KIND_BOON, "Quickstep", "Your dash CD ×0.7", false, false},
-    {MD_MUT_B_METER, MD_MUT_KIND_BOON, "Kindling", "Start fights at 40% meter", false, false},
-    {MD_MUT_B_SCOUT, MD_MUT_KIND_BOON, "Peek", "See next pit + rival arm", false, false},
+    {MD_MUT_K_RIVAL_PICK, MD_MUT_KIND_KIT, "Mercury Choice", "Contact counters your arm", false, false},
+    {MD_MUT_V_LEARN_2X, MD_MUT_KIND_RIVAL, "Echo Flood", "Next contact: imprint bleed runs hot", true,
+     false},
+    {MD_MUT_V_LEARN_0, MD_MUT_KIND_RIVAL, "Silence", "Next contact: imprint channel sealed", true,
+     false},
+    {MD_MUT_V_STEAL_DEMO, MD_MUT_KIND_RIVAL, "Theft", "Next contact: steals your field tapes", true,
+     false},
+    {MD_MUT_V_RAGE, MD_MUT_KIND_RIVAL, "Awaken Spike", "Contact imprint trust +0.2", false, true},
+    {MD_MUT_V_SCRIPT_LOCK, MD_MUT_KIND_RIVAL, "Muscle Memory", "Next: drills only — no bleed", true,
+     false},
+    /* Legacy boons — migrated to Systems on pick; kept for old saves / pool gate. */
+    {MD_MUT_B_HEAL, MD_MUT_KIND_BOON, "Reform Pack", "Soft mend between nodes", false, false},
+    {MD_MUT_B_DASH_CD, MD_MUT_KIND_BOON, "Boost Coil", "Your dash CD ×0.7", false, false},
+    {MD_MUT_B_METER, MD_MUT_KIND_BOON, "Heat Sink", "Start fights at 40% meter", false, false},
+    {MD_MUT_B_SCOUT, MD_MUT_KIND_BOON, "Radar Sweep", "See next pit + contact arm", false, false},
+    {MD_MUT_R_OPEN_FAULT, MD_MUT_KIND_RULE, "Open Fault", "Void span — bridges/wells; fall = loss", false,
+     false},
 };
 
 static void md_riftrun_ensure_dirs(void)
@@ -144,7 +152,176 @@ void md_riftrun_init(MdRiftRunState *rr)
     memset(rr, 0, sizeof(*rr));
     rr->rival_weapon = MD_WEAPON_EMBER_BLADES;
     rr->player_weapon = MD_WEAPON_EMBER_BLADES;
+    rr->hardpoint[MD_HP_LEFT] = MD_WEAPON_EMBER_BLADES;
+    rr->hardpoint[MD_HP_RIGHT] = MD_WEAPON_MERCURY_SHIELD;
+    rr->active_hardpoint = MD_HP_LEFT;
+    rr->frame = MD_FRAME_MID;
+    rr->systems_mask = MD_SYS_NONE;
+    rr->draft_kind = MD_DRAFT_MUTATION;
     rr->pit_lock_id = (int)MD_ARENA_CLASSIC;
+    snprintf(rr->contact_callsign, sizeof(rr->contact_callsign), "R-7/RIM");
+}
+
+const char *md_riftrun_node_label(int node)
+{
+    if (node >= MD_RIFTRUN_NODES) {
+        return "Prime Draft";
+    }
+    if (node >= 8) {
+        return "Draft Tease";
+    }
+    if (node >= 7) {
+        return "Converge";
+    }
+    if (node >= 4) {
+        return "Deep Contact";
+    }
+    if (node >= 1) {
+        return "Sortie Contact";
+    }
+    return "Contact";
+}
+
+/* RF4 Acts I–III (+ Prime as act 4). Nodes: 1–3 / 4–6 / 7–8 / 9. */
+int md_riftrun_act_for_node(int node)
+{
+    if (node >= MD_RIFTRUN_NODES) {
+        return 4;
+    }
+    if (node >= 7) {
+        return 3;
+    }
+    if (node >= 4) {
+        return 2;
+    }
+    return 1;
+}
+
+float md_riftrun_copy_fidelity(int node)
+{
+    /* Cold-copy readability ramp — no spoiler dump; Prime max for RF5 polish. */
+    switch (md_riftrun_act_for_node(node)) {
+    case 4:
+        return 1.00f;
+    case 3:
+        return node >= 8 ? 0.88f : 0.78f;
+    case 2:
+        return 0.42f + 0.08f * (float)(node - 4);
+    default:
+        return 0.12f + 0.08f * (float)(node > 0 ? node - 1 : 0);
+    }
+}
+
+const char *md_riftrun_frame_name(MdFrameClass frame)
+{
+    switch (frame) {
+    case MD_FRAME_LIGHT:
+        return "Light";
+    case MD_FRAME_HEAVY:
+        return "Heavy";
+    default:
+        return "Mid";
+    }
+}
+
+bool md_riftrun_has_system(const MdRiftRunState *rr, int flag)
+{
+    return rr != NULL && (rr->systems_mask & flag) != 0;
+}
+
+const char *md_riftrun_mut_kind_label(MdMutKind kind)
+{
+    switch (kind) {
+    case MD_MUT_KIND_KIT:
+        return "KIT";
+    case MD_MUT_KIND_RIVAL:
+        return "IMPRINT";
+    case MD_MUT_KIND_BOON:
+        return "SYSTEMS";
+    default:
+        return "LAW";
+    }
+}
+
+const char *md_riftrun_hangar_name(MdHangarOfferId id)
+{
+    switch (id) {
+    case MD_HANGAR_FRAME_LIGHT:
+        return "Frame · Light";
+    case MD_HANGAR_FRAME_MID:
+        return "Frame · Mid";
+    case MD_HANGAR_FRAME_HEAVY:
+        return "Frame · Heavy";
+    case MD_HANGAR_ARM_BOW:
+        return "Arm · Cinder Bow";
+    case MD_HANGAR_ARM_GLAIVE:
+        return "Arm · Rift Glaive";
+    case MD_HANGAR_ARM_SHIELD:
+        return "Arm · Mercury Shield";
+    case MD_HANGAR_ARM_BLADES:
+        return "Arm · Ember Blades";
+    case MD_HANGAR_SYS_BOOST:
+        return "Sys · Boost Coil";
+    case MD_HANGAR_SYS_HEAT:
+        return "Sys · Heat Sink";
+    case MD_HANGAR_SYS_REFORM:
+        return "Sys · Reform Pack";
+    case MD_HANGAR_SYS_RADAR:
+        return "Sys · Radar Sweep";
+    default:
+        return "—";
+    }
+}
+
+const char *md_riftrun_hangar_blurb(MdHangarOfferId id)
+{
+    switch (id) {
+    case MD_HANGAR_FRAME_LIGHT:
+        return "Faster stride. Thinner plating.";
+    case MD_HANGAR_FRAME_MID:
+        return "Balanced chassis. Corps standard.";
+    case MD_HANGAR_FRAME_HEAVY:
+        return "Heavier chassis. Slower legs.";
+    case MD_HANGAR_ARM_BOW:
+        return "Bolt Bow onto RIGHT hardpoint.";
+    case MD_HANGAR_ARM_GLAIVE:
+        return "Bolt Glaive onto RIGHT hardpoint.";
+    case MD_HANGAR_ARM_SHIELD:
+        return "Bolt Shield onto RIGHT hardpoint.";
+    case MD_HANGAR_ARM_BLADES:
+        return "Bolt Blades onto LEFT hardpoint.";
+    case MD_HANGAR_SYS_BOOST:
+        return "Dash cools faster. Corps issue.";
+    case MD_HANGAR_SYS_HEAT:
+        return "Start contacts at 40% meter.";
+    case MD_HANGAR_SYS_REFORM:
+        return "Soft mend between Field Strips.";
+    case MD_HANGAR_SYS_RADAR:
+        return "Stamp shows next pit + contact arm.";
+    default:
+        return "";
+    }
+}
+
+const char *md_riftrun_hangar_slot_label(MdHangarOfferId id)
+{
+    if (id == MD_HANGAR_FRAME_LIGHT || id == MD_HANGAR_FRAME_MID || id == MD_HANGAR_FRAME_HEAVY) {
+        return "FRAME";
+    }
+    if (id == MD_HANGAR_SYS_BOOST || id == MD_HANGAR_SYS_HEAT || id == MD_HANGAR_SYS_REFORM ||
+        id == MD_HANGAR_SYS_RADAR) {
+        return "SYSTEMS";
+    }
+    if (id != MD_HANGAR_NONE) {
+        return "HARDPOINT";
+    }
+    return "—";
+}
+
+/* After clearing node N (<9): Field Strip on odd clears, Bay Blacksite on even. */
+static bool md_riftrun_cleared_opens_hangar(int cleared_node)
+{
+    return cleared_node == 1 || cleared_node == 3 || cleared_node == 5 || cleared_node == 7;
 }
 
 static void md_riftrun_ghosts_clear(void)
@@ -187,6 +364,20 @@ static void md_riftrun_ghosts_load(void)
             cur->cleared = c != 0;
         } else if (strncmp(line, "weapon ", 7) == 0) {
             sscanf(line + 7, "%d", &cur->weapon);
+        } else if (strncmp(line, "loadout ", 8) == 0) {
+            int lo = 0;
+            sscanf(line + 8, "%d", &lo);
+            cur->loadout_filed = lo != 0;
+        } else if (strncmp(line, "frame ", 6) == 0) {
+            sscanf(line + 6, "%d", &cur->frame);
+        } else if (strncmp(line, "hp_l ", 5) == 0) {
+            sscanf(line + 5, "%d", &cur->hardpoint_l);
+        } else if (strncmp(line, "hp_r ", 5) == 0) {
+            sscanf(line + 5, "%d", &cur->hardpoint_r);
+        } else if (strncmp(line, "active_hp ", 10) == 0) {
+            sscanf(line + 10, "%d", &cur->active_hardpoint);
+        } else if (strncmp(line, "systems ", 8) == 0) {
+            sscanf(line + 8, "%d", &cur->systems_mask);
         } else if (strncmp(line, "seed ", 5) == 0) {
             sscanf(line + 5, "%u", &cur->seed);
         } else if (strncmp(line, "title ", 6) == 0) {
@@ -253,6 +444,12 @@ static bool md_riftrun_ghosts_save(void)
         fprintf(f, "nodes_reached %d\n", g->nodes_reached);
         fprintf(f, "cleared %d\n", g->cleared ? 1 : 0);
         fprintf(f, "weapon %d\n", g->weapon);
+        fprintf(f, "loadout %d\n", g->loadout_filed ? 1 : 0);
+        fprintf(f, "frame %d\n", g->frame);
+        fprintf(f, "hp_l %d\n", g->hardpoint_l);
+        fprintf(f, "hp_r %d\n", g->hardpoint_r);
+        fprintf(f, "active_hp %d\n", g->active_hardpoint);
+        fprintf(f, "systems %d\n", g->systems_mask);
         fprintf(f, "seed %u\n", g->seed);
         fprintf(f, "title %s\n", g->title[0] ? g->title : "Nameless Echo");
         fprintf(f, "path %s\n", g->weights_path);
@@ -302,10 +499,26 @@ static void md_riftrun_save_meta(const MdRiftRunState *rr)
 
 bool md_riftrun_unlocked(const MdProfile *profile)
 {
-    if (profile == NULL) {
-        return false;
+    /* RF0: Descent is the product spine — always open on Bay 7. */
+    (void)profile;
+    return true;
+}
+
+/* Split Load: complementary dual-arm pairings for Descent (not rival counters). */
+static MdWeaponId md_riftrun_split_pair(MdWeaponId primary)
+{
+    switch (primary) {
+    case MD_WEAPON_EMBER_BLADES:
+        return MD_WEAPON_MERCURY_SHIELD;
+    case MD_WEAPON_MERCURY_SHIELD:
+        return MD_WEAPON_EMBER_BLADES;
+    case MD_WEAPON_CINDER_BOW:
+        return MD_WEAPON_RIFT_GLAIVE;
+    case MD_WEAPON_RIFT_GLAIVE:
+        return MD_WEAPON_CINDER_BOW;
+    default:
+        return MD_WEAPON_MERCURY_SHIELD;
     }
-    return profile->tutorial_done || profile->matches_played >= 3;
 }
 
 static MdWeaponId md_riftrun_counter_weapon(MdWeaponId player)
@@ -321,6 +534,35 @@ static MdWeaponId md_riftrun_counter_weapon(MdWeaponId player)
         return MD_WEAPON_EMBER_BLADES;
     default:
         return MD_WEAPON_EMBER_BLADES;
+    }
+}
+
+/* Act I: random wrong kit (distinct contact). Never matches player active. */
+static MdWeaponId md_riftrun_roll_wrong_kit(MdWeaponId player, uint32_t seed, int node)
+{
+    MdWeaponId pick = (MdWeaponId)((seed ^ (uint32_t)(node * 2654435761u)) % (uint32_t)MD_WEAPON_COUNT);
+    if (pick == player) {
+        pick = (MdWeaponId)(((int)pick + 1 + (node & 1)) % MD_WEAPON_COUNT);
+    }
+    if (pick == player) {
+        pick = md_riftrun_counter_weapon(player);
+    }
+    return pick;
+}
+
+static const char *md_riftrun_habit_verb(MdWeaponId w)
+{
+    switch (w) {
+    case MD_WEAPON_EMBER_BLADES:
+        return "RUSH";
+    case MD_WEAPON_CINDER_BOW:
+        return "BOW";
+    case MD_WEAPON_MERCURY_SHIELD:
+        return "ANCHOR";
+    case MD_WEAPON_RIFT_GLAIVE:
+        return "REACH";
+    default:
+        return "ECHO";
     }
 }
 
@@ -344,6 +586,20 @@ static bool md_riftrun_owned_nonstack(const MdRiftRunState *rr, MdMutationId id)
     return md_riftrun_stack_has(rr, id);
 }
 
+/* RF8: seasonality — rotate a few banned LAW/KIT mods by clears%3 so Bay drafts vary. */
+static bool md_riftrun_season_banned(const MdRiftRunState *rr, MdMutationId id)
+{
+    int season = (rr != NULL && rr->clears > 0) ? (rr->clears % 3) : 0;
+    switch (season) {
+    case 0:
+        return id == MD_MUT_R_NO_DASH || id == MD_MUT_K_LOCK_PIT;
+    case 1:
+        return id == MD_MUT_R_SHARED_HP || id == MD_MUT_K_SWAP;
+    default:
+        return id == MD_MUT_R_TOUCH_RIM || id == MD_MUT_K_RIVAL_PICK;
+    }
+}
+
 static MdMutationId md_riftrun_pick_from_kind(MdRiftRunState *rr, MdMutKind kind, bool pressure)
 {
     MdMutationId bag[32];
@@ -359,6 +615,9 @@ static MdMutationId md_riftrun_pick_from_kind(MdRiftRunState *rr, MdMutKind kind
         if (md_riftrun_owned_nonstack(rr, d->id)) {
             continue;
         }
+        if (md_riftrun_season_banned(rr, d->id)) {
+            continue;
+        }
         if (pressure && kind == MD_MUT_KIND_KIT) {
             if (d->id != MD_MUT_K_HEAVY_ONLY && d->id != MD_MUT_K_LIGHT_ONLY &&
                 d->id != MD_MUT_K_ASYM && d->id != MD_MUT_K_SWAP) {
@@ -368,6 +627,22 @@ static MdMutationId md_riftrun_pick_from_kind(MdRiftRunState *rr, MdMutKind kind
         bag[n++] = d->id;
         if (n >= 32) {
             break;
+        }
+    }
+    if (n <= 0) {
+        /* Season bans emptied the bag — retry without season filter. */
+        for (size_t i = 0; i < sizeof(s_muts) / sizeof(s_muts[0]); ++i) {
+            const MdMutationDef *d = &s_muts[i];
+            if (d->kind != kind) {
+                continue;
+            }
+            if (md_riftrun_owned_nonstack(rr, d->id)) {
+                continue;
+            }
+            bag[n++] = d->id;
+            if (n >= 32) {
+                break;
+            }
         }
     }
     if (n <= 0) {
@@ -389,6 +664,83 @@ static bool md_riftrun_offer_conflict(MdMutationId a, MdMutationId b)
     return false;
 }
 
+void md_riftrun_generate_hangar_offers(MdRiftRunState *rr)
+{
+    if (rr == NULL) {
+        return;
+    }
+    s_rng = rr->seed ^ (uint32_t)(rr->node * 2654435761u) ^ 0xF1E1D1C1u;
+    rr->draft_kind = MD_DRAFT_HANGAR;
+    rr->hangar_offers[0] = rr->hangar_offers[1] = rr->hangar_offers[2] = MD_HANGAR_NONE;
+    rr->offers[0] = rr->offers[1] = rr->offers[2] = MD_MUT_NONE;
+    rr->draft_cursor = 0;
+
+    /* Slot 0 — Frame (offer a class you are not already running). */
+    if (rr->frame == MD_FRAME_LIGHT) {
+        rr->hangar_offers[0] = (md_riftrun_rng_f() < 0.5f) ? MD_HANGAR_FRAME_MID : MD_HANGAR_FRAME_HEAVY;
+    } else if (rr->frame == MD_FRAME_HEAVY) {
+        rr->hangar_offers[0] = (md_riftrun_rng_f() < 0.5f) ? MD_HANGAR_FRAME_MID : MD_HANGAR_FRAME_LIGHT;
+    } else {
+        rr->hangar_offers[0] =
+            (md_riftrun_rng_f() < 0.5f) ? MD_HANGAR_FRAME_LIGHT : MD_HANGAR_FRAME_HEAVY;
+    }
+
+    /* Slot 1 — Hardpoint tease (prefer a mount the player does not already run). */
+    MdWeaponId left = rr->hardpoint[MD_HP_LEFT];
+    MdWeaponId right = rr->hardpoint[MD_HP_RIGHT];
+    MdHangarOfferId arms[4];
+    int arm_n = 0;
+    if (right != MD_WEAPON_CINDER_BOW) {
+        arms[arm_n++] = MD_HANGAR_ARM_BOW;
+    }
+    if (right != MD_WEAPON_RIFT_GLAIVE) {
+        arms[arm_n++] = MD_HANGAR_ARM_GLAIVE;
+    }
+    if (right != MD_WEAPON_MERCURY_SHIELD) {
+        arms[arm_n++] = MD_HANGAR_ARM_SHIELD;
+    }
+    if (left != MD_WEAPON_EMBER_BLADES) {
+        arms[arm_n++] = MD_HANGAR_ARM_BLADES;
+    }
+    if (arm_n <= 0) {
+        arms[arm_n++] = MD_HANGAR_ARM_BOW;
+        arms[arm_n++] = MD_HANGAR_ARM_GLAIVE;
+        arms[arm_n++] = MD_HANGAR_ARM_SHIELD;
+    }
+    rr->hangar_offers[1] = arms[md_riftrun_rng_int(0, arm_n)];
+
+    /* Slot 2 — Systems (Corps issue) when unlocked; else second hardpoint. */
+    MdHangarOfferId sys[4];
+    int sys_n = 0;
+    if (rr->boons_unlocked || rr->clears > 0 || rr->node >= 3) {
+        if (!md_riftrun_has_system(rr, MD_SYS_BOOST)) {
+            sys[sys_n++] = MD_HANGAR_SYS_BOOST;
+        }
+        if (!md_riftrun_has_system(rr, MD_SYS_HEAT_SINK)) {
+            sys[sys_n++] = MD_HANGAR_SYS_HEAT;
+        }
+        if (!md_riftrun_has_system(rr, MD_SYS_REFORM)) {
+            sys[sys_n++] = MD_HANGAR_SYS_REFORM;
+        }
+        if (!md_riftrun_has_system(rr, MD_SYS_RADAR)) {
+            sys[sys_n++] = MD_HANGAR_SYS_RADAR;
+        }
+    }
+    if (sys_n > 0) {
+        rr->hangar_offers[2] = sys[md_riftrun_rng_int(0, sys_n)];
+    } else {
+        /* Fallback second arm distinct from slot 1. */
+        MdHangarOfferId alt = MD_HANGAR_ARM_SHIELD;
+        for (int i = 0; i < arm_n; ++i) {
+            if (arms[i] != rr->hangar_offers[1]) {
+                alt = arms[i];
+                break;
+            }
+        }
+        rr->hangar_offers[2] = alt;
+    }
+}
+
 void md_riftrun_generate_offers(MdRiftRunState *rr)
 {
     if (rr == NULL) {
@@ -400,29 +752,26 @@ void md_riftrun_generate_offers(MdRiftRunState *rr)
     if (rr->node <= 2) {
         w_rule = 0.50f;
         w_kit = 0.30f;
-        w_rival = 0.15f;
-        w_boon = 0.05f;
+        w_rival = 0.20f;
+        w_boon = 0.0f; /* Systems live on Field Strip now */
     } else if (rr->node <= 5) {
         w_rule = 0.35f;
         w_kit = 0.30f;
-        w_rival = 0.25f;
-        w_boon = 0.10f;
+        w_rival = 0.35f;
+        w_boon = 0.0f;
     } else {
         w_rule = 0.25f;
         w_kit = 0.30f;
-        w_rival = 0.35f;
-        w_boon = 0.10f;
-    }
-    if (!rr->boons_unlocked) {
-        w_rule += w_boon * 0.5f;
-        w_kit += w_boon * 0.5f;
+        w_rival = 0.45f;
         w_boon = 0.0f;
     }
+    (void)w_boon;
 
     bool need_pressure = md_riftrun_rule_count(rr) < 2;
-    bool boss_draft = (rr->node >= 7); /* after 7 and 8 wins → node is still current */
-    /* After winning node N, generate offers while node == N. Boss drafts after 7 and 8. */
-    boss_draft = (rr->node == 7 || rr->node == 8);
+    /* Mid/late Bay drafts push imprint pressure (nodes 5 and 8). */
+    bool boss_draft = (rr->node == 5 || rr->node == 8);
+
+    rr->draft_kind = MD_DRAFT_MUTATION;
 
     for (int slot = 0; slot < MD_RIFTRUN_OFFER_COUNT; ++slot) {
         MdMutKind kind;
@@ -432,30 +781,14 @@ void md_riftrun_generate_offers(MdRiftRunState *rr)
             kind = MD_MUT_KIND_RIVAL;
         } else {
             float r = md_riftrun_rng_f();
-            float boon_cap = 0.12f;
-            if (slot > 0) {
-                /* at most one boon per draft */
-                bool has_boon = false;
-                for (int j = 0; j < slot; ++j) {
-                    if (rr->offers[j] != MD_MUT_NONE &&
-                        md_riftrun_mut_def(rr->offers[j])->kind == MD_MUT_KIND_BOON) {
-                        has_boon = true;
-                    }
-                }
-                if (has_boon) {
-                    boon_cap = 0.0f;
-                }
-            }
-            float sum = w_rule + w_kit + w_rival + (boon_cap > 0.0f ? w_boon : 0.0f);
+            float sum = w_rule + w_kit + w_rival;
             float x = r * sum;
             if (x < w_rule) {
                 kind = MD_MUT_KIND_RULE;
             } else if (x < w_rule + w_kit) {
                 kind = MD_MUT_KIND_KIT;
-            } else if (x < w_rule + w_kit + w_rival) {
-                kind = MD_MUT_KIND_RIVAL;
             } else {
-                kind = MD_MUT_KIND_BOON;
+                kind = MD_MUT_KIND_RIVAL;
             }
         }
 
@@ -464,7 +797,7 @@ void md_riftrun_generate_offers(MdRiftRunState *rr)
             pick = md_riftrun_pick_from_kind(rr, kind, need_pressure && slot == 0 &&
                                                            kind == MD_MUT_KIND_KIT);
             if (pick == MD_MUT_NONE) {
-                /* fallback any kind */
+                /* fallback any non-boon kind */
                 pick = md_riftrun_pick_from_kind(rr, MD_MUT_KIND_RULE, false);
                 if (pick == MD_MUT_NONE) {
                     pick = md_riftrun_pick_from_kind(rr, MD_MUT_KIND_KIT, false);
@@ -487,12 +820,12 @@ void md_riftrun_generate_offers(MdRiftRunState *rr)
                 break;
             }
             pick = MD_MUT_NONE;
-            kind = (MdMutKind)((kind + 1) % 4);
+            kind = (MdMutKind)((kind + 1) % 3); /* cycle RULE/KIT/RIVAL only */
         }
         rr->offers[slot] = pick;
     }
 
-    /* Guarantee one rival on boss drafts */
+    /* Guarantee one imprint mod on pressure Bay drafts */
     if (boss_draft) {
         bool has_rival = false;
         for (int i = 0; i < MD_RIFTRUN_OFFER_COUNT; ++i) {
@@ -515,29 +848,42 @@ void md_riftrun_make_title(const MdRiftRunState *rr, bool cleared, char *out, in
     if (out == NULL || cap < 8) {
         return;
     }
-    const char *tag = "Echo";
+    /* RF4: ghost title = sortie name (not pilot spoiler / callsign). */
+    const char *noun = "Sortie";
+    if (rr->hardpoint[MD_HP_LEFT] != rr->hardpoint[MD_HP_RIGHT]) {
+        noun = "Split-Load";
+    }
     if (md_riftrun_stack_has(rr, MD_MUT_R_TOUCH_RIM)) {
-        tag = "Lip";
+        noun = "Lip-Law";
     } else if (md_riftrun_stack_has(rr, MD_MUT_V_LEARN_0) ||
                md_riftrun_stack_has(rr, MD_MUT_V_SCRIPT_LOCK)) {
-        tag = "Silence";
-    } else if (md_riftrun_stack_has(rr, MD_MUT_K_HEAVY_ONLY)) {
-        tag = "Heavy";
+        noun = "Silence";
     } else if (md_riftrun_stack_has(rr, MD_MUT_V_LEARN_2X) ||
                md_riftrun_rage_stacks(rr) > 0) {
-        tag = "Flood";
+        noun = "Echo-Flood";
     } else if (md_riftrun_stack_has(rr, MD_MUT_R_NO_BLOCK)) {
-        tag = "Open";
+        noun = "Open-Frame";
     } else if (md_riftrun_stack_has(rr, MD_MUT_R_LOW_HP)) {
-        tag = "Glass";
+        noun = "Glass";
     } else if (md_riftrun_stack_has(rr, MD_MUT_R_SHARED_HP)) {
-        tag = "Twin";
+        noun = "Twin-Vein";
+    } else if (md_riftrun_stack_has(rr, MD_MUT_K_HEAVY_ONLY)) {
+        noun = "Heavy-Mount";
     } else if (md_riftrun_stack_has(rr, MD_MUT_K_LIGHT_ONLY)) {
-        tag = "Needle";
+        noun = "Needle";
+    } else if (rr->frame == MD_FRAME_HEAVY) {
+        noun = "Heavy-Frame";
+    } else if (rr->frame == MD_FRAME_LIGHT) {
+        noun = "Light-Frame";
     }
 
-    const char *prefix = cleared ? "Cleared" : (rr->nodes_won >= 6 ? "Flooded" : "Scarred");
-    snprintf(out, (size_t)cap, "%s %s", prefix, tag);
+    if (cleared) {
+        snprintf(out, (size_t)cap, "%s Clear", noun);
+    } else if (rr->nodes_won >= 6) {
+        snprintf(out, (size_t)cap, "%s Scar", noun);
+    } else {
+        snprintf(out, (size_t)cap, "%s Sortie", noun);
+    }
 }
 
 void md_riftrun_save_active(const MdRiftRunState *rr)
@@ -546,7 +892,9 @@ void md_riftrun_save_active(const MdRiftRunState *rr)
         return;
     }
     md_riftrun_ensure_dirs();
-    FILE *f = fopen(MD_RIFTRUN_ACTIVE, "w");
+    /* RF8: atomic write — tmp then rename so crash mid-save doesn't truncate. */
+    const char *tmp_path = "saves/riftrun/active.md.tmp";
+    FILE *f = fopen(tmp_path, "w");
     if (f == NULL) {
         return;
     }
@@ -557,6 +905,15 @@ void md_riftrun_save_active(const MdRiftRunState *rr)
     fprintf(f, "player_weapon %d\n", (int)rr->player_weapon);
     fprintf(f, "rival_weapon %d\n", (int)rr->rival_weapon);
     fprintf(f, "rival_set %d\n", rr->rival_weapon_set ? 1 : 0);
+    fprintf(f, "hp_l %d\n", (int)rr->hardpoint[MD_HP_LEFT]);
+    fprintf(f, "hp_r %d\n", (int)rr->hardpoint[MD_HP_RIGHT]);
+    fprintf(f, "active_hp %d\n", rr->active_hardpoint);
+    fprintf(f, "frame %d\n", (int)rr->frame);
+    fprintf(f, "systems %d\n", rr->systems_mask);
+    fprintf(f, "hangar_done %d\n", rr->hangar_draft_done ? 1 : 0);
+    fprintf(f, "pattern_w %d\n", rr->pattern_whisper_fired ? 1 : 0);
+    fprintf(f, "finale_w %d\n", rr->finale_whisper_fired ? 1 : 0);
+    fprintf(f, "draft_kind %d\n", (int)rr->draft_kind);
     fprintf(f, "pit_lock_rem %d\n", rr->pit_lock_remaining);
     fprintf(f, "pit_lock_id %d\n", rr->pit_lock_id);
     fprintf(f, "awaiting_draft %d\n", rr->awaiting_draft ? 1 : 0);
@@ -574,7 +931,15 @@ void md_riftrun_save_active(const MdRiftRunState *rr)
     for (int i = 0; i < rr->pit_history_count; ++i) {
         fprintf(f, "p %d\n", rr->pit_history[i]);
     }
-    fclose(f);
+    if (fclose(f) != 0) {
+        remove(tmp_path);
+        return;
+    }
+    remove(MD_RIFTRUN_ACTIVE);
+    if (rename(tmp_path, MD_RIFTRUN_ACTIVE) != 0) {
+        /* Fallback: copy failed rename leaves tmp; try direct open path. */
+        rename(tmp_path, MD_RIFTRUN_ACTIVE);
+    }
     md_riftrun_save_meta(rr);
 }
 
@@ -603,6 +968,47 @@ static bool md_riftrun_load_active(MdRiftRunState *rr)
     fscanf(f, "player_weapon %d\n", &pw);
     fscanf(f, "rival_weapon %d\n", &rw);
     fscanf(f, "rival_set %d\n", &rs);
+    {
+        int hl = pw, hr = pw, ah = 0, fr = 0, hd = 0, pwisp = 0, dk = 0, sys = 0;
+        /* Optional RF1+ fields — older saves omit them; keep defaults from init. */
+        long pos = ftell(f);
+        if (fscanf(f, "hp_l %d\n", &hl) == 1) {
+            fscanf(f, "hp_r %d\n", &hr);
+            fscanf(f, "active_hp %d\n", &ah);
+            fscanf(f, "frame %d\n", &fr);
+            pos = ftell(f);
+            if (fscanf(f, "systems %d\n", &sys) != 1) {
+                fseek(f, pos, SEEK_SET);
+                sys = 0;
+            }
+            fscanf(f, "hangar_done %d\n", &hd);
+            fscanf(f, "pattern_w %d\n", &pwisp);
+            {
+                int fw = 0;
+                long fpos = ftell(f);
+                if (fscanf(f, "finale_w %d\n", &fw) == 1) {
+                    rr->finale_whisper_fired = fw != 0;
+                } else {
+                    fseek(f, fpos, SEEK_SET);
+                    rr->finale_whisper_fired = false;
+                }
+            }
+            fscanf(f, "draft_kind %d\n", &dk);
+            rr->hardpoint[MD_HP_LEFT] = (MdWeaponId)hl;
+            rr->hardpoint[MD_HP_RIGHT] = (MdWeaponId)hr;
+            rr->active_hardpoint = ah;
+            rr->frame = (MdFrameClass)fr;
+            rr->systems_mask = sys;
+            rr->hangar_draft_done = hd != 0;
+            rr->pattern_whisper_fired = pwisp != 0;
+            rr->draft_kind = (MdRiftDraftKind)dk;
+        } else {
+            fseek(f, pos, SEEK_SET);
+            rr->hardpoint[MD_HP_LEFT] = (MdWeaponId)pw;
+            rr->hardpoint[MD_HP_RIGHT] = md_riftrun_split_pair((MdWeaponId)pw);
+            rr->active_hardpoint = MD_HP_LEFT;
+        }
+    }
     fscanf(f, "pit_lock_rem %d\n", &rr->pit_lock_remaining);
     fscanf(f, "pit_lock_id %d\n", &rr->pit_lock_id);
     fscanf(f, "awaiting_draft %d\n", &ad);
@@ -648,74 +1054,222 @@ static bool md_riftrun_load_active(MdRiftRunState *rr)
         fscanf(f, "p %d\n", &rr->pit_history[i]);
     }
     fclose(f);
-    return rr->node >= 1 && rr->node <= MD_RIFTRUN_NODES;
+    /* Migrate legacy boons on stack → Systems mask. */
+    {
+        int w = 0;
+        for (int i = 0; i < rr->stack_count; ++i) {
+            MdMutationId id = rr->stack[i];
+            if (id == MD_MUT_B_DASH_CD) {
+                rr->systems_mask |= MD_SYS_BOOST;
+                continue;
+            }
+            if (id == MD_MUT_B_METER) {
+                rr->systems_mask |= MD_SYS_HEAT_SINK;
+                continue;
+            }
+            if (id == MD_MUT_B_HEAL) {
+                rr->systems_mask |= MD_SYS_REFORM;
+                continue;
+            }
+            if (id == MD_MUT_B_SCOUT) {
+                rr->systems_mask |= MD_SYS_RADAR;
+                continue;
+            }
+            rr->stack[w++] = id;
+        }
+        rr->stack_count = w;
+    }
+    /* RF8 crash-resume harden — clamp corrupt / partial fields before accept. */
+    if (rr->node < 1 || rr->node > MD_RIFTRUN_NODES) {
+        return false;
+    }
+    if ((int)rr->player_weapon < 0 || (int)rr->player_weapon >= (int)MD_WEAPON_COUNT) {
+        rr->player_weapon = MD_WEAPON_EMBER_BLADES;
+    }
+    if ((int)rr->rival_weapon < 0 || (int)rr->rival_weapon >= (int)MD_WEAPON_COUNT) {
+        rr->rival_weapon = rr->player_weapon;
+    }
+    if ((int)rr->hardpoint[MD_HP_LEFT] < 0 ||
+        (int)rr->hardpoint[MD_HP_LEFT] >= (int)MD_WEAPON_COUNT) {
+        rr->hardpoint[MD_HP_LEFT] = rr->player_weapon;
+    }
+    if ((int)rr->hardpoint[MD_HP_RIGHT] < 0 ||
+        (int)rr->hardpoint[MD_HP_RIGHT] >= (int)MD_WEAPON_COUNT) {
+        rr->hardpoint[MD_HP_RIGHT] = md_riftrun_split_pair(rr->hardpoint[MD_HP_LEFT]);
+    }
+    if (rr->active_hardpoint < 0 || rr->active_hardpoint >= MD_HP_COUNT) {
+        rr->active_hardpoint = MD_HP_LEFT;
+    }
+    if (rr->frame < MD_FRAME_LIGHT || rr->frame >= MD_FRAME_CLASS_COUNT) {
+        rr->frame = MD_FRAME_MID;
+    }
+    if (rr->nodes_won < 0) {
+        rr->nodes_won = 0;
+    }
+    if (rr->nodes_won > MD_RIFTRUN_NODES) {
+        rr->nodes_won = MD_RIFTRUN_NODES;
+    }
+    if (rr->heal_bank < 0.0f) {
+        rr->heal_bank = 0.0f;
+    }
+    return true;
 }
 
-static int md_riftrun_most_used_pit(const MdRiftRunState *rr)
-{
-    int counts[MD_ARENA_COUNT];
-    memset(counts, 0, sizeof(counts));
-    for (int i = 0; i < rr->pit_history_count; ++i) {
-        int id = rr->pit_history[i];
-        if (id >= 0 && id < MD_ARENA_COUNT) {
-            counts[id] += 1;
-        }
-    }
-    int best = (int)MD_ARENA_CLASSIC;
-    int best_n = -1;
-    for (int i = 0; i < MD_ARENA_COUNT; ++i) {
-        if (counts[i] > best_n) {
-            best_n = counts[i];
-            best = i;
-        }
-    }
-    return best;
-}
-
-static int md_riftrun_roll_arena(MdRiftRunState *rr)
+static int md_riftrun_roll_arena(MdRiftRunState *rr, bool want_void)
 {
     if (rr->pit_lock_remaining > 0) {
         return rr->pit_lock_id;
     }
-    int node = rr->node;
-    int pick = (int)MD_ARENA_CLASSIC;
-    switch (node) {
-    case 1:
-        pick = (int)MD_ARENA_CLASSIC;
-        break;
-    case 2:
-        pick = (md_riftrun_rng_f() < 0.5f) ? (int)MD_ARENA_CAGE : (int)MD_ARENA_CLASSIC;
-        break;
-    case 3:
-        pick = (md_riftrun_rng_f() < 0.5f) ? (int)MD_ARENA_HOLLOW_CROWN : (int)MD_ARENA_TWIN_MOATS;
-        break;
-    case 4:
-        pick = (md_riftrun_rng_f() < 0.5f) ? (int)MD_ARENA_SPIRE_WALK : (int)MD_ARENA_SHARD_GARDEN;
-        break;
-    case 5:
-        if (rr->pit_history_count > 0) {
-            pick = rr->pit_history[rr->pit_history_count - 1];
-        } else {
-            pick = (int)MD_ARENA_CLASSIC;
+
+    /* Solid bay floors by default — void only when Open Fault challenges. */
+    static const int k_solid[] = {(int)MD_ARENA_CLASSIC, (int)MD_ARENA_CAGE};
+    static const int k_void[] = {(int)MD_ARENA_HOLLOW_CROWN, (int)MD_ARENA_SPIRE_WALK,
+                                 (int)MD_ARENA_TWIN_MOATS, (int)MD_ARENA_SHARD_GARDEN};
+    const int solid_n = (int)(sizeof(k_solid) / sizeof(k_solid[0]));
+    const int void_n = (int)(sizeof(k_void) / sizeof(k_void[0]));
+
+    int pick;
+    if (want_void) {
+        /* Prefer variety: avoid repeating last void if possible. */
+        pick = k_void[md_riftrun_rng_int(0, void_n)];
+        if (rr->pit_history_count > 0 && void_n > 1) {
+            int last = rr->pit_history[rr->pit_history_count - 1];
+            int guard = 0;
+            while (pick == last && guard++ < 6) {
+                pick = k_void[md_riftrun_rng_int(0, void_n)];
+            }
         }
-        break;
-    case 6:
-        pick = (int)MD_ARENA_CLASSIC;
-        break;
-    case 7:
-        pick = md_riftrun_rng_int(0, MD_ARENA_COUNT);
-        break;
-    case 8:
-        pick = md_riftrun_most_used_pit(rr);
-        break;
-    case 9:
-        pick = (md_riftrun_rng_f() < 0.5f) ? (int)MD_ARENA_SPIRE_WALK : (int)MD_ARENA_HOLLOW_CROWN;
-        break;
-    default:
-        pick = (int)MD_ARENA_CLASSIC;
-        break;
+    } else {
+        /* Node-tinted solid pick — still randomized, never void. */
+        int node = rr->node;
+        if (node == 9) {
+            /* Prime: briefing chamber feel — Bay Pad preferred. */
+            pick = (md_riftrun_rng_f() < 0.70f) ? (int)MD_ARENA_CLASSIC : (int)MD_ARENA_CAGE;
+        } else if (node <= 3) {
+            pick = k_solid[md_riftrun_rng_int(0, solid_n)];
+        } else if (node <= 6) {
+            pick = (md_riftrun_rng_f() < 0.45f) ? (int)MD_ARENA_CAGE : (int)MD_ARENA_CLASSIC;
+        } else {
+            pick = k_solid[md_riftrun_rng_int(0, solid_n)];
+        }
+        if (rr->pit_history_count > 0 && solid_n > 1 && md_riftrun_rng_f() < 0.55f) {
+            int last = rr->pit_history[rr->pit_history_count - 1];
+            if (last == (int)MD_ARENA_CLASSIC || last == (int)MD_ARENA_CAGE) {
+                pick = (last == (int)MD_ARENA_CLASSIC) ? (int)MD_ARENA_CAGE : (int)MD_ARENA_CLASSIC;
+            }
+        }
     }
     return (int)md_arena_clamp_id(pick);
+}
+
+/* Per-node Corps challenge — randomized by act; seeds unique sortie pressure. */
+static MdMutationId md_riftrun_roll_node_challenge(MdRiftRunState *rr)
+{
+    if (rr == NULL || rr->ghost_rematch) {
+        return MD_MUT_NONE;
+    }
+    /* Node 1 = clean onboarding. Prime = equal-weight Bo3, no random law. */
+    if (rr->node <= 1 || rr->node >= 9) {
+        return MD_MUT_NONE;
+    }
+
+    int act = md_riftrun_act_for_node(rr->node);
+    float chance = (act == 1) ? 0.60f : ((act == 2) ? 0.88f : 1.0f);
+    if (md_riftrun_rng_f() > chance) {
+        return MD_MUT_NONE;
+    }
+
+    static const MdMutationId k_act1[] = {
+        MD_MUT_R_SMALL_RING, MD_MUT_R_LOW_HP, MD_MUT_R_SHORT_TIMER, MD_MUT_R_NO_DASH,
+        MD_MUT_K_LIGHT_ONLY,
+    };
+    static const MdMutationId k_act2[] = {
+        MD_MUT_R_NO_BLOCK,     MD_MUT_R_SHARED_HP, MD_MUT_R_SMALL_RING, MD_MUT_R_OPEN_FAULT,
+        MD_MUT_K_HEAVY_ONLY,   MD_MUT_K_LIGHT_ONLY, MD_MUT_R_SUDDEN,    MD_MUT_R_NO_DASH,
+        MD_MUT_R_TOUCH_RIM,
+    };
+    static const MdMutationId k_act3[] = {
+        MD_MUT_R_OPEN_FAULT, MD_MUT_R_SUDDEN,    MD_MUT_R_SHARED_HP, MD_MUT_R_TOUCH_RIM,
+        MD_MUT_R_NO_BLOCK,   MD_MUT_K_HEAVY_ONLY, MD_MUT_R_OPEN_FAULT, MD_MUT_R_LOW_HP,
+    };
+
+    const MdMutationId *pool = k_act1;
+    int n = (int)(sizeof(k_act1) / sizeof(k_act1[0]));
+    if (act == 2) {
+        pool = k_act2;
+        n = (int)(sizeof(k_act2) / sizeof(k_act2[0]));
+    } else if (act >= 3) {
+        pool = k_act3;
+        n = (int)(sizeof(k_act3) / sizeof(k_act3[0]));
+    }
+    return pool[md_riftrun_rng_int(0, n)];
+}
+
+static void md_riftrun_apply_rule_mut(MdFightState *fight, MdMutationId id)
+{
+    switch (id) {
+    case MD_MUT_R_SMALL_RING:
+        fight->rr_arena_radius_mul = 0.82f;
+        break;
+    case MD_MUT_R_TOUCH_RIM:
+        fight->rr_lip_law = true;
+        break;
+    case MD_MUT_R_NO_BLOCK:
+        fight->rr_no_block = true;
+        break;
+    case MD_MUT_R_SHARED_HP:
+        fight->rr_shared_hp = true;
+        break;
+    case MD_MUT_R_SUDDEN:
+        fight->rr_sudden = true;
+        break;
+    case MD_MUT_R_SHORT_TIMER: {
+        float t = fight->round_time_limit;
+        if (t <= 0.0f) {
+            t = 45.0f;
+        } else {
+            t = t * 0.60f;
+            if (t < 30.0f) {
+                t = 30.0f;
+            }
+        }
+        if (t > 45.0f) {
+            t = 45.0f;
+        }
+        fight->round_time_limit = t;
+        fight->round_time_left = t;
+        break;
+    }
+    case MD_MUT_R_LOW_HP:
+        fight->rr_hp_start_frac = 0.70f;
+        break;
+    case MD_MUT_R_NO_DASH:
+        fight->rr_no_dash = true;
+        break;
+    case MD_MUT_K_ASYM:
+        fight->asymmetric_weapons = true;
+        break;
+    case MD_MUT_K_SWAP:
+        fight->rr_swap_armed = true;
+        break;
+    case MD_MUT_K_HEAVY_ONLY:
+        fight->rr_heavy_only = true;
+        break;
+    case MD_MUT_K_LIGHT_ONLY:
+        fight->rr_light_only = true;
+        break;
+    case MD_MUT_B_DASH_CD:
+        fight->rr_dash_cd_mul = 0.70f;
+        break;
+    case MD_MUT_B_METER:
+        fight->rr_meter_start = MD_FINISHER_METER_MAX * 0.40f;
+        break;
+    case MD_MUT_R_OPEN_FAULT:
+        /* Arena pick handled separately via want_void. */
+        break;
+    default:
+        break;
+    }
 }
 
 static void md_riftrun_clear_fight_stamps(MdFightState *fight)
@@ -739,10 +1293,47 @@ static void md_riftrun_clear_fight_stamps(MdFightState *fight)
     fight->rr_hp_start_frac = 1.0f;
     fight->rr_sudden_elapsed = 0.0f;
     fight->rr_rival_lip_timer = 0.0f;
+    fight->rr_copy_fidelity = 0.0f;
+    fight->rr_prime_equal = false;
+    fight->rr_descent_node = 0;
+    fight->rr_node_challenge = 0;
+    fight->dogtag_flash = 0.0f;
+    fight->hard_swap_enabled = false;
+    fight->hardpoint[0] = MD_WEAPON_EMBER_BLADES;
+    fight->hardpoint[1] = MD_WEAPON_EMBER_BLADES;
+    fight->active_hardpoint = 0;
+    fight->hard_swap_open = 0.0f;
+    fight->hard_swap_open_max = MD_HARD_SWAP_OPEN_DUR;
+    fight->hard_swap_cd = 0.0f;
+    fight->hard_swap_pending = false;
+    fight->rival_hardpoint[0] = MD_WEAPON_EMBER_BLADES;
+    fight->rival_hardpoint[1] = MD_WEAPON_EMBER_BLADES;
+    fight->rival_active_hardpoint = 0;
+    fight->rival_hard_swap_open = 0.0f;
+    fight->rival_hard_swap_cd = 0.0f;
+    fight->rival_hard_swap_pending = false;
 }
 
 static void md_riftrun_push_stack(MdRiftRunState *rr, MdMutationId id)
 {
+    /* RF3: legacy boons migrate into Systems mask (Blacksite stays rule/kit/imprint). */
+    switch (id) {
+    case MD_MUT_B_DASH_CD:
+        rr->systems_mask |= MD_SYS_BOOST;
+        return;
+    case MD_MUT_B_METER:
+        rr->systems_mask |= MD_SYS_HEAT_SINK;
+        return;
+    case MD_MUT_B_HEAL:
+        rr->systems_mask |= MD_SYS_REFORM;
+        rr->heal_bank += 1.0f;
+        return;
+    case MD_MUT_B_SCOUT:
+        rr->systems_mask |= MD_SYS_RADAR;
+        return;
+    default:
+        break;
+    }
     const MdMutationDef *d = md_riftrun_mut_def(id);
     if (d->next_only) {
         if (rr->next_only_count < MD_RIFTRUN_NEXT_MAX) {
@@ -775,9 +1366,6 @@ static void md_riftrun_apply_pick_side_effects(MdRiftRunState *rr, MdMutationId 
         rr->pit_lock_remaining = 2;
         rr->pit_lock_id = md_riftrun_rng_int(0, MD_ARENA_COUNT);
         break;
-    case MD_MUT_B_HEAL:
-        rr->heal_bank += 1.0f;
-        break;
     default:
         break;
     }
@@ -805,80 +1393,83 @@ void md_riftrun_apply_to_fight(MdGame *game)
     fight->frozen_rival = rr->ghost_rematch;
 
     fight->selected_weapon = rr->player_weapon;
-    if (rr->rival_weapon_set || md_riftrun_stack_has(rr, MD_MUT_K_ASYM) ||
-        md_riftrun_stack_has(rr, MD_MUT_K_RIVAL_PICK)) {
+    fight->hard_swap_enabled =
+        rr->active && (!rr->ghost_rematch ||
+                       (rr->hardpoint[MD_HP_LEFT] != rr->hardpoint[MD_HP_RIGHT]));
+    fight->hardpoint[MD_HP_LEFT] = rr->hardpoint[MD_HP_LEFT];
+    fight->hardpoint[MD_HP_RIGHT] = rr->hardpoint[MD_HP_RIGHT];
+    fight->active_hardpoint = rr->active_hardpoint;
+    fight->hard_swap_open = 0.0f;
+    fight->hard_swap_open_max = MD_HARD_SWAP_OPEN_DUR;
+    fight->hard_swap_cd = 0.0f;
+    fight->hard_swap_pending = false;
+
+    /* RF4 kit ladder: Act I wrong kits → Act II habit rhyme → Act III converge.
+     * RF5 Prime: full run-build clone (frame / hardpoints / systems / stack stamps). */
+    bool prime = !rr->ghost_rematch && rr->node >= MD_RIFTRUN_NODES;
+    fight->rr_prime_equal = prime;
+    fight->dogtag_flash = 0.0f;
+    fight->rival_hardpoint[MD_HP_LEFT] = rr->hardpoint[MD_HP_LEFT];
+    fight->rival_hardpoint[MD_HP_RIGHT] = rr->hardpoint[MD_HP_RIGHT];
+    fight->rival_active_hardpoint = rr->active_hardpoint;
+    fight->rival_hard_swap_open = 0.0f;
+    fight->rival_hard_swap_cd = 0.0f;
+    fight->rival_hard_swap_pending = false;
+    if (prime) {
+        /* Equal weight: identical Split Load + active arm — no kit inflation. */
+        rr->rival_weapon = rr->hardpoint[rr->active_hardpoint];
+        rr->rival_weapon_set = true;
+        fight->rival_weapon = rr->rival_weapon;
+        fight->selected_weapon = rr->hardpoint[rr->active_hardpoint];
+        fight->asymmetric_weapons = false;
+        fight->rival_hardpoint[MD_HP_LEFT] = rr->hardpoint[MD_HP_LEFT];
+        fight->rival_hardpoint[MD_HP_RIGHT] = rr->hardpoint[MD_HP_RIGHT];
+        fight->rival_active_hardpoint = rr->active_hardpoint;
+    } else if (md_riftrun_stack_has(rr, MD_MUT_K_ASYM) ||
+               md_riftrun_stack_has(rr, MD_MUT_K_RIVAL_PICK) || rr->rival_weapon_set) {
         fight->rival_weapon = rr->rival_weapon;
         fight->asymmetric_weapons = (rr->rival_weapon != rr->player_weapon) ||
                                     md_riftrun_stack_has(rr, MD_MUT_K_ASYM);
+    } else if (!rr->ghost_rematch && md_riftrun_act_for_node(rr->node) == 1) {
+        /* Act I contacts: randomized wrong kit. */
+        fight->rival_weapon = md_riftrun_roll_wrong_kit(rr->player_weapon, rr->seed, rr->node);
+        fight->asymmetric_weapons = (fight->rival_weapon != rr->player_weapon);
+    } else if (!rr->ghost_rematch && md_riftrun_act_for_node(rr->node) == 2) {
+        /* Act II: habit rhyme — off-hand / counter / rare active echo. */
+        unsigned roll = (rr->seed ^ (uint32_t)(rr->node * 747796405u)) % 10u;
+        if (roll < 5u) {
+            int off = (rr->active_hardpoint == MD_HP_LEFT) ? MD_HP_RIGHT : MD_HP_LEFT;
+            fight->rival_weapon = rr->hardpoint[off];
+        } else if (roll < 8u) {
+            fight->rival_weapon = md_riftrun_counter_weapon(rr->player_weapon);
+        } else {
+            fight->rival_weapon = rr->hardpoint[rr->active_hardpoint];
+        }
+        fight->asymmetric_weapons = (fight->rival_weapon != rr->player_weapon);
+    } else if (!rr->ghost_rematch) {
+        /* Act III converge toward active hardpoint. */
+        fight->rival_weapon = rr->hardpoint[rr->active_hardpoint];
+        fight->asymmetric_weapons = false;
     } else {
         fight->rival_weapon = rr->player_weapon;
         fight->asymmetric_weapons = false;
     }
 
-    /* Permanent stack */
+    fight->rr_copy_fidelity =
+        rr->ghost_rematch ? 0.72f : md_riftrun_copy_fidelity(rr->node);
+    fight->rr_descent_node = rr->ghost_rematch ? 0 : rr->node;
+
+    /* Permanent Blacksite stack */
     for (int i = 0; i < rr->stack_count; ++i) {
-        switch (rr->stack[i]) {
-        case MD_MUT_R_SMALL_RING:
-            fight->rr_arena_radius_mul = 0.82f;
-            break;
-        case MD_MUT_R_TOUCH_RIM:
-            fight->rr_lip_law = true;
-            break;
-        case MD_MUT_R_NO_BLOCK:
-            fight->rr_no_block = true;
-            break;
-        case MD_MUT_R_SHARED_HP:
-            fight->rr_shared_hp = true;
-            break;
-        case MD_MUT_R_SUDDEN:
-            fight->rr_sudden = true;
-            break;
-        case MD_MUT_R_SHORT_TIMER: {
-            float t = fight->round_time_limit;
-            if (t <= 0.0f) {
-                t = 45.0f;
-            } else {
-                t = t * 0.60f;
-                if (t < 30.0f) {
-                    t = 30.0f;
-                }
-            }
-            if (t > 45.0f) {
-                t = 45.0f;
-            }
-            fight->round_time_limit = t;
-            fight->round_time_left = t;
-            break;
-        }
-        case MD_MUT_R_LOW_HP:
-            fight->rr_hp_start_frac = 0.70f;
-            break;
-        case MD_MUT_R_NO_DASH:
-            fight->rr_no_dash = true;
-            break;
-        case MD_MUT_K_ASYM:
-            fight->asymmetric_weapons = true;
-            break;
-        case MD_MUT_K_SWAP:
-            fight->rr_swap_armed = true;
-            break;
-        case MD_MUT_K_HEAVY_ONLY:
-            fight->rr_heavy_only = true;
-            break;
-        case MD_MUT_K_LIGHT_ONLY:
-            fight->rr_light_only = true;
-            break;
-        case MD_MUT_B_DASH_CD:
-            fight->rr_dash_cd_mul = 0.70f;
-            break;
-        case MD_MUT_B_METER:
-            fight->rr_meter_start = MD_FINISHER_METER_MAX * 0.40f;
-            break;
-        case MD_MUT_V_RAGE:
-            break;
-        default:
-            break;
-        }
+        md_riftrun_apply_rule_mut(fight, rr->stack[i]);
+    }
+
+    /* RF3 Systems slot — Corps issue applied from run loadout. */
+    if (md_riftrun_has_system(rr, MD_SYS_BOOST)) {
+        fight->rr_dash_cd_mul = 0.70f;
+    }
+    if (md_riftrun_has_system(rr, MD_SYS_HEAT_SINK)) {
+        fight->rr_meter_start = MD_FINISHER_METER_MAX * 0.40f;
     }
 
     /* Next-only for this node */
@@ -900,20 +1491,71 @@ void md_riftrun_apply_to_fight(MdGame *game)
             script_only = true;
             break;
         default:
+            md_riftrun_apply_rule_mut(fight, rr->next_only[i]);
             break;
         }
     }
     rr->next_only_count = 0;
     rr->steal_pending = steal;
 
+    /* RF4 fidelity ladder by Act (Silence / Echo Flood still gate learn_mul).
+     * Run-brain stays isolated (run_net only); Act I damps demos hard. */
     if (!rr->ghost_rematch) {
-        md_rival_run_set_learn_mul(learn_mul);
-        md_rival_run_set_script_only(script_only);
-        md_rival_run_set_trust_bonus(0.20f * (float)md_riftrun_rage_stacks(rr));
+        float trust = 0.20f * (float)md_riftrun_rage_stacks(rr);
+        int act = md_riftrun_act_for_node(rr->node);
+        if (act >= 4) {
+            /* RF5/RF8 Prime — high fidelity; Silence cannot mute; equal weight (no HP inflate).
+             * Trust capped below aimbot — style copy of habits, not perfect track. */
+            learn_mul = 2;
+            md_rival_run_set_learn_mul(learn_mul);
+            md_rival_run_set_script_only(false);
+            md_rival_run_set_trust_bonus(0.34f + trust);
+        } else if (act == 1) {
+            /* Act I: damp + wrong kits — contacts feel like other pilots. */
+            if (rr->node <= 2) {
+                if (learn_mul != 2) {
+                    learn_mul = 0; /* silence demos unless Echo Flood */
+                }
+            } else if (learn_mul != 0 && learn_mul != 2) {
+                learn_mul = 1;
+            }
+            md_rival_run_set_learn_mul(learn_mul);
+            md_rival_run_set_script_only(script_only || (rr->node == 1 && learn_mul == 0));
+            md_rival_run_set_trust_bonus(0.02f * (float)(rr->node - 1) + trust * 0.35f);
+        } else if (act == 2) {
+            /* Act II: habit rhyme — imprint starts matching tells. */
+            if (learn_mul != 0 && learn_mul != 2) {
+                learn_mul = 1;
+            }
+            md_rival_run_set_learn_mul(learn_mul);
+            md_rival_run_set_script_only(script_only);
+            md_rival_run_set_trust_bonus(0.12f + 0.04f * (float)(rr->node - 4) + trust);
+        } else {
+            /* Act III: callsign / silhouette convergence pressure. */
+            if (learn_mul != 0 && learn_mul != 2) {
+                learn_mul = 1;
+            }
+            if (rr->node >= 8 && learn_mul == 1) {
+                learn_mul = 2; /* Draft Tease runs hot */
+            }
+            md_rival_run_set_learn_mul(learn_mul);
+            md_rival_run_set_script_only(script_only);
+            md_rival_run_set_trust_bonus(0.24f + 0.05f * (float)(rr->node - 7) + trust);
+        }
     }
 
     s_rng = rr->seed ^ (uint32_t)(rr->node * 747796405u);
-    int arena = md_riftrun_roll_arena(rr);
+
+    /* Roll a per-node challenge before pit pick (void needs Open Fault). */
+    MdMutationId challenge = md_riftrun_roll_node_challenge(rr);
+    fight->rr_node_challenge = (int)challenge;
+    if (challenge != MD_MUT_NONE) {
+        md_riftrun_apply_rule_mut(fight, challenge);
+    }
+
+    bool want_void = (challenge == MD_MUT_R_OPEN_FAULT) || md_riftrun_stack_has(rr, MD_MUT_R_OPEN_FAULT);
+    /* Claimed Floor may lock a void pit — honor lock regardless. */
+    int arena = md_riftrun_roll_arena(rr, want_void);
     fight->arena_id = arena;
     if (rr->pit_lock_remaining > 0) {
         rr->pit_lock_remaining -= 1;
@@ -922,21 +1564,158 @@ void md_riftrun_apply_to_fight(MdGame *game)
         rr->pit_history[rr->pit_history_count++] = arena;
     }
 
-    /* Bo1 nodes 1-7, Bo3 nodes 8-9 */
+    /* Descent default: best-of-3 (first to 2). Contact Clock / Twin Vein force Bo1. */
     if (rr->ghost_rematch) {
         fight->rounds_to_win = md_settings_rounds_to_win(&game->settings);
-    } else if (rr->node >= 8) {
-        fight->rounds_to_win = 2;
-    } else {
+    } else if (fight->rr_sudden || fight->rr_shared_hp) {
         fight->rounds_to_win = 1;
+    } else {
+        fight->rounds_to_win = 2;
     }
 
     game->last_arena_id = arena;
 }
 
+static void md_riftrun_assign_callsign(MdRiftRunState *rr)
+{
+    /* RF4 contact naming tables — Corps stamps early → habit verbs → B-07 converge. */
+    static const char *k_act1[] = {"R-7/RIM", "MUD/ANCHOR", "LIFT/COLT", "DOCK/WELD", "SHAFT/NAIL"};
+    const char *verb = md_riftrun_habit_verb(rr->player_weapon);
+    int act = md_riftrun_act_for_node(rr->node);
+    unsigned idx = (rr->seed ^ (uint32_t)(rr->node * 2654435761u)) % 5u;
+
+    if (act >= 4) {
+        snprintf(rr->contact_callsign, sizeof(rr->contact_callsign), "B-07/PRIME");
+    } else if (act == 3) {
+        /* Act III: callsign drifts toward player stamp. */
+        if (rr->node >= 8) {
+            snprintf(rr->contact_callsign, sizeof(rr->contact_callsign), "B-07/%s", verb);
+        } else {
+            snprintf(rr->contact_callsign, sizeof(rr->contact_callsign), "BRD-7/%s", verb);
+        }
+    } else if (act == 2) {
+        /* Act II: same format, player's habit verbs appear. */
+        static const char *k_pref[] = {"R-7", "MUD", "SHAFT", "DOCK", "LIFT"};
+        unsigned p = (rr->seed ^ (uint32_t)(rr->node * 974811u)) % 5u;
+        snprintf(rr->contact_callsign, sizeof(rr->contact_callsign), "%s/%s", k_pref[p], verb);
+    } else {
+        snprintf(rr->contact_callsign, sizeof(rr->contact_callsign), "%s", k_act1[idx % 5u]);
+    }
+}
+
+static void md_riftrun_fire_node_whisper(MdGame *game)
+{
+    MdRiftRunState *rr = &game->riftrun;
+    if (rr->ghost_rematch) {
+        return;
+    }
+    int act = md_riftrun_act_for_node(rr->node);
+    bool fired = false;
+    if (rr->node == 1) {
+        /* RF8 onboarding: first Descent Hard-Swap tip (then contact stamp). */
+        if (!game->profile.whisper_hardswap_seen) {
+            snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                     "Hard-Swap — Q / Y opens the frame. Vulnerable while stripping.");
+            game->menu.whisper_timer = 4.2f;
+            game->profile.whisper_hardswap_seen = true;
+            md_profile_save(&game->profile);
+        } else {
+            snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                     "Sortie contact %s — weapons free.", rr->contact_callsign);
+            game->menu.whisper_timer = 3.5f;
+        }
+        fired = true;
+    } else if (act == 2 && rr->node == 4 && !rr->pattern_whisper_fired) {
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper), "Pattern match on your line.");
+        game->menu.whisper_timer = 3.8f;
+        rr->pattern_whisper_fired = true;
+        fired = true;
+    } else if (rr->node == 5) {
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                 "Imprint bleed. Not your radio.");
+        game->menu.whisper_timer = 3.5f;
+        fired = true;
+    } else if (rr->node == 7) {
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper), "Callsign match. Disregard.");
+        game->menu.whisper_timer = 3.5f;
+        fired = true;
+    } else if (rr->node == 8) {
+        /* Pre-boss — Act III Draft Tease before Prime. */
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                 "Prime Draft inbound. Same weight.");
+        game->menu.whisper_timer = 4.0f;
+        fired = true;
+    } else if (rr->node >= MD_RIFTRUN_NODES) {
+        /* Finale chamber open — identity still withheld until clear. */
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                 "You taught it. It logged everything.");
+        game->menu.whisper_timer = 4.2f;
+        rr->finale_whisper_fired = true;
+        fired = true;
+    }
+    if (fired) {
+        md_audio_play(MD_SFX_RADIO);
+    }
+
+    /* Radar Sweep — Corps stamp peek (diegetic, not a shop). */
+    if (md_riftrun_has_system(rr, MD_SYS_RADAR) && rr->node < MD_RIFTRUN_NODES &&
+        game->menu.whisper_timer < 0.5f) {
+        const char *pit = md_arena_name(md_arena_clamp_id(game->fight.arena_id));
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                 "Radar stamp: %s · contact arm filed.", pit);
+        game->menu.whisper_timer = 3.0f;
+    }
+}
+
+static void md_riftrun_apply_frame_stats_to(MdFighter *f, MdFightState *fight, MdFrameClass frame)
+{
+    if (f == NULL || fight == NULL) {
+        return;
+    }
+    float move = 1.0f;
+    float hp_mul = 1.0f;
+    float dash = 1.0f;
+    switch (frame) {
+    case MD_FRAME_LIGHT:
+        move = 1.12f;
+        hp_mul = 0.90f;
+        dash = 1.08f;
+        break;
+    case MD_FRAME_HEAVY:
+        move = 0.88f;
+        hp_mul = 1.15f;
+        dash = 0.92f;
+        break;
+    default:
+        break;
+    }
+    f->move_speed_mul *= move;
+    f->dash_speed_mul *= dash;
+    if (hp_mul < 0.999f || hp_mul > 1.001f) {
+        f->hp_max *= hp_mul;
+        f->hp = f->hp_max * fight->rr_hp_start_frac;
+    }
+}
+
+static void md_riftrun_apply_frame_stats(MdFightState *fight, MdFrameClass frame, bool both)
+{
+    md_riftrun_apply_frame_stats_to(&fight->fighters[MD_FIGHTER_PLAYER], fight, frame);
+    if (both) {
+        /* RF5 equal weight — Prime inherits the same Frame class, no rival inflate. */
+        md_riftrun_apply_frame_stats_to(&fight->fighters[MD_FIGHTER_RIVAL], fight, frame);
+    }
+}
+
 static void md_riftrun_start_node_fight(MdGame *game)
 {
     MdRiftRunState *rr = &game->riftrun;
+    md_riftrun_assign_callsign(rr);
+    /* Sync active weapon from dual hardpoints before apply. */
+    if (rr->active_hardpoint < 0 || rr->active_hardpoint >= MD_HP_COUNT) {
+        rr->active_hardpoint = MD_HP_LEFT;
+    }
+    rr->player_weapon = rr->hardpoint[rr->active_hardpoint];
+
     md_riftrun_apply_to_fight(game);
     md_fight_reset_match(&game->fight);
     /* Re-apply stamps after reset (reset preserves rift flags + stamps we add) */
@@ -958,15 +1737,30 @@ static void md_riftrun_start_node_fight(MdGame *game)
     }
     if (fight->rr_meter_start > 0.0f) {
         fight->fighters[MD_FIGHTER_PLAYER].finisher_meter = fight->rr_meter_start;
+        if (fight->rr_prime_equal) {
+            /* Equal Systems — Heat Sink meter on both frames. */
+            fight->fighters[MD_FIGHTER_RIVAL].finisher_meter = fight->rr_meter_start;
+        }
     }
     if (fight->rr_arena_radius_mul < 0.999f) {
         fight->arena_radius *= fight->rr_arena_radius_mul;
     }
-    if (rr->heal_bank > 0.0f && !rr->ghost_rematch) {
-        /* Between-node heal already applied on pick; Bo3 between games once handled in tick */
-    }
     md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_PLAYER], fight->selected_weapon);
     md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_RIVAL], fight->rival_weapon);
+    md_riftrun_apply_frame_stats(fight, rr->frame, fight->rr_prime_equal);
+    /* Reform Pack: soft mend between contacts (run-scoped Systems) — player only. */
+    if (md_riftrun_has_system(rr, MD_SYS_REFORM) && !fight->rr_shared_hp) {
+        MdFighter *p = &fight->fighters[MD_FIGHTER_PLAYER];
+        p->hp += p->hp_max * 0.25f;
+        if (p->hp > p->hp_max) {
+            p->hp = p->hp_max;
+        }
+    }
+    /* RF5: dogtag flash tell on Prime staredown (short / one-frame readable). */
+    if (fight->rr_prime_equal) {
+        fight->dogtag_flash = 0.22f;
+    }
+    md_riftrun_fire_node_whisper(game);
     md_riftrun_save_active(rr);
     game->scene = MD_SCENE_FIGHT;
 }
@@ -988,9 +1782,17 @@ bool md_riftrun_begin(MdGame *game, MdWeaponId player_weapon)
     rr->pending_armory = false;
     rr->node = 1;
     rr->nodes_won = 0;
+    rr->hardpoint[MD_HP_LEFT] = player_weapon;
+    rr->hardpoint[MD_HP_RIGHT] = md_riftrun_split_pair(player_weapon);
+    rr->active_hardpoint = MD_HP_LEFT;
     rr->player_weapon = player_weapon;
     rr->rival_weapon = player_weapon;
     rr->rival_weapon_set = false;
+    rr->frame = MD_FRAME_MID;
+    rr->systems_mask = MD_SYS_NONE;
+    rr->hangar_draft_done = false;
+    rr->pattern_whisper_fired = false;
+    rr->finale_whisper_fired = false;
     rr->seed = (uint32_t)time(NULL) ^ (uint32_t)(game->profile.matches_played * 977u) ^
                (uint32_t)((uintptr_t)game & 0xFFFFFFFFu);
 
@@ -998,7 +1800,8 @@ bool md_riftrun_begin(MdGame *game, MdWeaponId player_weapon)
     md_rival_set_frozen(false);
     md_rival_begin_run(rr->seed);
 
-    snprintf(game->menu.whisper, sizeof(game->menu.whisper), "Run brain seeded. Nine nodes ahead.");
+    snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+             "Dogtag checked. Descent channel open.");
     game->menu.whisper_timer = 3.0f;
     md_riftrun_start_node_fight(game);
     return true;
@@ -1039,7 +1842,7 @@ static int md_riftrun_ghost_evict_slot(void)
     return best;
 }
 
-static void md_riftrun_save_ghost(MdGame *game, bool cleared)
+static void md_riftrun_save_ghost(MdGame *game, bool cleared, bool announce)
 {
     MdRiftRunState *rr = &game->riftrun;
     if (rr->nodes_won < 1 && !cleared) {
@@ -1059,6 +1862,12 @@ static void md_riftrun_save_ghost(MdGame *game, bool cleared)
     g->cleared = cleared;
     g->weapon = (int)rr->player_weapon;
     g->seed = rr->seed;
+    g->loadout_filed = true;
+    g->frame = (int)rr->frame;
+    g->hardpoint_l = (int)rr->hardpoint[MD_HP_LEFT];
+    g->hardpoint_r = (int)rr->hardpoint[MD_HP_RIGHT];
+    g->active_hardpoint = rr->active_hardpoint;
+    g->systems_mask = rr->systems_mask;
     g->mutation_count = rr->stack_count;
     if (g->mutation_count > MD_RIFTRUN_STACK_MAX) {
         g->mutation_count = MD_RIFTRUN_STACK_MAX;
@@ -1073,8 +1882,11 @@ static void md_riftrun_save_ghost(MdGame *game, bool cleared)
     }
     md_riftrun_ghosts_save();
 
-    snprintf(game->menu.whisper, sizeof(game->menu.whisper), "Run Ghost saved — %s", g->title);
-    game->menu.whisper_timer = 4.5f;
+    if (announce) {
+        snprintf(game->menu.whisper, sizeof(game->menu.whisper), "Echo Copy filed — %s",
+                 g->title);
+        game->menu.whisper_timer = 4.5f;
+    }
 }
 
 static void md_riftrun_end_run(MdGame *game, bool cleared, bool save_ghost)
@@ -1083,6 +1895,7 @@ static void md_riftrun_end_run(MdGame *game, bool cleared, bool save_ghost)
     if (rr->nodes_won > rr->best_nodes) {
         rr->best_nodes = rr->nodes_won;
     }
+    bool first_clear = false;
     if (cleared) {
         rr->nodes_won = MD_RIFTRUN_NODES;
         if (rr->nodes_won > rr->best_nodes) {
@@ -1091,16 +1904,27 @@ static void md_riftrun_end_run(MdGame *game, bool cleared, bool save_ghost)
         rr->clears += 1;
         rr->boons_unlocked = true;
         game->profile.riftrun_cleared = true;
-        if (!game->profile.whisper_riftrun_seen) {
+        first_clear = !game->profile.whisper_riftrun_seen;
+        if (first_clear) {
             game->profile.whisper_riftrun_seen = true;
-            snprintf(game->menu.whisper, sizeof(game->menu.whisper),
-                     "Rift Run cleared. Boons stir in the bag.");
-            game->menu.whisper_timer = 5.0f;
         }
         md_profile_save(&game->profile);
     }
     if (save_ghost && (cleared || rr->node >= 2)) {
-        md_riftrun_save_ghost(game, cleared);
+        /* First clear keeps the reveal line; otherwise announce echo filing. */
+        md_riftrun_save_ghost(game, cleared, !first_clear);
+    }
+    if (cleared) {
+        if (first_clear) {
+            /* RF5 identity reveal — must win over ghost-filing whisper. */
+            snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                     "They were not contacts. They were drafts.");
+            game->menu.whisper_timer = 5.5f;
+        } else if (game->menu.whisper_timer < 0.5f) {
+            snprintf(game->menu.whisper, sizeof(game->menu.whisper),
+                     "Frame recovered. Operator redundant.");
+            game->menu.whisper_timer = 4.0f;
+        }
     }
     md_riftrun_save_meta(rr);
     md_riftrun_clear_active_save();
@@ -1176,9 +2000,13 @@ bool md_riftrun_on_match_over(MdGame *game)
         return true;
     }
 
-    /* Win nodes 1-8 → draft */
+    /* RF3: Field Strip after odd clears; Bay Blacksite after even. Always draft 1..8. */
     rr->awaiting_draft = true;
-    md_riftrun_generate_offers(rr);
+    if (md_riftrun_cleared_opens_hangar(rr->node)) {
+        md_riftrun_generate_hangar_offers(rr);
+    } else {
+        md_riftrun_generate_offers(rr);
+    }
     md_riftrun_save_active(rr);
     game->match_over.cursor = MD_MATCH_OVER_RIFT_DRAFT;
     return true;
@@ -1190,6 +2018,60 @@ bool md_riftrun_pick_offer(MdGame *game, int offer_index)
         return false;
     }
     MdRiftRunState *rr = &game->riftrun;
+
+    if (rr->draft_kind == MD_DRAFT_HANGAR) {
+        MdHangarOfferId hid = rr->hangar_offers[offer_index];
+        if (hid == MD_HANGAR_NONE) {
+            return false;
+        }
+        switch (hid) {
+        case MD_HANGAR_FRAME_LIGHT:
+            rr->frame = MD_FRAME_LIGHT;
+            break;
+        case MD_HANGAR_FRAME_MID:
+            rr->frame = MD_FRAME_MID;
+            break;
+        case MD_HANGAR_FRAME_HEAVY:
+            rr->frame = MD_FRAME_HEAVY;
+            break;
+        case MD_HANGAR_ARM_BOW:
+            rr->hardpoint[MD_HP_RIGHT] = MD_WEAPON_CINDER_BOW;
+            break;
+        case MD_HANGAR_ARM_GLAIVE:
+            rr->hardpoint[MD_HP_RIGHT] = MD_WEAPON_RIFT_GLAIVE;
+            break;
+        case MD_HANGAR_ARM_SHIELD:
+            rr->hardpoint[MD_HP_RIGHT] = MD_WEAPON_MERCURY_SHIELD;
+            break;
+        case MD_HANGAR_ARM_BLADES:
+            rr->hardpoint[MD_HP_LEFT] = MD_WEAPON_EMBER_BLADES;
+            break;
+        case MD_HANGAR_SYS_BOOST:
+            rr->systems_mask |= MD_SYS_BOOST;
+            break;
+        case MD_HANGAR_SYS_HEAT:
+            rr->systems_mask |= MD_SYS_HEAT_SINK;
+            break;
+        case MD_HANGAR_SYS_REFORM:
+            rr->systems_mask |= MD_SYS_REFORM;
+            rr->heal_bank += 1.0f;
+            break;
+        case MD_HANGAR_SYS_RADAR:
+            rr->systems_mask |= MD_SYS_RADAR;
+            break;
+        default:
+            break;
+        }
+        rr->player_weapon = rr->hardpoint[rr->active_hardpoint];
+        rr->hangar_draft_done = true;
+        rr->hangar_offers[0] = rr->hangar_offers[1] = rr->hangar_offers[2] = MD_HANGAR_NONE;
+        rr->draft_kind = MD_DRAFT_MUTATION;
+        rr->awaiting_draft = false;
+        rr->node += 1;
+        md_riftrun_start_node_fight(game);
+        return true;
+    }
+
     MdMutationId id = rr->offers[offer_index];
     if (id == MD_MUT_NONE) {
         return false;
@@ -1197,15 +2079,25 @@ bool md_riftrun_pick_offer(MdGame *game, int offer_index)
     md_riftrun_push_stack(rr, id);
     md_riftrun_apply_pick_side_effects(rr, id);
 
-    /* Soft heal between nodes */
-    if (rr->heal_bank > 0.0f) {
-        rr->heal_bank -= 1.0f;
-        /* Applied visually next fight via hp start — also bump frac temporarily */
-    }
-
     rr->awaiting_draft = false;
     rr->node += 1;
     rr->offers[0] = rr->offers[1] = rr->offers[2] = MD_MUT_NONE;
+    md_riftrun_start_node_fight(game);
+    return true;
+}
+
+bool md_riftrun_advance_node(MdGame *game)
+{
+    if (game == NULL || !game->riftrun.active) {
+        return false;
+    }
+    MdRiftRunState *rr = &game->riftrun;
+    if (rr->awaiting_draft) {
+        return false;
+    }
+    if (rr->node < 1 || rr->node > MD_RIFTRUN_NODES) {
+        return false;
+    }
     md_riftrun_start_node_fight(game);
     return true;
 }
@@ -1238,6 +2130,16 @@ void md_riftrun_tick(MdGame *game, float dt)
         return;
     }
     MdFightState *fight = &game->fight;
+    MdRiftRunState *rr = &game->riftrun;
+
+    /* Keep run loadout in sync with live Hard-Swap. */
+    if (fight->hard_swap_enabled && !rr->ghost_rematch) {
+        rr->active_hardpoint = fight->active_hardpoint;
+        rr->hardpoint[MD_HP_LEFT] = fight->hardpoint[MD_HP_LEFT];
+        rr->hardpoint[MD_HP_RIGHT] = fight->hardpoint[MD_HP_RIGHT];
+        rr->player_weapon = fight->selected_weapon;
+    }
+
     if (fight->round_over || fight->match_over) {
         return;
     }
@@ -1364,6 +2266,26 @@ bool md_riftrun_begin_ghost(MdGame *game, int ghost_index)
     rr->ghost_face_id = g->id;
     rr->node = 1;
     rr->player_weapon = (MdWeaponId)g->weapon;
+    if (g->loadout_filed) {
+        rr->hardpoint[MD_HP_LEFT] = (MdWeaponId)g->hardpoint_l;
+        rr->hardpoint[MD_HP_RIGHT] = (MdWeaponId)g->hardpoint_r;
+        rr->active_hardpoint = g->active_hardpoint;
+        if (rr->active_hardpoint < 0 || rr->active_hardpoint >= MD_HP_COUNT) {
+            rr->active_hardpoint = MD_HP_LEFT;
+        }
+        rr->player_weapon = rr->hardpoint[rr->active_hardpoint];
+        rr->frame = (MdFrameClass)g->frame;
+        if (rr->frame < MD_FRAME_LIGHT || rr->frame >= MD_FRAME_CLASS_COUNT) {
+            rr->frame = MD_FRAME_MID;
+        }
+        rr->systems_mask = g->systems_mask;
+    } else {
+        rr->hardpoint[MD_HP_LEFT] = rr->player_weapon;
+        rr->hardpoint[MD_HP_RIGHT] = md_riftrun_split_pair(rr->player_weapon);
+        rr->active_hardpoint = MD_HP_LEFT;
+        rr->frame = MD_FRAME_MID;
+        rr->systems_mask = MD_SYS_NONE;
+    }
     rr->rival_weapon = rr->player_weapon;
     rr->seed = g->seed;
     rr->stack_count = g->mutation_count;
@@ -1380,6 +2302,9 @@ bool md_riftrun_begin_ghost(MdGame *game, int ghost_index)
     md_rival_set_frozen(true);
     md_rival_run_set_learn_mul(0);
     md_rival_run_set_script_only(false);
+    /* RF8 Echo Copy: moderate trust for filed habits — style, not train. */
+    md_rival_run_set_trust_bonus(0.22f);
+    snprintf(rr->contact_callsign, sizeof(rr->contact_callsign), "ECHO");
     md_riftrun_start_node_fight(game);
     game->fight.frozen_rival = true;
     game->fight.ghost_rematch = true;
@@ -1414,11 +2339,16 @@ bool md_riftrun_continue(MdGame *game)
     md_rival_set_frozen(false);
     md_rival_begin_run(game->riftrun.seed);
     md_rival_run_load_ghost_weights("saves/riftrun/run_brain.mdweights");
-    snprintf(game->menu.whisper, sizeof(game->menu.whisper), "Run resumed — node %d.",
+    snprintf(game->menu.whisper, sizeof(game->menu.whisper), "Descent resumed — node %d.",
              game->riftrun.node);
     game->menu.whisper_timer = 3.0f;
     if (game->riftrun.awaiting_draft) {
-        md_riftrun_generate_offers(&game->riftrun);
+        if (game->riftrun.draft_kind == MD_DRAFT_HANGAR ||
+            md_riftrun_cleared_opens_hangar(game->riftrun.node)) {
+            md_riftrun_generate_hangar_offers(&game->riftrun);
+        } else {
+            md_riftrun_generate_offers(&game->riftrun);
+        }
         game->riftrun.draft_cursor = 0;
         game->scene = MD_SCENE_RIFT_DRAFT;
         return true;
@@ -1429,12 +2359,12 @@ bool md_riftrun_continue(MdGame *game)
 
 bool md_riftrun_try_resume(MdGame *game)
 {
-    /* Never cold-jump into a fight from boot — surface a whisper and let Hub → Rift Run. */
+    /* Never cold-jump into a fight from boot — surface a whisper and let Bay 7 → Descent. */
     if (game == NULL || !md_riftrun_crash_save_exists()) {
         return false;
     }
     snprintf(game->menu.whisper, sizeof(game->menu.whisper),
-             "A Rift Run waits. Open Rift Run to continue.");
+             "A Descent waits. Open DESCENT → Continue.");
     game->menu.whisper_timer = 5.0f;
     return false;
 }

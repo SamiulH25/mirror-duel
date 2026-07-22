@@ -7,6 +7,7 @@
 #include "riftrun/riftrun.h"
 
 #include "raylib.h"
+#include "render/palette.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -16,10 +17,10 @@ static const Color kPanelEdge = {48, 44, 40, 255};
 static const Color kTitle = {235, 225, 210, 255};
 static const Color kMuted = {150, 145, 138, 220};
 static const Color kHint = {170, 160, 148, 210};
-static const Color kEmber = {255, 120, 50, 255};
-static const Color kEmberHot = {255, 175, 90, 255};
-static const Color kMercury = {70, 200, 220, 255};
-static const Color kMercuryHot = {120, 230, 245, 255};
+static const Color kEmber = MD_COL_HOT;
+static const Color kEmberHot = MD_COL_HOT_HI;
+static const Color kMercury = MD_COL_COLD;
+static const Color kMercuryHot = MD_COL_COLD_HI;
 
 void md_riftrun_ui_open(MdGame *game)
 {
@@ -115,7 +116,7 @@ void md_riftrun_ui_update(MdGame *game)
             if (md_riftrun_ghost_count() <= 0) {
                 md_audio_play(MD_SFX_UI_MOVE);
                 snprintf(game->menu.whisper, sizeof(game->menu.whisper),
-                         "No Run Ghosts yet. Survive past node 2.");
+                         "No Echo Copies yet. Survive past node 2.");
                 game->menu.whisper_timer = 3.5f;
             } else {
                 md_audio_play(MD_SFX_UI_CONFIRM);
@@ -156,7 +157,7 @@ void md_riftrun_ui_draw(const MdGame *game)
 
     DrawText("MIRROR DUEL", (sw - MeasureText("MIRROR DUEL", 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
 
-    const char *title = "RIFT RUN";
+    const char *title = "DESCENT";
     int title_size = 42;
     int tw = MeasureText(title, title_size);
     int title_x = (sw - tw) / 2;
@@ -168,12 +169,12 @@ void md_riftrun_ui_draw(const MdGame *game)
     DrawText(title, title_x, title_y, title_size, kTitle);
 
     char sub[96];
-    snprintf(sub, sizeof(sub), "Best node %d  ·  Clears %d  ·  Nine fights. One brain.",
+    snprintf(sub, sizeof(sub), "Best node %d  ·  Clears %d  ·  Full Descent — 9 nodes.",
              game->riftrun.best_nodes, game->riftrun.clears);
     DrawText(sub, (sw - MeasureText(sub, 18)) / 2, 112, 18, kMuted);
 
     if (game->rift_lobby.mode == 1) {
-        DrawText("FACE RUN GHOST", (sw - MeasureText("FACE RUN GHOST", 22)) / 2, 150, 22,
+        DrawText("ECHO COPIES", (sw - MeasureText("ECHO COPIES", 22)) / 2, 150, 22,
                  kMercuryHot);
         int n = md_riftrun_ghost_count();
         float y = 200.0f;
@@ -208,10 +209,10 @@ void md_riftrun_ui_draw(const MdGame *game)
     const char *rows[4];
     int row_n = 0;
     if (can_continue) {
-        rows[row_n++] = "Continue Run";
+        rows[row_n++] = "Continue Descent";
     }
-    rows[row_n++] = "Begin Run";
-    rows[row_n++] = "Face Ghosts";
+    rows[row_n++] = "Begin Descent";
+    rows[row_n++] = "Echo Copies";
     rows[row_n++] = "Back";
 
     float y = 190.0f;
@@ -235,8 +236,10 @@ void md_riftrun_ui_draw(const MdGame *game)
         y += 48.0f;
     }
 
-    DrawText("Armory once. Draft after each win. Lose ends the run.",
-             (sw - MeasureText("Armory once. Draft after each win. Lose ends the run.", 16)) / 2,
+    DrawText("Armory once. Field Strip / Bay draft after each win. Loss drops gear.",
+             (sw - MeasureText("Armory once. Field Strip / Bay draft after each win. Loss drops gear.",
+                               16)) /
+                 2,
              sh - 48, 16, Fade(kMuted, 0.85f));
 }
 
@@ -282,31 +285,67 @@ void md_riftrun_draft_draw(const MdGame *game)
     DrawText("MIRROR DUEL", (sw - MeasureText("MIRROR DUEL", 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
 
     char head[64];
-    snprintf(head, sizeof(head), "DRAFT  ·  Node %d cleared", rr->node);
-    int hw = MeasureText(head, 28);
+    if (rr->draft_kind == MD_DRAFT_HANGAR) {
+        snprintf(head, sizeof(head), "FIELD STRIP  ·  Corps stamp  ·  Node %d", rr->node);
+    } else {
+        snprintf(head, sizeof(head), "BAY DRAFT  ·  Blacksite  ·  Node %d", rr->node);
+    }
+    int hw = MeasureText(head, 26);
     int hx = (sw - hw) / 2;
     DrawRectangle(hx, 78, hw, 3, Fade(kEmber, 0.35f + 0.45f * ember_line));
-    DrawText(head, hx + 1, 49, 28, Fade(BLACK, 0.45f));
-    DrawText(head, hx, 48, 28, kTitle);
-    DrawText("Pick one mutation. It stacks for the rest of the run.",
-             (sw - MeasureText("Pick one mutation. It stacks for the rest of the run.", 16)) / 2,
-             92, 16, kMuted);
+    DrawText(head, hx + 1, 49, 26, Fade(BLACK, 0.45f));
+    DrawText(head, hx, 48, 26, kTitle);
+    const char *subline =
+        (rr->draft_kind == MD_DRAFT_HANGAR)
+            ? "Frame · Hardpoint · Systems. Run-scoped — dropped on abort."
+            : "Blacksite law / kit / imprint. Stacks for this Descent only.";
+    DrawText(subline, (sw - MeasureText(subline, 16)) / 2, 92, 16, kMuted);
 
-    /* Stack strip */
-    if (rr->stack_count > 0) {
+    /* Loadout strip — Frame / Systems / Blacksite */
+    {
         int x = 48;
-        DrawText("STACK", x, 118, 14, kMercury);
-        x += 56;
-        for (int i = 0; i < rr->stack_count; ++i) {
-            const char *nm = md_riftrun_mut_name(rr->stack[i]);
-            int w = MeasureText(nm, 14) + 16;
-            DrawRectangle(x, 114, w, 22, (Color){24, 22, 20, 230});
-            DrawRectangleLinesEx((Rectangle){(float)x, 114.0f, (float)w, 22.0f}, 1.0f,
-                                 Fade(kPanelEdge, 0.8f));
-            DrawText(nm, x + 8, 118, 14, kHint);
-            x += w + 8;
-            if (x > sw - 80) {
-                break;
+        char fr[48];
+        snprintf(fr, sizeof(fr), "FRAME %s", md_riftrun_frame_name(rr->frame));
+        DrawText(fr, x, 118, 14, kEmberHot);
+        x += MeasureText(fr, 14) + 18;
+        DrawText("SYS", x, 118, 14, kMercury);
+        x += 36;
+        if (rr->systems_mask == 0) {
+            DrawText("—", x, 118, 14, kMuted);
+            x += 24;
+        } else {
+            if (md_riftrun_has_system(rr, MD_SYS_BOOST)) {
+                DrawText("Boost", x, 118, 14, kHint);
+                x += MeasureText("Boost", 14) + 10;
+            }
+            if (md_riftrun_has_system(rr, MD_SYS_HEAT_SINK)) {
+                DrawText("Heat", x, 118, 14, kHint);
+                x += MeasureText("Heat", 14) + 10;
+            }
+            if (md_riftrun_has_system(rr, MD_SYS_REFORM)) {
+                DrawText("Reform", x, 118, 14, kHint);
+                x += MeasureText("Reform", 14) + 10;
+            }
+            if (md_riftrun_has_system(rr, MD_SYS_RADAR)) {
+                DrawText("Radar", x, 118, 14, kHint);
+                x += MeasureText("Radar", 14) + 10;
+            }
+        }
+        if (rr->stack_count > 0) {
+            x += 12;
+            DrawText("BLACKSITE", x, 118, 14, kMercury);
+            x += 88;
+            for (int i = 0; i < rr->stack_count; ++i) {
+                const char *nm = md_riftrun_mut_name(rr->stack[i]);
+                int w = MeasureText(nm, 14) + 16;
+                DrawRectangle(x, 114, w, 22, (Color){24, 22, 20, 230});
+                DrawRectangleLinesEx((Rectangle){(float)x, 114.0f, (float)w, 22.0f}, 1.0f,
+                                     Fade(kPanelEdge, 0.8f));
+                DrawText(nm, x + 8, 118, 14, kHint);
+                x += w + 8;
+                if (x > sw - 80) {
+                    break;
+                }
             }
         }
     }
@@ -325,34 +364,55 @@ void md_riftrun_draft_draw(const MdGame *game)
         if (sel) {
             DrawRectangle(x, card_y, 4, card_h, Fade(kEmber, 0.7f + 0.3f * pulse));
         }
+        if (rr->draft_kind == MD_DRAFT_HANGAR) {
+            MdHangarOfferId hid = rr->hangar_offers[i];
+            if (hid == MD_HANGAR_NONE) {
+                DrawText("—", x + card_w / 2 - 8, card_y + card_h / 2, 28, kMuted);
+                continue;
+            }
+            const char *kind = md_riftrun_hangar_slot_label(hid);
+            Color kind_c = kMercuryHot;
+            if (hid == MD_HANGAR_FRAME_LIGHT || hid == MD_HANGAR_FRAME_MID ||
+                hid == MD_HANGAR_FRAME_HEAVY) {
+                kind_c = kEmberHot;
+            } else if (hid == MD_HANGAR_SYS_BOOST || hid == MD_HANGAR_SYS_HEAT ||
+                       hid == MD_HANGAR_SYS_REFORM || hid == MD_HANGAR_SYS_RADAR) {
+                kind_c = kMercury;
+            }
+            DrawText(kind, x + 16, card_y + 18, 14, kind_c);
+            DrawText(md_riftrun_hangar_name(hid), x + 16, card_y + 48, 22,
+                     sel ? kEmberHot : kTitle);
+            DrawText(md_riftrun_hangar_blurb(hid), x + 16, card_y + 96, 16, kHint);
+            DrawText("CORPS ISSUE", x + 16, card_y + card_h - 36, 14, Fade(kMuted, 0.9f));
+            continue;
+        }
         if (id == MD_MUT_NONE) {
             DrawText("—", x + card_w / 2 - 8, card_y + card_h / 2, 28, kMuted);
             continue;
         }
         const MdMutationDef *d = md_riftrun_mut_def(id);
-        const char *kind = "RULE";
+        const char *kind = md_riftrun_mut_kind_label(d->kind);
         Color kind_c = kEmber;
         if (d->kind == MD_MUT_KIND_KIT) {
-            kind = "KIT";
             kind_c = kEmberHot;
         } else if (d->kind == MD_MUT_KIND_RIVAL) {
-            kind = "RIVAL";
             kind_c = kMercury;
         } else if (d->kind == MD_MUT_KIND_BOON) {
-            kind = "BOON";
             kind_c = kMercuryHot;
         }
         DrawText(kind, x + 16, card_y + 18, 14, kind_c);
         DrawText(d->name, x + 16, card_y + 48, 26, sel ? kEmberHot : kTitle);
         DrawText(d->blurb, x + 16, card_y + 96, 16, kHint);
         if (d->next_only) {
-            DrawText("Next fight only", x + 16, card_y + card_h - 36, 14, kEmber);
+            DrawText("Next contact only", x + 16, card_y + card_h - 36, 14, kEmber);
         } else if (d->stackable) {
             DrawText("Stacks +", x + 16, card_y + card_h - 36, 14, kMercury);
+        } else {
+            DrawText("BLACKSITE", x + 16, card_y + card_h - 36, 14, Fade(kMuted, 0.85f));
         }
     }
 
-    DrawText("Enter · A  take  ·  Back · B  give up run",
-             (sw - MeasureText("Enter · A  take  ·  Back · B  give up run", 16)) / 2, sh - 42, 16,
+    DrawText("Enter · A  stamp  ·  Back · B  abort sortie",
+             (sw - MeasureText("Enter · A  stamp  ·  Back · B  abort sortie", 16)) / 2, sh - 42, 16,
              Fade(kMuted, 0.9f));
 }

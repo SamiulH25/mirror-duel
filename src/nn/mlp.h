@@ -7,10 +7,10 @@
 /* Two-head MLP: obs -> h1(ReLU) -> h2(ReLU) -> move logits | button logits.
  * Hand-rolled SGD + cross-entropy. No external ML libs. */
 
-#define MD_NN_INPUT 40
+#define MD_NN_INPUT 42 /* RF2: +hard_swap_open + active_hardpoint */
 #define MD_NN_HIDDEN 64
 #define MD_NN_MOVE_CLASSES 9  /* idle + 8 dirs */
-#define MD_NN_BTN_CLASSES 6   /* none, light, heavy, dash, block, finisher */
+#define MD_NN_BTN_CLASSES 7   /* none, light, heavy, dash, block, finisher, hard_swap */
 
 #define MD_NN_MAGIC 0x4D445231u /* 'MDR1' */
 

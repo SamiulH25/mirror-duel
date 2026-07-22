@@ -198,6 +198,25 @@ void md_obs_build(const MdFightState *fight, const MdFighter *self, const MdFigh
         }
         out[i++] = incoming;
     }
+    /* 40-41 RF2 Hard-Swap timing — imprint can learn panic / open-frame later */
+    {
+        float open01 = 0.0f;
+        float active_hp = 0.0f;
+        if (fight->hard_swap_enabled && self->id == MD_FIGHTER_PLAYER) {
+            float max_o = fight->hard_swap_open_max > 0.05f ? fight->hard_swap_open_max
+                                                            : MD_HARD_SWAP_OPEN_DUR;
+            open01 = md_clampf(fight->hard_swap_open / max_o, 0.0f, 1.0f);
+            active_hp = (fight->active_hardpoint == 1) ? 1.0f : 0.0f;
+        } else if (fight->hard_swap_enabled && opp->id == MD_FIGHTER_PLAYER) {
+            /* Rival observing player: open-frame on opp is the punish cue. */
+            float max_o = fight->hard_swap_open_max > 0.05f ? fight->hard_swap_open_max
+                                                            : MD_HARD_SWAP_OPEN_DUR;
+            open01 = md_clampf(fight->hard_swap_open / max_o, 0.0f, 1.0f);
+            active_hp = (fight->active_hardpoint == 1) ? 1.0f : 0.0f;
+        }
+        out[i++] = open01;
+        out[i++] = active_hp;
+    }
 
     while (i < MD_NN_INPUT) {
         out[i++] = 0.0f;
@@ -224,6 +243,9 @@ int md_obs_encode_button(const MdIntent *intent)
 {
     if (intent == NULL) {
         return MD_BTN_NONE;
+    }
+    if (intent->hard_swap) {
+        return MD_BTN_HARD_SWAP;
     }
     if (intent->finisher) {
         return MD_BTN_FINISHER;
@@ -275,6 +297,9 @@ void md_obs_decode_intent(int move_cls, int btn_cls, MdIntent *out)
         break;
     case MD_BTN_FINISHER:
         out->finisher = true;
+        break;
+    case MD_BTN_HARD_SWAP:
+        out->hard_swap = true;
         break;
     default:
         break;
