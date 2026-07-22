@@ -53,7 +53,7 @@ int main(void)
         sum += fabsf(obs[i]);
     }
     expect("obs non-trivial", sum > 0.5f);
-    expect("MD_NN_INPUT is 40", MD_NN_INPUT == 40);
+    expect("MD_NN_INPUT is 42", MD_NN_INPUT == 42);
 
     if (g_fails) {
         fprintf(stderr, "%d failed\n", g_fails);

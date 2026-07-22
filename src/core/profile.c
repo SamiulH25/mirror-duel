@@ -2,6 +2,7 @@
 
 #include "core/mastery.h"
 #include "facet/facet.h"
+#include "loadout/loadout_profile.h"
 #include "rival/rival.h"
 #include "riftrun/riftrun.h"
 #include "trial/trial.h"
@@ -18,6 +19,7 @@ void md_profile_init(MdProfile *p)
     }
     memset(p, 0, sizeof(*p));
     p->last_weapon = (int)MD_WEAPON_EMBER_BLADES;
+    md_profile_blueprint_init_starter(p);
 }
 
 bool md_profile_load(MdProfile *p)
@@ -32,15 +34,30 @@ bool md_profile_load(MdProfile *p)
     }
     unsigned matches = 0, wins = 0, losses = 0, apex = 0, wi = 0, wa = 0;
     unsigned ring = 0, tut = 0;
-    unsigned vw[MD_WEAPON_COUNT] = {0};
+    unsigned vw[MD_WEAPON_COUNT];
+    memset(vw, 0, sizeof(vw));
     int last_w = 0;
     int n = fscanf(f,
                    "matches %u\nwins %u\nlosses %u\napex_beaten %u\nwhisper_inferno %u\nwhisper_apex %u\nlast_weapon %d\n",
                    &matches, &wins, &losses, &apex, &wi, &wa, &last_w);
     if (n >= 3) {
-        /* Optional P8 trailer fields — ignore if absent. */
-        fscanf(f, "ring_outs %u\ntutorial_done %u\nweapon_wins %u %u %u %u\n",
-               &ring, &tut, &vw[0], &vw[1], &vw[2], &vw[3]);
+        fscanf(f, "ring_outs %u\ntutorial_done %u\n", &ring, &tut);
+        char wline[192];
+        if (fgets(wline, sizeof(wline), f) != NULL && strncmp(wline, "weapon_wins ", 12) == 0) {
+            const char *wp = wline + 12;
+            for (int i = 0; i < MD_WEAPON_COUNT; ++i) {
+                unsigned v = 0;
+                if (sscanf(wp, "%u", &v) == 1) {
+                    vw[i] = v;
+                }
+                while (*wp != '\0' && *wp != ' ' && *wp != '\n') {
+                    ++wp;
+                }
+                while (*wp == ' ') {
+                    ++wp;
+                }
+            }
+        }
         unsigned fc = 0, tr = 0, ss = 0;
         fscanf(f, "remembers_crack %u\nremembers_regard %u\nshatter_scar %u\n", &fc, &tr, &ss);
         unsigned nicks = 0;
@@ -60,6 +77,60 @@ bool md_profile_load(MdProfile *p)
         p->whisper_riftrun_seen = rr_whisper != 0;
         p->whisper_dogtag_seen = dog != 0;
         p->whisper_hardswap_seen = hswap != 0;
+
+        /* Phase 4 additive — blueprints and garage (tolerate missing section). */
+        {
+            int profile_ver = 0;
+            long pos = ftell(f);
+            if (fscanf(f, "profile_v %d\n", &profile_ver) == 1 && profile_ver >= 2) {
+                int bp_count = 0;
+                if (fscanf(f, "blueprint_count %d\n", &bp_count) == 1 && bp_count >= 0) {
+                    p->blueprint_count = 0;
+                    for (int i = 0; i < bp_count && i < MD_PROFILE_BLUEPRINT_MAX; ++i) {
+                        unsigned int pid = 0;
+                        if (fscanf(f, "blueprint %u\n", &pid) == 1 && md_part_id_valid(pid)) {
+                            p->blueprints[p->blueprint_count++] = pid;
+                        }
+                    }
+                }
+                char line[128];
+                MdMechLoadout garage;
+                md_loadout_default(&garage);
+                int build_target = -1;
+                while (fgets(line, sizeof(line), f) != NULL) {
+                    if (strncmp(line, "garage_active ", 14) == 0) {
+                        sscanf(line + 14, "%d", &garage.active_hardpoint);
+                    } else if (strncmp(line, "garage_part ", 12) == 0) {
+                        int slot = 0;
+                        unsigned int part = 0;
+                        if (sscanf(line + 12, "%d %u", &slot, &part) == 2 && slot >= 0 &&
+                            slot < MD_PART_SLOT_COUNT) {
+                            garage.slot[slot] = part;
+                        }
+                    } else if (strncmp(line, "build_slot ", 11) == 0) {
+                        sscanf(line + 11, "%d", &build_target);
+                    } else if (strncmp(line, "build_active ", 13) == 0 && build_target >= 0 &&
+                               build_target < MD_PROFILE_BUILD_SLOTS) {
+                        sscanf(line + 13, "%d", &p->build_slots[build_target].active_hardpoint);
+                    } else if (strncmp(line, "build_part ", 11) == 0 && build_target >= 0 &&
+                               build_target < MD_PROFILE_BUILD_SLOTS) {
+                        int slot = 0;
+                        unsigned int part = 0;
+                        if (sscanf(line + 11, "%d %u", &slot, &part) == 2 && slot >= 0 &&
+                            slot < MD_PART_SLOT_COUNT) {
+                            p->build_slots[build_target].slot[slot] = part;
+                        }
+                    }
+                }
+                md_profile_clamp_garage_build(p, &garage);
+                p->garage_loadout = garage;
+                for (int b = 0; b < MD_PROFILE_BUILD_SLOTS; ++b) {
+                    md_profile_clamp_garage_build(p, &p->build_slots[b]);
+                }
+            } else {
+                fseek(f, pos, SEEK_SET);
+            }
+        }
     }
     fclose(f);
     if (n < 3) {
@@ -94,22 +165,41 @@ bool md_profile_save(const MdProfile *p)
     }
     fprintf(f,
             "matches %u\nwins %u\nlosses %u\napex_beaten %u\nwhisper_inferno %u\nwhisper_apex %u\nlast_weapon %d\n"
-            "ring_outs %u\ntutorial_done %u\nweapon_wins %u %u %u %u\n"
-            "remembers_crack %u\nremembers_regard %u\nshatter_scar %u\n"
+            "ring_outs %u\ntutorial_done %u\nweapon_wins",
+            p->matches_played, p->matches_won, p->matches_lost,
+            p->apex_beaten ? 1u : 0u, p->whisper_inferno_seen ? 1u : 0u,
+            p->whisper_apex_seen ? 1u : 0u, p->last_weapon,
+            p->ring_outs_caused, p->tutorial_done ? 1u : 0u);
+    for (int i = 0; i < MD_WEAPON_COUNT; ++i) {
+        fprintf(f, " %u", p->weapon_wins[i]);
+    }
+    fprintf(f,
+            "\nremembers_crack %u\nremembers_regard %u\nshatter_scar %u\n"
             "apex_nicks %u\n"
             "whisper_trials %u\n"
             "riftrun_cleared %u\nwhisper_riftrun %u\n"
             "whisper_dogtag %u\nwhisper_hardswap %u\n",
-            p->matches_played, p->matches_won, p->matches_lost,
-            p->apex_beaten ? 1u : 0u, p->whisper_inferno_seen ? 1u : 0u,
-            p->whisper_apex_seen ? 1u : 0u, p->last_weapon,
-            p->ring_outs_caused, p->tutorial_done ? 1u : 0u,
-            p->weapon_wins[0], p->weapon_wins[1], p->weapon_wins[2], p->weapon_wins[3],
             p->remembers_first_crack ? 1u : 0u, p->remembers_twin_regard ? 1u : 0u,
             p->shatter_scar ? 1u : 0u, p->apex_nicks,
             p->whisper_trials_sealed ? 1u : 0u,
             p->riftrun_cleared ? 1u : 0u, p->whisper_riftrun_seen ? 1u : 0u,
             p->whisper_dogtag_seen ? 1u : 0u, p->whisper_hardswap_seen ? 1u : 0u);
+    fprintf(f, "profile_v %d\n", MD_PROFILE_SAVE_VERSION);
+    fprintf(f, "blueprint_count %d\n", p->blueprint_count);
+    for (int i = 0; i < p->blueprint_count; ++i) {
+        fprintf(f, "blueprint %u\n", p->blueprints[i]);
+    }
+    fprintf(f, "garage_active %d\n", p->garage_loadout.active_hardpoint);
+    for (int i = 0; i < MD_PART_SLOT_COUNT; ++i) {
+        fprintf(f, "garage_part %d %u\n", i, p->garage_loadout.slot[i]);
+    }
+    for (int b = 0; b < MD_PROFILE_BUILD_SLOTS; ++b) {
+        fprintf(f, "build_slot %d\n", b);
+        fprintf(f, "build_active %d\n", p->build_slots[b].active_hardpoint);
+        for (int i = 0; i < MD_PART_SLOT_COUNT; ++i) {
+            fprintf(f, "build_part %d %u\n", i, p->build_slots[b].slot[i]);
+        }
+    }
     fclose(f);
     return true;
 }

@@ -2,8 +2,12 @@
 
 #include "audio/audio.h"
 #include "fight/input.h"
+#include "loadout/loadout.h"
+#include "loadout/loadout_profile.h"
+#include "parts/parts.h"
+#include "render/garage.h"
+#include "render/mech_render.h"
 #include "render/menu.h"
-#include "render/weapon_select.h"
 #include "riftrun/riftrun.h"
 
 #include "raylib.h"
@@ -21,6 +25,34 @@ static const Color kEmber = MD_COL_HOT;
 static const Color kEmberHot = MD_COL_HOT_HI;
 static const Color kMercury = MD_COL_COLD;
 static const Color kMercuryHot = MD_COL_COLD_HI;
+static const Color kWarn = MD_COL_HOT;
+
+static void md_riftrun_draft_draw_preview(const MdMechLoadout *loadout, int px, int py, int pw, int ph,
+                                          float yaw, bool ember)
+{
+    if (loadout == NULL || pw < 120 || ph < 120) {
+        return;
+    }
+    MdDerivedStats stats;
+    if (md_loadout_derive_stats(loadout, &stats) != MD_LOADOUT_OK) {
+        return;
+    }
+    float t = (float)GetTime();
+    DrawRectangleLinesEx((Rectangle){(float)px, (float)py, (float)pw, (float)ph}, 1.5f, kPanelEdge);
+    DrawText("FRAME PREVIEW", px + 8, py - 16, 12, Fade(kMuted, 0.9f));
+    BeginScissorMode(px, py, pw, ph);
+    ClearBackground((Color){24, 22, 20, 255});
+    Camera3D cam = {0};
+    cam.position = (Vector3){sinf(yaw) * 4.6f, 2.4f, cosf(yaw) * 4.6f};
+    cam.target = (Vector3){0.0f, 1.0f, 0.0f};
+    cam.up = (Vector3){0.0f, 1.0f, 0.0f};
+    cam.fovy = 32.0f;
+    cam.projection = CAMERA_PERSPECTIVE;
+    BeginMode3D(cam);
+    md_mech_render_preview(loadout, &stats, yaw + PI * 0.5f, t, ember);
+    EndMode3D();
+    EndScissorMode();
+}
 
 void md_riftrun_ui_open(MdGame *game)
 {
@@ -40,8 +72,8 @@ static void md_riftrun_ui_begin_armory(MdGame *game)
         md_riftrun_clear_active_save();
     }
     game->riftrun.pending_armory = true;
-    md_weapon_select_init(game);
-    game->scene = MD_SCENE_WEAPON_SELECT;
+    md_garage_init(game, true);
+    game->scene = MD_SCENE_GARAGE;
 }
 
 void md_riftrun_ui_update(MdGame *game)
@@ -249,6 +281,27 @@ void md_riftrun_draft_update(MdGame *game)
         return;
     }
     MdRiftRunState *rr = &game->riftrun;
+
+    if (rr->draft_kind == MD_DRAFT_BLUEPRINT) {
+        int unowned = md_riftrun_unowned_salvage_count(rr, &game->profile);
+        if (unowned <= 0) {
+            md_riftrun_pick_blueprint(game, 0);
+            return;
+        }
+        if (md_input_menu_navigate(&rr->blueprint_pick_cursor, unowned, 1)) {
+            md_audio_play(MD_SFX_UI_MOVE);
+        }
+        if (md_input_menu_confirm()) {
+            md_audio_play(MD_SFX_UI_CONFIRM);
+            md_riftrun_pick_blueprint(game, rr->blueprint_pick_cursor);
+        }
+        if (md_input_menu_back()) {
+            md_audio_play(MD_SFX_UI_MOVE);
+            md_riftrun_pick_blueprint(game, 0);
+        }
+        return;
+    }
+
     if (md_input_menu_navigate(&rr->draft_cursor, MD_RIFTRUN_OFFER_COUNT, 1)) {
         md_audio_play(MD_SFX_UI_MOVE);
     }
@@ -285,7 +338,9 @@ void md_riftrun_draft_draw(const MdGame *game)
     DrawText("MIRROR DUEL", (sw - MeasureText("MIRROR DUEL", 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
 
     char head[64];
-    if (rr->draft_kind == MD_DRAFT_HANGAR) {
+    if (rr->draft_kind == MD_DRAFT_BLUEPRINT) {
+        snprintf(head, sizeof(head), "BLUEPRINT FILING  ·  one salvage permit");
+    } else if (rr->draft_kind == MD_DRAFT_HANGAR) {
         snprintf(head, sizeof(head), "FIELD STRIP  ·  Corps stamp  ·  Node %d", rr->node);
     } else {
         snprintf(head, sizeof(head), "BAY DRAFT  ·  Blacksite  ·  Node %d", rr->node);
@@ -295,11 +350,76 @@ void md_riftrun_draft_draw(const MdGame *game)
     DrawRectangle(hx, 78, hw, 3, Fade(kEmber, 0.35f + 0.45f * ember_line));
     DrawText(head, hx + 1, 49, 26, Fade(BLACK, 0.45f));
     DrawText(head, hx, 48, 26, kTitle);
-    const char *subline =
-        (rr->draft_kind == MD_DRAFT_HANGAR)
-            ? "Frame · Hardpoint · Systems. Run-scoped — dropped on abort."
-            : "Blacksite law / kit / imprint. Stacks for this Descent only.";
+    const char *subline = "Blacksite law / kit / imprint. Stacks for this Descent only.";
+    if (rr->draft_kind == MD_DRAFT_BLUEPRINT) {
+        subline = "File exactly one salvaged part into permanent blueprints.";
+    } else if (rr->draft_kind == MD_DRAFT_HANGAR) {
+        subline = "Modular fittings — run-scoped SALVAGE until cleared or lost.";
+    }
     DrawText(subline, (sw - MeasureText(subline, 16)) / 2, 92, 16, kMuted);
+
+    MdMechLoadout preview_lo = rr->mech_loadout;
+    if (rr->draft_kind == MD_DRAFT_HANGAR) {
+        const MdPartOffer *po = &rr->part_offers[rr->draft_cursor];
+        if (po->valid && po->part_id != MD_PART_INVALID) {
+            preview_lo.slot[po->slot] = po->part_id;
+        }
+    } else if (rr->draft_kind == MD_DRAFT_BLUEPRINT) {
+        MdPartId unowned[MD_RIFTRUN_SALVAGE_MAX];
+        int n = 0;
+        for (int i = 0; i < rr->salvage_count && n < MD_RIFTRUN_SALVAGE_MAX; ++i) {
+            if (!md_profile_owns_part(&game->profile, rr->salvage_ids[i])) {
+                unowned[n++] = rr->salvage_ids[i];
+            }
+        }
+        if (n > 0) {
+            int pick = rr->blueprint_pick_cursor;
+            if (pick < 0 || pick >= n) {
+                pick = 0;
+            }
+            const MdPartDef *def = md_part_def(unowned[pick]);
+            if (def != NULL) {
+                preview_lo.slot[def->slot] = unowned[pick];
+            }
+        }
+    }
+    if (sw >= 1024) {
+        int pw = 240;
+        int ph = 280;
+        int px = sw - pw - 36;
+        int py = 120;
+        md_riftrun_draft_draw_preview(&preview_lo, px, py, pw, ph, t * 0.18f, true);
+    }
+
+    if (rr->draft_kind == MD_DRAFT_BLUEPRINT) {
+        MdPartId unowned[MD_RIFTRUN_SALVAGE_MAX];
+        int n = 0;
+        for (int i = 0; i < rr->salvage_count && n < MD_RIFTRUN_SALVAGE_MAX; ++i) {
+            if (!md_profile_owns_part(&game->profile, rr->salvage_ids[i])) {
+                unowned[n++] = rr->salvage_ids[i];
+            }
+        }
+        float y = 160.0f;
+        for (int i = 0; i < n; ++i) {
+            bool sel = (rr->blueprint_pick_cursor == i);
+            const MdPartDef *def = md_part_def(unowned[i]);
+            if (sel) {
+                DrawRectangle(48, (int)y - 4, sw - 96, 36, (Color){22, 20, 18, 230});
+                DrawRectangle(48, (int)y - 4, 4, 36, kEmber);
+            }
+            char row[96];
+            snprintf(row, sizeof(row), "%s  ·  %s", def != NULL ? md_part_slot_name(def->slot) : "?",
+                     def != NULL ? def->name : "unknown");
+            DrawText(row, 64, (int)y, 20, sel ? kEmberHot : kHint);
+            DrawText("SALVAGE", 64, (int)y + 22, 14, kMercury);
+            y += 48.0f;
+        }
+        DrawText("Enter · A  file blueprint  ·  Back · B  skip (file first)",
+                 (sw - MeasureText("Enter · A  file blueprint  ·  Back · B  skip (file first)", 16)) /
+                     2,
+                 sh - 42, 16, Fade(kMuted, 0.9f));
+        return;
+    }
 
     /* Loadout strip — Frame / Systems / Blacksite */
     {
@@ -365,25 +485,34 @@ void md_riftrun_draft_draw(const MdGame *game)
             DrawRectangle(x, card_y, 4, card_h, Fade(kEmber, 0.7f + 0.3f * pulse));
         }
         if (rr->draft_kind == MD_DRAFT_HANGAR) {
-            MdHangarOfferId hid = rr->hangar_offers[i];
-            if (hid == MD_HANGAR_NONE) {
-                DrawText("—", x + card_w / 2 - 8, card_y + card_h / 2, 28, kMuted);
+            const MdPartOffer *po = &rr->part_offers[i];
+            if (!po->valid || po->part_id == MD_PART_INVALID) {
+                DrawText(md_part_slot_name(po->slot), x + 16, card_y + 18, 14, kMuted);
+                DrawText("NO OFFER", x + 16, card_y + 48, 22, kMuted);
+                DrawText(po->invalid_reason[0] != '\0' ? po->invalid_reason : "incompatible",
+                         x + 16, card_y + 96, 16, kWarn);
                 continue;
             }
-            const char *kind = md_riftrun_hangar_slot_label(hid);
-            Color kind_c = kMercuryHot;
-            if (hid == MD_HANGAR_FRAME_LIGHT || hid == MD_HANGAR_FRAME_MID ||
-                hid == MD_HANGAR_FRAME_HEAVY) {
-                kind_c = kEmberHot;
-            } else if (hid == MD_HANGAR_SYS_BOOST || hid == MD_HANGAR_SYS_HEAT ||
-                       hid == MD_HANGAR_SYS_REFORM || hid == MD_HANGAR_SYS_RADAR) {
-                kind_c = kMercury;
+            const MdPartDef *def = md_part_def(po->part_id);
+            const MdPartDef *cur = md_part_def(rr->mech_loadout.slot[po->slot]);
+            MdDerivedStats before;
+            MdDerivedStats after;
+            md_loadout_derive_stats(&rr->mech_loadout, &before);
+            MdMechLoadout trial = rr->mech_loadout;
+            trial.slot[po->slot] = po->part_id;
+            md_loadout_derive_stats(&trial, &after);
+            DrawText(md_part_slot_name(po->slot), x + 16, card_y + 18, 14, kMercuryHot);
+            DrawText(def != NULL ? def->name : "?", x + 16, card_y + 44, 20, sel ? kEmberHot : kTitle);
+            if (cur != NULL) {
+                char swap[96];
+                snprintf(swap, sizeof(swap), "Replaces %s", cur->name);
+                DrawText(swap, x + 16, card_y + 72, 14, kMuted);
             }
-            DrawText(kind, x + 16, card_y + 18, 14, kind_c);
-            DrawText(md_riftrun_hangar_name(hid), x + 16, card_y + 48, 22,
-                     sel ? kEmberHot : kTitle);
-            DrawText(md_riftrun_hangar_blurb(hid), x + 16, card_y + 96, 16, kHint);
-            DrawText("CORPS ISSUE", x + 16, card_y + card_h - 36, 14, Fade(kMuted, 0.9f));
+            char delta[96];
+            snprintf(delta, sizeof(delta), "AP %+.0f  DEF %+.2f  LOAD %+.1f", after.ap - before.ap,
+                     after.defense - before.defense, after.total_mass - before.total_mass);
+            DrawText(delta, x + 16, card_y + 96, 14, kHint);
+            DrawText("SALVAGE", x + 16, card_y + card_h - 36, 14, kMercury);
             continue;
         }
         if (id == MD_MUT_NONE) {

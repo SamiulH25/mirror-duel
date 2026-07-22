@@ -638,6 +638,7 @@ MdMusicId md_audio_pick_music(const MdGame *game)
     case MD_SCENE_SETTINGS:
         return MD_MUSIC_HUB;
     case MD_SCENE_WEAPON_SELECT:
+    case MD_SCENE_GARAGE:
     case MD_SCENE_ARENA_SELECT:
         return MD_MUSIC_ARMORY;
     case MD_SCENE_TRIALS:

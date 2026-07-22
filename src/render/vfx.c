@@ -13,16 +13,19 @@
 #define MD_CAM_BASE_X 0.0f
 #define MD_CAM_BASE_Y 26.0f
 #define MD_CAM_BASE_Z 20.0f
-#define MD_CAM_BASE_FOVY 42.0f
+#define MD_CAM_BASE_FOVY 38.0f
 
 /* Action cam: follow player-biased focus with smooth lag; punch in on dash. */
-#define MD_ACTION_FOLLOW 5.5f
-#define MD_ACTION_POS_FOLLOW 4.2f
+#define MD_ACTION_FOLLOW 4.0f
+#define MD_ACTION_POS_FOLLOW 3.2f
 #define MD_ACTION_PLAYER_BIAS 0.72f
 #define MD_ACTION_TRACK 0.55f /* how much focus pulls camera XY */
 #define MD_ACTION_DASH_ZOOM_IN 14.0f
-#define MD_ACTION_DASH_ZOOM_OUT 5.0f
+#define MD_ACTION_DASH_ZOOM_OUT 4.0f
 #define MD_ACTION_DASH_ZOOM_MAX 0.55f
+#define MD_ACTION_LAND_SETTLE 0.22f /* brief Y dip after dash ends */
+#define MD_ACTION_MASS_CAM_SCALE 0.40f
+#define MD_ACTION_LEG_CAM_SCALE 0.16f
 
 #define MD_REACH_LIGHT 1.8f
 #define MD_REACH_HEAVY 2.3f
@@ -43,7 +46,9 @@ static int s_cam_base_ready;
 static Vector3 s_action_target;
 static Vector3 s_action_pos;
 static float s_action_dash_zoom;
+static float s_action_land_settle;
 static int s_action_ready;
+static float s_action_was_dashing;
 
 static Color md_vfx_team_hot(bool ember)
 {
@@ -113,59 +118,64 @@ __attribute__((weak)) bool md_combat_get_active_hitbox(const MdFighter *f, Vecto
     return true;
 }
 
+static void md_vfx_draw_dust_puff(Vector3 pos, float radius, float fade, float strength)
+{
+    Vector3 ground = {pos.x, 0.05f, pos.z};
+    Color dust = MD_COL_MUD;
+    Color grit = MD_COL_STONE;
+    float r0 = radius * strength * (0.55f + 0.45f * (1.0f - fade));
+    DrawCircle3D(ground, r0, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(dust, 0.42f * fade));
+    DrawCircle3D(ground, r0 * 0.72f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(grit, 0.28f * fade));
+    Vector3 puff = {pos.x, 0.18f + fade * 0.12f, pos.z};
+    DrawSphere(puff, radius * 0.22f * fade, Fade(dust, 0.18f * fade));
+}
+
 static void md_vfx_draw_spark(const MdVfxEvent *e, float life01)
 {
-    Color hot = md_vfx_team_hot(e->ember);
-    Color core = md_vfx_team_core(e->ember);
+    Color spark = MD_COL_HOT_HI;
+    Color core = MD_COL_RUST;
+    Color steel = MD_COL_STEEL;
     float s = md_vfx_clampf(e->strength, 0.35f, 2.5f);
     float fade = life01;
     Vector3 n = md_vfx_dir_or_forward(e->direction);
     Vector3 pos = e->position;
     pos.y += 0.15f;
 
-    DrawSphere(pos, 0.14f * s * fade, Fade(core, 0.90f * fade));
-    DrawSphere(pos, 0.26f * s * fade, Fade(hot, 0.42f * fade));
+    DrawSphere(pos, 0.10f * s * fade, Fade(steel, 0.85f * fade));
+    DrawSphere(pos, 0.16f * s * fade, Fade(core, 0.75f * fade));
 
-    int rays = (s > 1.1f) ? 9 : 7;
+    int rays = (s > 1.1f) ? 7 : 5;
     for (int i = 0; i < rays; i++) {
-        float a = (float)i * (2.0f * PI / (float)rays) + e->life * 9.0f;
+        float a = (float)i * (2.0f * PI / (float)rays) + e->life * 11.0f;
         float px = cosf(a);
         float pz = sinf(a);
-        /* Bias burst along contact normal. */
-        Vector3 tip = {pos.x + (n.x * 0.40f + px * 0.62f) * s * fade,
-                       pos.y + 0.15f + fabsf(sinf(a * 1.7f)) * 0.28f * s,
-                       pos.z + (n.z * 0.40f + pz * 0.62f) * s * fade};
-        DrawLine3D(pos, tip, Fade(hot, 0.82f * fade));
-        DrawSphere(tip, 0.050f * s * fade, Fade(core, 0.78f * fade));
+        Vector3 tip = {pos.x + (n.x * 0.35f + px * 0.55f) * s * fade,
+                       pos.y + 0.10f + fabsf(sinf(a * 1.7f)) * 0.22f * s,
+                       pos.z + (n.z * 0.35f + pz * 0.55f) * s * fade};
+        DrawLine3D(pos, tip, Fade(spark, 0.78f * fade));
+        DrawSphere(tip, 0.035f * s * fade, Fade(core, 0.70f * fade));
     }
+
+    md_vfx_draw_dust_puff(e->position, 0.55f + s * 0.18f, fade, s);
 }
 
 static void md_vfx_draw_slash(const MdVfxEvent *e, float life01)
 {
-    Color hot = md_vfx_team_hot(e->ember);
-    Color core = md_vfx_team_core(e->ember);
     float s = md_vfx_clampf(e->strength, 0.4f, 2.2f);
     float fade = life01;
     Vector3 fwd = md_vfx_dir_or_forward(e->direction);
     Vector3 pos = e->position;
-    pos.y += 1.0f;
+    pos.y += 0.85f;
 
-    Vector3 tip = {pos.x + fwd.x * 1.6f * s, pos.y + 0.05f, pos.z + fwd.z * 1.6f * s};
-    DrawCylinderEx(pos, tip, 0.18f * s * fade, 0.02f, 8, Fade(hot, 0.55f * fade));
-    DrawCylinderEx(pos, tip, 0.06f * s * fade, 0.01f, 6, Fade(core, 0.90f * fade));
+    md_vfx_draw_dust_puff(pos, 0.45f + s * 0.15f, fade, s);
 
-    /* Short arc sweep left/right of facing. */
     Vector3 side = {-fwd.z, 0.0f, fwd.x};
-    for (int i = -3; i <= 3; i++) {
-        float t = (float)i / 3.0f;
-        float ang = t * 0.85f;
-        float ca = cosf(ang);
-        float sa = sinf(ang);
-        Vector3 p = {pos.x + (fwd.x * ca + side.x * sa) * 1.35f * s,
-                     pos.y + 0.08f * (1.0f - fabsf(t)),
-                     pos.z + (fwd.z * ca + side.z * sa) * 1.35f * s};
-        DrawSphere(p, 0.05f * s * fade, Fade(hot, 0.65f * fade));
-        DrawLine3D(pos, p, Fade(core, 0.40f * fade));
+    for (int i = -2; i <= 2; i++) {
+        float t = (float)i / 2.0f;
+        Vector3 p = {pos.x + fwd.x * t * 0.55f * s + side.x * t * 0.35f * s, pos.y + 0.08f,
+                     pos.z + fwd.z * t * 0.55f * s + side.z * t * 0.35f * s};
+        DrawSphere(p, 0.04f * s * fade, Fade(MD_COL_HOT, 0.55f * fade));
+        DrawLine3D(pos, p, Fade(MD_COL_STEEL, 0.35f * fade));
     }
 }
 
@@ -197,26 +207,30 @@ static void md_vfx_draw_block_flash(const MdVfxEvent *e, float life01, float fla
 
 static void md_vfx_draw_clash(const MdVfxEvent *e, float life01, float flash_mul)
 {
-    float s = md_vfx_clampf(e->strength, 0.6f, 3.0f) * 1.50f;
+    float s = md_vfx_clampf(e->strength, 0.6f, 3.0f);
     float fade = life01;
     float wa = flash_mul;
     Vector3 pos = e->position;
-    pos.y += 1.1f;
+    pos.y += 1.0f;
 
-    DrawSphere(pos, 0.32f * s * fade, Fade(WHITE, 0.88f * fade * wa));
-    DrawSphere(pos, 0.60f * s * fade, Fade(md_vfx_team_hot(true), 0.42f * fade));
-    DrawSphere(pos, 0.78f * s * fade, Fade(md_vfx_team_hot(false), 0.36f * fade));
-    DrawCircle3D(pos, 1.15f * s * fade, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(WHITE, 0.45f * fade * wa));
+    /* Metal flash — brief white core, no energy bloom. */
+    DrawSphere(pos, 0.24f * s * fade, Fade(WHITE, 0.82f * fade * wa));
+    DrawSphere(pos, 0.42f * s * fade, Fade(MD_COL_STEEL, 0.45f * fade));
+    DrawCircle3D(pos, 0.55f * s * fade, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(MD_COL_RIM, 0.55f * fade * wa));
 
-    for (int i = 0; i < 12; i++) {
-        float a = (float)i * (2.0f * PI / 12.0f) + e->life * 16.0f;
-        Vector3 tip = {pos.x + cosf(a) * 1.65f * s * fade, pos.y + sinf(a * 2.0f) * 0.42f * s,
-                       pos.z + sinf(a) * 1.65f * s * fade};
-        Color c = (i & 1) ? md_vfx_team_hot(true) : md_vfx_team_hot(false);
-        DrawLine3D(pos, tip, Fade(c, 0.90f * fade));
-        DrawSphere(tip, 0.08f * s * fade, Fade(c, 0.80f * fade));
+    int sparks = (s > 1.4f) ? 8 : 6;
+    for (int i = 0; i < sparks; i++) {
+        float a = (float)i * (2.0f * PI / (float)sparks) + e->life * 14.0f;
+        float len = (0.55f + (1.0f - fade) * 0.45f) * s;
+        Vector3 tip = {pos.x + cosf(a) * len, pos.y + sinf(a * 2.0f) * 0.18f * s,
+                       pos.z + sinf(a) * len};
+        Color c = (i & 1) ? MD_COL_HOT_HI : MD_COL_STEEL;
+        DrawLine3D(pos, tip, Fade(c, 0.82f * fade));
+        DrawSphere(tip, 0.05f * s * fade, Fade(MD_COL_RUST, 0.72f * fade));
     }
+
+    md_vfx_draw_dust_puff(e->position, 0.50f + s * 0.12f, fade, s * 0.85f);
 }
 
 /* Small sparks drifting along travel direction (projectile trail event). */
@@ -292,10 +306,10 @@ static void md_vfx_draw_field_strip(const MdVfxEvent *e, float life01)
     float fade = life01;
     float s = md_vfx_clampf(e->strength, 0.5f, 1.6f);
     Vector3 pos = e->position;
-    Color steel = (Color){120, 130, 110, 255};
-    Color amber = (Color){220, 160, 70, 255};
-    Color bolt = (Color){255, 200, 110, 255};
-    Color olive = (Color){70, 85, 55, 255};
+    Color steel = MD_COL_STEEL;
+    Color amber = MD_COL_HOT;
+    Color bolt = MD_COL_HOT_HI;
+    Color olive = MD_COL_OLIVE;
 
     /* Service stencil on the deck — rectangular Corps mark, not a rune. */
     float half = (0.55f + (1.0f - fade) * 0.35f) * s;
@@ -642,8 +656,8 @@ void md_vfx_draw_mastery_idle(const MdFighter *f, int mastery_tier)
     float body_r = (f->radius > 0.05f) ? f->radius : 0.55f;
     float t = (float)GetTime();
     float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.8f));
-    Color ember = (Color){255, 160, 70, 255};
-    Color gold = (Color){255, 200, 110, 255};
+    Color ember = MD_COL_HOT;
+    Color gold = MD_COL_HOT_HI;
     float cx = f->position.x;
     float cz = f->position.z;
     float base_y = f->position.y;
@@ -719,6 +733,41 @@ void md_vfx_apply_camera(MdGame *game)
     if (action_scene && !cinema && present->phase == MD_PRESENT_FIGHTING) {
         const MdFighter *player = &game->fight.fighters[MD_FIGHTER_PLAYER];
         const MdFighter *rival = &game->fight.fighters[MD_FIGHTER_RIVAL];
+        float mass_cam = 0.0f;
+        float leg_cam = 0.0f;
+        float shake_mass = 1.0f;
+        if (player->loadout_applied) {
+            float limit = player->derived.load_limit > 1.0f ? player->derived.load_limit : 100.0f;
+            float mass_ratio = player->derived.total_mass / limit;
+            if (mass_ratio < 0.55f) {
+                mass_ratio = 0.55f;
+            }
+            if (mass_ratio > 1.15f) {
+                mass_ratio = 1.15f;
+            }
+            mass_cam = (mass_ratio - 0.75f) * MD_ACTION_MASS_CAM_SCALE;
+            shake_mass = 1.0f + mass_cam * 0.55f;
+            switch (player->leg_type) {
+            case MD_LEG_TANK:
+                leg_cam = MD_ACTION_LEG_CAM_SCALE;
+                break;
+            case MD_LEG_QUADRUPED:
+                leg_cam = MD_ACTION_LEG_CAM_SCALE * 0.45f;
+                break;
+            case MD_LEG_REVERSE_JOINT:
+                leg_cam = -MD_ACTION_LEG_CAM_SCALE * 0.35f;
+                break;
+            default:
+                break;
+            }
+        }
+        if (game->settings.reduce_flash) {
+            shake_mass = 1.0f + (shake_mass - 1.0f) * 0.55f;
+        }
+        amp *= shake_mass;
+        ox *= shake_mass;
+        oy *= shake_mass;
+        oz *= shake_mass;
 
         Vector3 desired_target = {
             player->position.x * MD_ACTION_PLAYER_BIAS + rival->position.x * (1.0f - MD_ACTION_PLAYER_BIAS),
@@ -735,15 +784,33 @@ void md_vfx_apply_camera(MdGame *game)
             s_action_target = desired_target;
             s_action_pos = desired_pos;
             s_action_dash_zoom = 0.0f;
+            s_action_land_settle = 0.0f;
             s_action_ready = 1;
         }
 
         float follow = 1.0f - expf(-MD_ACTION_FOLLOW * dt);
         float pos_follow = 1.0f - expf(-MD_ACTION_POS_FOLLOW * dt);
+        if (mass_cam > 0.001f) {
+            float lag = 1.0f / (1.0f + mass_cam);
+            follow *= lag;
+            pos_follow *= lag;
+        }
         s_action_target = Vector3Lerp(s_action_target, desired_target, follow);
         s_action_pos = Vector3Lerp(s_action_pos, desired_pos, pos_follow);
 
-        float dash_want = (player->dash_timer > 0.0f) ? 1.0f : 0.0f;
+        bool dashing = player->dash_timer > 0.0f;
+        if (s_action_was_dashing > 0.5f && !dashing) {
+            s_action_land_settle = MD_ACTION_LAND_SETTLE * (1.0f + mass_cam + leg_cam);
+        }
+        s_action_was_dashing = dashing ? 1.0f : 0.0f;
+        if (s_action_land_settle > 0.0f) {
+            s_action_land_settle -= dt * 2.8f;
+            if (s_action_land_settle < 0.0f) {
+                s_action_land_settle = 0.0f;
+            }
+        }
+
+        float dash_want = dashing ? 1.0f : 0.0f;
         float zoom_rate = (dash_want > s_action_dash_zoom) ? MD_ACTION_DASH_ZOOM_IN
                                                            : MD_ACTION_DASH_ZOOM_OUT;
         float zfollow = 1.0f - expf(-zoom_rate * dt);
@@ -771,6 +838,17 @@ void md_vfx_apply_camera(MdGame *game)
                 fovy = 28.0f;
             }
         }
+
+        /* Subtle landing settle — camera dips then recovers after dash ends. */
+        if (s_action_land_settle > 0.0f) {
+            float settle_t = s_action_land_settle / (MD_ACTION_LAND_SETTLE * (1.0f + mass_cam + leg_cam));
+            if (settle_t > 1.0f) {
+                settle_t = 1.0f;
+            }
+            float dip = sinf(settle_t * PI) * (1.35f + mass_cam * 2.2f + leg_cam * 1.4f);
+            pos.y -= dip;
+            target.y -= dip * 0.25f;
+        }
     } else {
         /* Ease action cam back toward base when leaving live fight. */
         if (s_action_ready) {
@@ -781,6 +859,8 @@ void md_vfx_apply_camera(MdGame *game)
             if (back > 0.95f && Vector3Distance(s_action_pos, s_cam_base_pos) < 0.15f) {
                 s_action_ready = 0;
                 s_action_dash_zoom = 0.0f;
+                s_action_land_settle = 0.0f;
+                s_action_was_dashing = 0.0f;
             }
         }
 

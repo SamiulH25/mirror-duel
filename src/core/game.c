@@ -15,6 +15,7 @@
 #include "render/settings_ui.h"
 #include "render/stats.h"
 #include "render/trials_ui.h"
+#include "render/garage.h"
 #include "render/riftrun_ui.h"
 #include "render/weapon_select.h"
 #include "render/arena_select.h"
@@ -382,7 +383,8 @@ void md_game_handle_input(MdGame *game)
         }
         if (game->scene == MD_SCENE_SETTINGS || game->scene == MD_SCENE_STATS ||
             game->scene == MD_SCENE_CREDITS || game->scene == MD_SCENE_TRIALS ||
-            game->scene == MD_SCENE_RIFT_RUN || game->scene == MD_SCENE_RIFT_DRAFT) {
+            game->scene == MD_SCENE_RIFT_RUN || game->scene == MD_SCENE_RIFT_DRAFT ||
+            game->scene == MD_SCENE_GARAGE) {
             if (game->scene == MD_SCENE_SETTINGS) {
                 md_settings_save(&game->settings);
             }
@@ -397,10 +399,16 @@ void md_game_handle_input(MdGame *game)
                 md_menu_init(game);
                 return;
             }
+            if (game->scene == MD_SCENE_GARAGE) {
+                md_audio_play(MD_SFX_UI_MOVE);
+                game->riftrun.pending_armory = false;
+                md_riftrun_ui_open(game);
+                return;
+            }
             MdScene ret = game->scene_before_controls;
             if (ret == MD_SCENE_SETTINGS || ret == MD_SCENE_STATS || ret == MD_SCENE_BOOT ||
                 ret == MD_SCENE_CREDITS || ret == MD_SCENE_TRIALS || ret == MD_SCENE_RIFT_RUN ||
-                ret == MD_SCENE_RIFT_DRAFT) {
+                ret == MD_SCENE_RIFT_DRAFT || ret == MD_SCENE_GARAGE) {
                 ret = MD_SCENE_MENU;
             }
             game->scene = ret;
@@ -430,7 +438,8 @@ void md_game_handle_input(MdGame *game)
             md_pause_open(game);
             return;
         }
-        if (game->scene == MD_SCENE_WEAPON_SELECT || game->scene == MD_SCENE_ARENA_SELECT ||
+        if (game->scene == MD_SCENE_WEAPON_SELECT || game->scene == MD_SCENE_GARAGE ||
+            game->scene == MD_SCENE_ARENA_SELECT ||
             game->scene == MD_SCENE_MATCH_OVER) {
             md_rival_set_frozen(false);
             game->fight.frozen_rival = false;
@@ -438,8 +447,10 @@ void md_game_handle_input(MdGame *game)
             game->fight.practice_infinite_hp = false;
             game->fight.practice_drill = MD_DRILL_OFF;
             game->fight.tutorial_active = false;
-            if (game->riftrun.pending_armory) {
+            if (game->riftrun.pending_armory || game->scene == MD_SCENE_GARAGE) {
                 game->riftrun.pending_armory = false;
+                md_riftrun_ui_open(game);
+                return;
             }
             if (game->riftrun.active && !game->riftrun.ended) {
                 md_riftrun_abort_to_hub(game);
@@ -484,6 +495,10 @@ void md_game_handle_input(MdGame *game)
             md_rival_shatter();
             game->fight.rival_awakening = 0;
         }
+        break;
+
+    case MD_SCENE_GARAGE:
+        md_garage_update(game);
         break;
 
     case MD_SCENE_ARENA_SELECT:

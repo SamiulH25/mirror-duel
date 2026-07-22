@@ -1,6 +1,7 @@
 #include "rival/obs.h"
 
 #include "raymath.h"
+#include "weapons/weapons.h"
 
 #include <math.h>
 #include <string.h>
@@ -55,14 +56,21 @@ float md_obs_fighter_dist(const MdFighter *a, const MdFighter *b)
 
 float md_obs_weapon_light_reach(MdWeaponId weapon)
 {
-    switch (weapon) {
-    case MD_WEAPON_RIFT_GLAIVE:
-        return 2.9f; /* shaft connects inside tip band */
-    case MD_WEAPON_CINDER_BOW:
-        return 9.0f; /* projectile effective band */
-    case MD_WEAPON_MERCURY_SHIELD:
+    weapon = md_weapon_clamp(weapon);
+    /* Obs reach uses archetype bands so rival nets stay stable when catalog grows.
+     * Mapping (md_weapon_obs_archetype):
+     *   MELEE_PRESSURE — blades, pile driver
+     *   POLEARM        — glaive, arc emitter
+     *   RANGED         — bow, autocannon, scattergun, micro-missile
+     *   SHIELD         — mercury shield */
+    switch (md_weapon_obs_archetype(weapon)) {
+    case MD_WPN_OBS_POLEARM:
+        return 2.9f;
+    case MD_WPN_OBS_RANGED:
+        return 9.0f;
+    case MD_WPN_OBS_SHIELD:
         return 1.75f;
-    case MD_WEAPON_EMBER_BLADES:
+    case MD_WPN_OBS_MELEE_PRESSURE:
     default:
         return 1.8f;
     }
@@ -70,14 +78,15 @@ float md_obs_weapon_light_reach(MdWeaponId weapon)
 
 float md_obs_weapon_heavy_reach(MdWeaponId weapon)
 {
-    switch (weapon) {
-    case MD_WEAPON_RIFT_GLAIVE:
+    weapon = md_weapon_clamp(weapon);
+    switch (md_weapon_obs_archetype(weapon)) {
+    case MD_WPN_OBS_POLEARM:
         return 3.1f;
-    case MD_WEAPON_CINDER_BOW:
+    case MD_WPN_OBS_RANGED:
         return 10.0f;
-    case MD_WEAPON_MERCURY_SHIELD:
+    case MD_WPN_OBS_SHIELD:
         return 2.15f;
-    case MD_WEAPON_EMBER_BLADES:
+    case MD_WPN_OBS_MELEE_PRESSURE:
     default:
         return 2.3f;
     }
@@ -173,10 +182,10 @@ void md_obs_build(const MdFightState *fight, const MdFighter *self, const MdFigh
     for (int k = 0; k < 5; ++k) {
         out[i++] = phase_opp[k];
     }
-    /* 33-36 weapon */
-    float weapon[4];
-    md_one_hot(weapon, 4, (int)self->weapon);
-    for (int k = 0; k < 4; ++k) {
+    /* 33-36 weapon — legacy 4-class one-hot via explicit archetype map */
+    float weapon[MD_WEAPON_LEGACY_COUNT];
+    md_one_hot(weapon, MD_WEAPON_LEGACY_COUNT, md_weapon_obs_one_hot_index(self->weapon));
+    for (int k = 0; k < MD_WEAPON_LEGACY_COUNT; ++k) {
         out[i++] = weapon[k];
     }
     /* 37-39 stun + incoming bolt flag */

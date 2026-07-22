@@ -6,6 +6,10 @@
 #include "core/profile.h"
 #include "core/settings.h"
 #include "fight/fight.h"
+#include "fight/fight_loadout.h"
+#include "loadout/loadout.h"
+#include "loadout/loadout_riftrun.h"
+#include "loadout/loadout_profile.h"
 #include "render/present.h"
 #include "rival/rival.h"
 #include "weapons/weapons.h"
@@ -160,6 +164,12 @@ void md_riftrun_init(MdRiftRunState *rr)
     rr->draft_kind = MD_DRAFT_MUTATION;
     rr->pit_lock_id = (int)MD_ARENA_CLASSIC;
     snprintf(rr->contact_callsign, sizeof(rr->contact_callsign), "R-7/RIM");
+    md_loadout_default(&rr->mech_loadout);
+    md_loadout_sync_riftrun_legacy(rr);
+    rr->salvage_count = 0;
+    rr->awaiting_blueprint_file = false;
+    rr->blueprint_pick_cursor = 0;
+    memset(rr->part_offers, 0, sizeof(rr->part_offers));
 }
 
 const char *md_riftrun_node_label(int node)
@@ -324,6 +334,49 @@ static bool md_riftrun_cleared_opens_hangar(int cleared_node)
     return cleared_node == 1 || cleared_node == 3 || cleared_node == 5 || cleared_node == 7;
 }
 
+static void md_riftrun_write_mech(FILE *f, const MdMechLoadout *loadout, bool canonical)
+{
+    if (f == NULL || loadout == NULL) {
+        return;
+    }
+    fprintf(f, "mech_v 1\n");
+    fprintf(f, "mech_canonical %d\n", canonical ? 1 : 0);
+    fprintf(f, "mech_active %d\n", loadout->active_hardpoint);
+    for (int i = 0; i < MD_PART_SLOT_COUNT; ++i) {
+        fprintf(f, "mech_part %d %u\n", i, loadout->slot[i]);
+    }
+}
+
+static bool md_riftrun_read_mech_line(MdMechLoadout *loadout, bool *canonical, const char *line)
+{
+    if (loadout == NULL || line == NULL) {
+        return false;
+    }
+    int slot = 0;
+    unsigned int part = 0;
+    if (strncmp(line, "mech_canonical ", 15) == 0) {
+        int flag = 0;
+        if (sscanf(line + 15, "%d", &flag) == 1 && canonical != NULL) {
+            *canonical = flag != 0;
+        }
+        return true;
+    }
+    if (strncmp(line, "mech_active ", 12) == 0) {
+        int active = 0;
+        if (sscanf(line + 12, "%d", &active) == 1) {
+            loadout->active_hardpoint = active;
+        }
+        return true;
+    }
+    if (strncmp(line, "mech_part ", 10) == 0 &&
+        sscanf(line + 10, "%d %u", &slot, &part) == 2 && slot >= 0 &&
+        slot < MD_PART_SLOT_COUNT) {
+        loadout->slot[slot] = part;
+        return true;
+    }
+    return false;
+}
+
 static void md_riftrun_ghosts_clear(void)
 {
     memset(s_ghosts, 0, sizeof(s_ghosts));
@@ -378,6 +431,15 @@ static void md_riftrun_ghosts_load(void)
             sscanf(line + 10, "%d", &cur->active_hardpoint);
         } else if (strncmp(line, "systems ", 8) == 0) {
             sscanf(line + 8, "%d", &cur->systems_mask);
+        } else if (strncmp(line, "mech_", 5) == 0) {
+            bool tmp = false;
+            md_riftrun_read_mech_line(&cur->mech_loadout, &tmp, line);
+            if (strncmp(line, "mech_canonical ", 15) == 0) {
+                int flag = 0;
+                if (sscanf(line + 15, "%d", &flag) == 1) {
+                    cur->mech_canonical = flag != 0;
+                }
+            }
         } else if (strncmp(line, "seed ", 5) == 0) {
             sscanf(line + 5, "%u", &cur->seed);
         } else if (strncmp(line, "title ", 6) == 0) {
@@ -414,6 +476,17 @@ static void md_riftrun_ghosts_load(void)
         }
     }
     fclose(f);
+    for (int i = 0; i < MD_RIFTRUN_GHOST_MAX; ++i) {
+        MdRiftGhost *g = &s_ghosts[i];
+        if (!g->occupied) {
+            continue;
+        }
+        if (!g->mech_canonical) {
+            md_loadout_from_legacy(g->frame, g->hardpoint_l, g->hardpoint_r, g->active_hardpoint,
+                                   g->systems_mask, &g->mech_loadout);
+            g->mech_canonical = true;
+        }
+    }
     /* Compact count */
     s_ghost_count = 0;
     for (int i = 0; i < MD_RIFTRUN_GHOST_MAX; ++i) {
@@ -450,6 +523,7 @@ static bool md_riftrun_ghosts_save(void)
         fprintf(f, "hp_r %d\n", g->hardpoint_r);
         fprintf(f, "active_hp %d\n", g->active_hardpoint);
         fprintf(f, "systems %d\n", g->systems_mask);
+        md_riftrun_write_mech(f, &g->mech_loadout, g->mech_canonical);
         fprintf(f, "seed %u\n", g->seed);
         fprintf(f, "title %s\n", g->title[0] ? g->title : "Nameless Echo");
         fprintf(f, "path %s\n", g->weights_path);
@@ -664,6 +738,91 @@ static bool md_riftrun_offer_conflict(MdMutationId a, MdMutationId b)
     return false;
 }
 
+static bool md_riftrun_part_in_loadout(const MdMechLoadout *lo, MdPartId id)
+{
+    if (lo == NULL) {
+        return false;
+    }
+    for (int i = 0; i < MD_PART_SLOT_COUNT; ++i) {
+        if (lo->slot[i] == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool md_riftrun_offer_valid(const MdRiftRunState *rr, MdPartSlot slot, MdPartId part_id,
+                                   char *reason, int reason_cap)
+{
+    if (rr == NULL || !md_part_id_valid(part_id)) {
+        if (reason != NULL && reason_cap > 0) {
+            snprintf(reason, (size_t)reason_cap, "unknown part");
+        }
+        return false;
+    }
+    const MdPartDef *def = md_part_def(part_id);
+    if (def == NULL || def->slot != slot) {
+        if (reason != NULL && reason_cap > 0) {
+            snprintf(reason, (size_t)reason_cap, "wrong slot");
+        }
+        return false;
+    }
+    if (rr->mech_loadout.slot[slot] == part_id) {
+        if (reason != NULL && reason_cap > 0) {
+            snprintf(reason, (size_t)reason_cap, "already equipped");
+        }
+        return false;
+    }
+    if (md_riftrun_part_in_loadout(&rr->mech_loadout, part_id)) {
+        if (reason != NULL && reason_cap > 0) {
+            snprintf(reason, (size_t)reason_cap, "duplicate mount");
+        }
+        return false;
+    }
+    MdMechLoadout trial = rr->mech_loadout;
+    trial.slot[slot] = part_id;
+    char vreason[96];
+    MdLoadoutStatus st = md_loadout_validate(&trial, vreason, (int)sizeof(vreason));
+    if (st != MD_LOADOUT_OK) {
+        if (reason != NULL && reason_cap > 0) {
+            snprintf(reason, (size_t)reason_cap, "%.64s", vreason);
+        }
+        return false;
+    }
+    return true;
+}
+
+static void md_riftrun_track_salvage(MdRiftRunState *rr, MdPartId part_id, const MdProfile *profile)
+{
+    if (rr == NULL || md_profile_owns_part(profile, part_id)) {
+        return;
+    }
+    for (int i = 0; i < rr->salvage_count; ++i) {
+        if (rr->salvage_ids[i] == part_id) {
+            return;
+        }
+    }
+    if (rr->salvage_count >= MD_RIFTRUN_SALVAGE_MAX) {
+        return;
+    }
+    rr->salvage_ids[rr->salvage_count++] = part_id;
+}
+
+static void md_riftrun_clear_salvage(MdRiftRunState *rr)
+{
+    if (rr == NULL) {
+        return;
+    }
+    rr->salvage_count = 0;
+    memset(rr->salvage_ids, 0, sizeof(rr->salvage_ids));
+}
+
+static MdPartSlot md_riftrun_field_strip_slots[MD_RIFTRUN_OFFER_COUNT] = {
+    MD_PART_SLOT_CORE,
+    MD_PART_SLOT_LEGS,
+    MD_PART_SLOT_ARMS,
+};
+
 void md_riftrun_generate_hangar_offers(MdRiftRunState *rr)
 {
     if (rr == NULL) {
@@ -671,73 +830,73 @@ void md_riftrun_generate_hangar_offers(MdRiftRunState *rr)
     }
     s_rng = rr->seed ^ (uint32_t)(rr->node * 2654435761u) ^ 0xF1E1D1C1u;
     rr->draft_kind = MD_DRAFT_HANGAR;
-    rr->hangar_offers[0] = rr->hangar_offers[1] = rr->hangar_offers[2] = MD_HANGAR_NONE;
     rr->offers[0] = rr->offers[1] = rr->offers[2] = MD_MUT_NONE;
+    rr->hangar_offers[0] = rr->hangar_offers[1] = rr->hangar_offers[2] = MD_HANGAR_NONE;
     rr->draft_cursor = 0;
 
-    /* Slot 0 — Frame (offer a class you are not already running). */
-    if (rr->frame == MD_FRAME_LIGHT) {
-        rr->hangar_offers[0] = (md_riftrun_rng_f() < 0.5f) ? MD_HANGAR_FRAME_MID : MD_HANGAR_FRAME_HEAVY;
-    } else if (rr->frame == MD_FRAME_HEAVY) {
-        rr->hangar_offers[0] = (md_riftrun_rng_f() < 0.5f) ? MD_HANGAR_FRAME_MID : MD_HANGAR_FRAME_LIGHT;
-    } else {
-        rr->hangar_offers[0] =
-            (md_riftrun_rng_f() < 0.5f) ? MD_HANGAR_FRAME_LIGHT : MD_HANGAR_FRAME_HEAVY;
+    int act = md_riftrun_act_for_node(rr->node);
+    MdPartSlot slots[MD_PART_SLOT_COUNT];
+    int slot_n = 0;
+    slots[slot_n++] = MD_PART_SLOT_CORE;
+    slots[slot_n++] = MD_PART_SLOT_LEGS;
+    slots[slot_n++] = MD_PART_SLOT_ARMS;
+    if (act >= 2) {
+        slots[slot_n++] = MD_PART_SLOT_GENERATOR;
+        slots[slot_n++] = MD_PART_SLOT_FCS;
+        slots[slot_n++] = MD_PART_SLOT_SUPPORT;
+    }
+    if (act >= 3) {
+        slots[slot_n++] = MD_PART_SLOT_BOOSTER;
+        slots[slot_n++] = MD_PART_SLOT_WEAPON_LEFT;
+        slots[slot_n++] = MD_PART_SLOT_WEAPON_RIGHT;
     }
 
-    /* Slot 1 — Hardpoint tease (prefer a mount the player does not already run). */
-    MdWeaponId left = rr->hardpoint[MD_HP_LEFT];
-    MdWeaponId right = rr->hardpoint[MD_HP_RIGHT];
-    MdHangarOfferId arms[4];
-    int arm_n = 0;
-    if (right != MD_WEAPON_CINDER_BOW) {
-        arms[arm_n++] = MD_HANGAR_ARM_BOW;
-    }
-    if (right != MD_WEAPON_RIFT_GLAIVE) {
-        arms[arm_n++] = MD_HANGAR_ARM_GLAIVE;
-    }
-    if (right != MD_WEAPON_MERCURY_SHIELD) {
-        arms[arm_n++] = MD_HANGAR_ARM_SHIELD;
-    }
-    if (left != MD_WEAPON_EMBER_BLADES) {
-        arms[arm_n++] = MD_HANGAR_ARM_BLADES;
-    }
-    if (arm_n <= 0) {
-        arms[arm_n++] = MD_HANGAR_ARM_BOW;
-        arms[arm_n++] = MD_HANGAR_ARM_GLAIVE;
-        arms[arm_n++] = MD_HANGAR_ARM_SHIELD;
-    }
-    rr->hangar_offers[1] = arms[md_riftrun_rng_int(0, arm_n)];
+    for (int offer_i = 0; offer_i < MD_RIFTRUN_OFFER_COUNT; ++offer_i) {
+        MdPartSlot slot = slots[md_riftrun_rng_int(0, slot_n)];
+        md_riftrun_field_strip_slots[offer_i] = slot;
+        rr->part_offers[offer_i].slot = slot;
+        rr->part_offers[offer_i].part_id = MD_PART_INVALID;
+        rr->part_offers[offer_i].valid = false;
+        rr->part_offers[offer_i].invalid_reason[0] = '\0';
 
-    /* Slot 2 — Systems (Corps issue) when unlocked; else second hardpoint. */
-    MdHangarOfferId sys[4];
-    int sys_n = 0;
-    if (rr->boons_unlocked || rr->clears > 0 || rr->node >= 3) {
-        if (!md_riftrun_has_system(rr, MD_SYS_BOOST)) {
-            sys[sys_n++] = MD_HANGAR_SYS_BOOST;
+        MdPartId candidates[32];
+        int cand_n = 0;
+        int cat = md_part_catalog_count();
+        for (int ci = 0; ci < cat && cand_n < 32; ++ci) {
+            MdPartId pid = md_part_catalog_id(ci);
+            const MdPartDef *def = md_part_def(pid);
+            if (def == NULL || def->slot != slot) {
+                continue;
+            }
+            if (md_part_unlock_act(pid) > act) {
+                continue;
+            }
+            if (!md_riftrun_offer_valid(rr, slot, pid, NULL, 0)) {
+                continue;
+            }
+            candidates[cand_n++] = pid;
         }
-        if (!md_riftrun_has_system(rr, MD_SYS_HEAT_SINK)) {
-            sys[sys_n++] = MD_HANGAR_SYS_HEAT;
+
+        if (cand_n <= 0) {
+            snprintf(rr->part_offers[offer_i].invalid_reason,
+                     sizeof(rr->part_offers[offer_i].invalid_reason), "no compatible offer");
+            continue;
         }
-        if (!md_riftrun_has_system(rr, MD_SYS_REFORM)) {
-            sys[sys_n++] = MD_HANGAR_SYS_REFORM;
-        }
-        if (!md_riftrun_has_system(rr, MD_SYS_RADAR)) {
-            sys[sys_n++] = MD_HANGAR_SYS_RADAR;
-        }
-    }
-    if (sys_n > 0) {
-        rr->hangar_offers[2] = sys[md_riftrun_rng_int(0, sys_n)];
-    } else {
-        /* Fallback second arm distinct from slot 1. */
-        MdHangarOfferId alt = MD_HANGAR_ARM_SHIELD;
-        for (int i = 0; i < arm_n; ++i) {
-            if (arms[i] != rr->hangar_offers[1]) {
-                alt = arms[i];
+
+        /* Prefer parts not currently equipped; weight unowned higher on later acts. */
+        MdPartId pick = candidates[md_riftrun_rng_int(0, cand_n)];
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            MdPartId trial = candidates[md_riftrun_rng_int(0, cand_n)];
+            if (trial != rr->mech_loadout.slot[slot]) {
+                pick = trial;
                 break;
             }
         }
-        rr->hangar_offers[2] = alt;
+
+        rr->part_offers[offer_i].part_id = pick;
+        rr->part_offers[offer_i].valid =
+            md_riftrun_offer_valid(rr, slot, pick, rr->part_offers[offer_i].invalid_reason,
+                                   (int)sizeof(rr->part_offers[offer_i].invalid_reason));
     }
 }
 
@@ -910,6 +1069,15 @@ void md_riftrun_save_active(const MdRiftRunState *rr)
     fprintf(f, "active_hp %d\n", rr->active_hardpoint);
     fprintf(f, "frame %d\n", (int)rr->frame);
     fprintf(f, "systems %d\n", rr->systems_mask);
+    md_riftrun_write_mech(f, &rr->mech_loadout, rr->mech_canonical);
+    fprintf(f, "salvage_count %d\n", rr->salvage_count);
+    for (int i = 0; i < rr->salvage_count; ++i) {
+        fprintf(f, "salvage %u\n", rr->salvage_ids[i]);
+    }
+    for (int i = 0; i < MD_RIFTRUN_OFFER_COUNT; ++i) {
+        const MdPartOffer *po = &rr->part_offers[i];
+        fprintf(f, "part_offer %d %d %u %d\n", i, (int)po->slot, po->part_id, po->valid ? 1 : 0);
+    }
     fprintf(f, "hangar_done %d\n", rr->hangar_draft_done ? 1 : 0);
     fprintf(f, "pattern_w %d\n", rr->pattern_whisper_fired ? 1 : 0);
     fprintf(f, "finale_w %d\n", rr->finale_whisper_fired ? 1 : 0);
@@ -917,6 +1085,7 @@ void md_riftrun_save_active(const MdRiftRunState *rr)
     fprintf(f, "pit_lock_rem %d\n", rr->pit_lock_remaining);
     fprintf(f, "pit_lock_id %d\n", rr->pit_lock_id);
     fprintf(f, "awaiting_draft %d\n", rr->awaiting_draft ? 1 : 0);
+    fprintf(f, "awaiting_blueprint %d\n", rr->awaiting_blueprint_file ? 1 : 0);
     fprintf(f, "steal_pending %d\n", rr->steal_pending ? 1 : 0);
     fprintf(f, "heal_bank %.2f\n", rr->heal_bank);
     fprintf(f, "stack_count %d\n", rr->stack_count);
@@ -981,7 +1150,57 @@ static bool md_riftrun_load_active(MdRiftRunState *rr)
                 fseek(f, pos, SEEK_SET);
                 sys = 0;
             }
-            fscanf(f, "hangar_done %d\n", &hd);
+            {
+                long after_sys = ftell(f);
+                int mech_ver = 0;
+                bool mech_loaded = false;
+                if (fscanf(f, "mech_v %d\n", &mech_ver) == 1 && mech_ver >= 1) {
+                    char line[128];
+                    while (fgets(line, sizeof(line), f) != NULL) {
+                        if (strncmp(line, "hangar_done ", 12) == 0) {
+                            sscanf(line + 12, "%d", &hd);
+                            break;
+                        }
+                        if (strncmp(line, "salvage_count ", 14) == 0) {
+                            int sc = 0;
+                            sscanf(line + 14, "%d", &sc);
+                            rr->salvage_count = 0;
+                            (void)sc;
+                            continue;
+                        }
+                        if (strncmp(line, "salvage ", 8) == 0) {
+                            unsigned int sid = 0;
+                            if (sscanf(line + 8, "%u", &sid) == 1 &&
+                                rr->salvage_count < MD_RIFTRUN_SALVAGE_MAX) {
+                                rr->salvage_ids[rr->salvage_count++] = sid;
+                            }
+                            continue;
+                        }
+                        if (strncmp(line, "part_offer ", 11) == 0) {
+                            int offer_i = 0;
+                            int slot = 0;
+                            unsigned int pid = 0;
+                            int valid = 0;
+                            if (sscanf(line + 11, "%d %d %u %d", &offer_i, &slot, &pid, &valid) ==
+                                    4 &&
+                                offer_i >= 0 && offer_i < MD_RIFTRUN_OFFER_COUNT) {
+                                rr->part_offers[offer_i].slot = (MdPartSlot)slot;
+                                rr->part_offers[offer_i].part_id = pid;
+                                rr->part_offers[offer_i].valid = valid != 0;
+                            }
+                            continue;
+                        }
+                        md_riftrun_read_mech_line(&rr->mech_loadout, &rr->mech_canonical, line);
+                    }
+                    mech_loaded = true;
+                } else {
+                    fseek(f, after_sys, SEEK_SET);
+                    fscanf(f, "hangar_done %d\n", &hd);
+                }
+                if (!mech_loaded) {
+                    rr->mech_canonical = false;
+                }
+            }
             fscanf(f, "pattern_w %d\n", &pwisp);
             {
                 int fw = 0;
@@ -1012,6 +1231,16 @@ static bool md_riftrun_load_active(MdRiftRunState *rr)
     fscanf(f, "pit_lock_rem %d\n", &rr->pit_lock_remaining);
     fscanf(f, "pit_lock_id %d\n", &rr->pit_lock_id);
     fscanf(f, "awaiting_draft %d\n", &ad);
+    {
+        int abp = 0;
+        long pos = ftell(f);
+        if (fscanf(f, "awaiting_blueprint %d\n", &abp) == 1) {
+            rr->awaiting_blueprint_file = abp != 0;
+        } else {
+            fseek(f, pos, SEEK_SET);
+            rr->awaiting_blueprint_file = false;
+        }
+    }
     fscanf(f, "steal_pending %d\n", &sp);
     fscanf(f, "heal_bank %f\n", &rr->heal_bank);
     rr->player_weapon = (MdWeaponId)pw;
@@ -1086,9 +1315,11 @@ static bool md_riftrun_load_active(MdRiftRunState *rr)
     if ((int)rr->player_weapon < 0 || (int)rr->player_weapon >= (int)MD_WEAPON_COUNT) {
         rr->player_weapon = MD_WEAPON_EMBER_BLADES;
     }
+    rr->player_weapon = md_weapon_clamp(rr->player_weapon);
     if ((int)rr->rival_weapon < 0 || (int)rr->rival_weapon >= (int)MD_WEAPON_COUNT) {
         rr->rival_weapon = rr->player_weapon;
     }
+    rr->rival_weapon = md_weapon_clamp(rr->rival_weapon);
     if ((int)rr->hardpoint[MD_HP_LEFT] < 0 ||
         (int)rr->hardpoint[MD_HP_LEFT] >= (int)MD_WEAPON_COUNT) {
         rr->hardpoint[MD_HP_LEFT] = rr->player_weapon;
@@ -1111,6 +1342,13 @@ static bool md_riftrun_load_active(MdRiftRunState *rr)
     }
     if (rr->heal_bank < 0.0f) {
         rr->heal_bank = 0.0f;
+    }
+    md_loadout_clamp(&rr->mech_loadout);
+    if (rr->mech_canonical) {
+        md_loadout_sync_riftrun_legacy(rr);
+    } else {
+        md_loadout_sync_riftrun_from_mech(rr);
+        rr->mech_canonical = true;
     }
     return true;
 }
@@ -1186,11 +1424,11 @@ static MdMutationId md_riftrun_roll_node_challenge(MdRiftRunState *rr)
     static const MdMutationId k_act2[] = {
         MD_MUT_R_NO_BLOCK,     MD_MUT_R_SHARED_HP, MD_MUT_R_SMALL_RING, MD_MUT_R_OPEN_FAULT,
         MD_MUT_K_HEAVY_ONLY,   MD_MUT_K_LIGHT_ONLY, MD_MUT_R_SUDDEN,    MD_MUT_R_NO_DASH,
-        MD_MUT_R_TOUCH_RIM,
+        MD_MUT_R_LOW_HP,
     };
     static const MdMutationId k_act3[] = {
-        MD_MUT_R_OPEN_FAULT, MD_MUT_R_SUDDEN,    MD_MUT_R_SHARED_HP, MD_MUT_R_TOUCH_RIM,
-        MD_MUT_R_NO_BLOCK,   MD_MUT_K_HEAVY_ONLY, MD_MUT_R_OPEN_FAULT, MD_MUT_R_LOW_HP,
+        MD_MUT_R_OPEN_FAULT, MD_MUT_R_SUDDEN,    MD_MUT_R_SHARED_HP, MD_MUT_R_NO_BLOCK,
+        MD_MUT_K_HEAVY_ONLY, MD_MUT_R_OPEN_FAULT, MD_MUT_R_LOW_HP,   MD_MUT_R_SMALL_RING,
     };
 
     const MdMutationId *pool = k_act1;
@@ -1364,7 +1602,8 @@ static void md_riftrun_apply_pick_side_effects(MdRiftRunState *rr, MdMutationId 
         break;
     case MD_MUT_K_LOCK_PIT:
         rr->pit_lock_remaining = 2;
-        rr->pit_lock_id = md_riftrun_rng_int(0, MD_ARENA_COUNT);
+        /* Lock solid Bay floors only — void is Open Fault territory. */
+        rr->pit_lock_id = (md_riftrun_rng_f() < 0.5f) ? (int)MD_ARENA_CLASSIC : (int)MD_ARENA_CAGE;
         break;
     default:
         break;
@@ -1459,17 +1698,31 @@ void md_riftrun_apply_to_fight(MdGame *game)
         rr->ghost_rematch ? 0.72f : md_riftrun_copy_fidelity(rr->node);
     fight->rr_descent_node = rr->ghost_rematch ? 0 : rr->node;
 
+    if (!rr->mech_canonical) {
+        md_loadout_sync_riftrun_from_mech(rr);
+    }
+    md_fight_set_mech_loadout(fight, MD_FIGHTER_PLAYER, &rr->mech_loadout);
+    if (prime || rr->ghost_rematch) {
+        md_fight_set_mech_loadout(fight, MD_FIGHTER_RIVAL, &rr->mech_loadout);
+    } else {
+        MdMechLoadout rival_lo;
+        md_fight_loadout_default_starter(fight->rival_weapon, &rival_lo);
+        md_fight_set_mech_loadout(fight, MD_FIGHTER_RIVAL, &rival_lo);
+    }
+
     /* Permanent Blacksite stack */
     for (int i = 0; i < rr->stack_count; ++i) {
         md_riftrun_apply_rule_mut(fight, rr->stack[i]);
     }
 
-    /* RF3 Systems slot — Corps issue applied from run loadout. */
-    if (md_riftrun_has_system(rr, MD_SYS_BOOST)) {
-        fight->rr_dash_cd_mul = 0.70f;
-    }
+    /* RF3 Systems slot — heat/reform/radar use fight stamps.
+     * Canonical modular loadouts encode Boost Coil dash economy in derived stats;
+     * applying rr_dash_cd_mul again would double-stack (0.70 × 0.70). */
     if (md_riftrun_has_system(rr, MD_SYS_HEAT_SINK)) {
         fight->rr_meter_start = MD_FINISHER_METER_MAX * 0.40f;
+    }
+    if (!rr->mech_canonical && md_riftrun_has_system(rr, MD_SYS_BOOST)) {
+        fight->rr_dash_cd_mul = 0.70f;
     }
 
     /* Next-only for this node */
@@ -1562,6 +1815,16 @@ void md_riftrun_apply_to_fight(MdGame *game)
     }
     if (rr->pit_history_count < MD_RIFTRUN_NODES) {
         rr->pit_history[rr->pit_history_count++] = arena;
+    }
+
+    /* Lip Law only makes sense on void / lethal floors — neutralize on solid Bay/Cage. */
+    if (fight->rr_lip_law) {
+        const MdArenaDef *adef = md_arena_get(md_arena_clamp_id(arena));
+        bool voidish = adef != NULL && (adef->rim_lethal || adef->floor == MD_FLOOR_BRIDGES ||
+                                        adef->floor == MD_FLOOR_DISK_HOLE);
+        if (!voidish) {
+            fight->rr_lip_law = false;
+        }
     }
 
     /* Descent default: best-of-3 (first to 2). Contact Clock / Twin Vein force Bo1. */
@@ -1667,45 +1930,6 @@ static void md_riftrun_fire_node_whisper(MdGame *game)
     }
 }
 
-static void md_riftrun_apply_frame_stats_to(MdFighter *f, MdFightState *fight, MdFrameClass frame)
-{
-    if (f == NULL || fight == NULL) {
-        return;
-    }
-    float move = 1.0f;
-    float hp_mul = 1.0f;
-    float dash = 1.0f;
-    switch (frame) {
-    case MD_FRAME_LIGHT:
-        move = 1.12f;
-        hp_mul = 0.90f;
-        dash = 1.08f;
-        break;
-    case MD_FRAME_HEAVY:
-        move = 0.88f;
-        hp_mul = 1.15f;
-        dash = 0.92f;
-        break;
-    default:
-        break;
-    }
-    f->move_speed_mul *= move;
-    f->dash_speed_mul *= dash;
-    if (hp_mul < 0.999f || hp_mul > 1.001f) {
-        f->hp_max *= hp_mul;
-        f->hp = f->hp_max * fight->rr_hp_start_frac;
-    }
-}
-
-static void md_riftrun_apply_frame_stats(MdFightState *fight, MdFrameClass frame, bool both)
-{
-    md_riftrun_apply_frame_stats_to(&fight->fighters[MD_FIGHTER_PLAYER], fight, frame);
-    if (both) {
-        /* RF5 equal weight — Prime inherits the same Frame class, no rival inflate. */
-        md_riftrun_apply_frame_stats_to(&fight->fighters[MD_FIGHTER_RIVAL], fight, frame);
-    }
-}
-
 static void md_riftrun_start_node_fight(MdGame *game)
 {
     MdRiftRunState *rr = &game->riftrun;
@@ -1718,9 +1942,8 @@ static void md_riftrun_start_node_fight(MdGame *game)
 
     md_riftrun_apply_to_fight(game);
     md_fight_reset_match(&game->fight);
-    /* Re-apply stamps after reset (reset preserves rift flags + stamps we add) */
-    md_riftrun_apply_to_fight(game);
-    /* Shared HP / start frac / meter after fighters exist */
+    /* Stamps survive reset_match — do NOT re-apply (would wipe next_only, re-roll
+     * arena/challenge, and double-decrement pit locks). */
     MdFightState *fight = &game->fight;
     float hp_max = fight->hp_max_setting > 1.0f ? fight->hp_max_setting : 100.0f;
     if (fight->rr_shared_hp) {
@@ -1742,12 +1965,7 @@ static void md_riftrun_start_node_fight(MdGame *game)
             fight->fighters[MD_FIGHTER_RIVAL].finisher_meter = fight->rr_meter_start;
         }
     }
-    if (fight->rr_arena_radius_mul < 0.999f) {
-        fight->arena_radius *= fight->rr_arena_radius_mul;
-    }
-    md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_PLAYER], fight->selected_weapon);
-    md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_RIVAL], fight->rival_weapon);
-    md_riftrun_apply_frame_stats(fight, rr->frame, fight->rr_prime_equal);
+    /* arena_radius already scaled once in reset_round via rr_arena_radius_mul */
     /* Reform Pack: soft mend between contacts (run-scoped Systems) — player only. */
     if (md_riftrun_has_system(rr, MD_SYS_REFORM) && !fight->rr_shared_hp) {
         MdFighter *p = &fight->fighters[MD_FIGHTER_PLAYER];
@@ -1765,9 +1983,9 @@ static void md_riftrun_start_node_fight(MdGame *game)
     game->scene = MD_SCENE_FIGHT;
 }
 
-bool md_riftrun_begin(MdGame *game, MdWeaponId player_weapon)
+bool md_riftrun_begin_loadout(MdGame *game, const MdMechLoadout *loadout)
 {
-    if (game == NULL) {
+    if (game == NULL || loadout == NULL) {
         return false;
     }
     MdRiftRunState *rr = &game->riftrun;
@@ -1782,15 +2000,9 @@ bool md_riftrun_begin(MdGame *game, MdWeaponId player_weapon)
     rr->pending_armory = false;
     rr->node = 1;
     rr->nodes_won = 0;
-    rr->hardpoint[MD_HP_LEFT] = player_weapon;
-    rr->hardpoint[MD_HP_RIGHT] = md_riftrun_split_pair(player_weapon);
-    rr->active_hardpoint = MD_HP_LEFT;
-    rr->player_weapon = player_weapon;
-    rr->rival_weapon = player_weapon;
-    rr->rival_weapon_set = false;
-    rr->frame = MD_FRAME_MID;
-    rr->systems_mask = MD_SYS_NONE;
-    rr->hangar_draft_done = false;
+    rr->mech_loadout = *loadout;
+    md_loadout_clamp(&rr->mech_loadout);
+    md_loadout_sync_riftrun_legacy(rr);
     rr->pattern_whisper_fired = false;
     rr->finale_whisper_fired = false;
     rr->seed = (uint32_t)time(NULL) ^ (uint32_t)(game->profile.matches_played * 977u) ^
@@ -1805,6 +2017,16 @@ bool md_riftrun_begin(MdGame *game, MdWeaponId player_weapon)
     game->menu.whisper_timer = 3.0f;
     md_riftrun_start_node_fight(game);
     return true;
+}
+
+bool md_riftrun_begin(MdGame *game, MdWeaponId player_weapon)
+{
+    if (game == NULL) {
+        return false;
+    }
+    MdMechLoadout lo;
+    md_loadout_default_starter((int)player_weapon, &lo);
+    return md_riftrun_begin_loadout(game, &lo);
 }
 
 static int md_riftrun_ghost_evict_slot(void)
@@ -1868,6 +2090,8 @@ static void md_riftrun_save_ghost(MdGame *game, bool cleared, bool announce)
     g->hardpoint_r = (int)rr->hardpoint[MD_HP_RIGHT];
     g->active_hardpoint = rr->active_hardpoint;
     g->systems_mask = rr->systems_mask;
+    g->mech_loadout = rr->mech_loadout;
+    g->mech_canonical = rr->mech_canonical;
     g->mutation_count = rr->stack_count;
     if (g->mutation_count > MD_RIFTRUN_STACK_MAX) {
         g->mutation_count = MD_RIFTRUN_STACK_MAX;
@@ -1928,6 +2152,7 @@ static void md_riftrun_end_run(MdGame *game, bool cleared, bool save_ghost)
     }
     md_riftrun_save_meta(rr);
     md_riftrun_clear_active_save();
+    md_riftrun_clear_salvage(rr);
     md_rival_end_run();
     md_rival_set_frozen(false);
     game->fight.rift_run_active = false;
@@ -1995,6 +2220,16 @@ bool md_riftrun_on_match_over(MdGame *game)
 
     rr->nodes_won = rr->node;
     if (rr->node >= MD_RIFTRUN_NODES) {
+        int unowned = md_riftrun_unowned_salvage_count(rr, &game->profile);
+        if (unowned > 0) {
+            rr->awaiting_blueprint_file = true;
+            rr->awaiting_draft = true;
+            rr->draft_kind = MD_DRAFT_BLUEPRINT;
+            rr->blueprint_pick_cursor = 0;
+            md_riftrun_save_active(rr);
+            game->match_over.cursor = MD_MATCH_OVER_RIFT_DRAFT;
+            return true;
+        }
         md_riftrun_end_run(game, true, true);
         game->match_over.cursor = MD_MATCH_OVER_HUB;
         return true;
@@ -2020,50 +2255,20 @@ bool md_riftrun_pick_offer(MdGame *game, int offer_index)
     MdRiftRunState *rr = &game->riftrun;
 
     if (rr->draft_kind == MD_DRAFT_HANGAR) {
-        MdHangarOfferId hid = rr->hangar_offers[offer_index];
-        if (hid == MD_HANGAR_NONE) {
+        const MdPartOffer *po = &rr->part_offers[offer_index];
+        if (!po->valid || po->part_id == MD_PART_INVALID) {
             return false;
         }
-        switch (hid) {
-        case MD_HANGAR_FRAME_LIGHT:
-            rr->frame = MD_FRAME_LIGHT;
-            break;
-        case MD_HANGAR_FRAME_MID:
-            rr->frame = MD_FRAME_MID;
-            break;
-        case MD_HANGAR_FRAME_HEAVY:
-            rr->frame = MD_FRAME_HEAVY;
-            break;
-        case MD_HANGAR_ARM_BOW:
-            rr->hardpoint[MD_HP_RIGHT] = MD_WEAPON_CINDER_BOW;
-            break;
-        case MD_HANGAR_ARM_GLAIVE:
-            rr->hardpoint[MD_HP_RIGHT] = MD_WEAPON_RIFT_GLAIVE;
-            break;
-        case MD_HANGAR_ARM_SHIELD:
-            rr->hardpoint[MD_HP_RIGHT] = MD_WEAPON_MERCURY_SHIELD;
-            break;
-        case MD_HANGAR_ARM_BLADES:
-            rr->hardpoint[MD_HP_LEFT] = MD_WEAPON_EMBER_BLADES;
-            break;
-        case MD_HANGAR_SYS_BOOST:
-            rr->systems_mask |= MD_SYS_BOOST;
-            break;
-        case MD_HANGAR_SYS_HEAT:
-            rr->systems_mask |= MD_SYS_HEAT_SINK;
-            break;
-        case MD_HANGAR_SYS_REFORM:
-            rr->systems_mask |= MD_SYS_REFORM;
-            rr->heal_bank += 1.0f;
-            break;
-        case MD_HANGAR_SYS_RADAR:
-            rr->systems_mask |= MD_SYS_RADAR;
-            break;
-        default:
-            break;
+        rr->mech_loadout.slot[po->slot] = po->part_id;
+        md_loadout_clamp(&rr->mech_loadout);
+        if (md_loadout_validate(&rr->mech_loadout, NULL, 0) != MD_LOADOUT_OK) {
+            return false;
         }
+        md_riftrun_track_salvage(rr, po->part_id, &game->profile);
+        md_loadout_sync_riftrun_legacy(rr);
         rr->player_weapon = rr->hardpoint[rr->active_hardpoint];
         rr->hangar_draft_done = true;
+        memset(rr->part_offers, 0, sizeof(rr->part_offers));
         rr->hangar_offers[0] = rr->hangar_offers[1] = rr->hangar_offers[2] = MD_HANGAR_NONE;
         rr->draft_kind = MD_DRAFT_MUTATION;
         rr->awaiting_draft = false;
@@ -2083,6 +2288,58 @@ bool md_riftrun_pick_offer(MdGame *game, int offer_index)
     rr->node += 1;
     rr->offers[0] = rr->offers[1] = rr->offers[2] = MD_MUT_NONE;
     md_riftrun_start_node_fight(game);
+    return true;
+}
+
+int md_riftrun_unowned_salvage_count(const MdRiftRunState *rr, const MdProfile *profile)
+{
+    if (rr == NULL || profile == NULL) {
+        return 0;
+    }
+    int n = 0;
+    for (int i = 0; i < rr->salvage_count; ++i) {
+        if (!md_profile_owns_part(profile, rr->salvage_ids[i])) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+bool md_riftrun_pick_blueprint(MdGame *game, int salvage_index)
+{
+    if (game == NULL) {
+        return false;
+    }
+    MdRiftRunState *rr = &game->riftrun;
+    if (!rr->awaiting_blueprint_file || rr->draft_kind != MD_DRAFT_BLUEPRINT) {
+        return false;
+    }
+    MdPartId unowned[MD_RIFTRUN_SALVAGE_MAX];
+    int n = 0;
+    for (int i = 0; i < rr->salvage_count && n < MD_RIFTRUN_SALVAGE_MAX; ++i) {
+        if (!md_profile_owns_part(&game->profile, rr->salvage_ids[i])) {
+            unowned[n++] = rr->salvage_ids[i];
+        }
+    }
+    if (n <= 0) {
+        md_riftrun_end_run(game, true, true);
+        game->match_over.cursor = MD_MATCH_OVER_HUB;
+        return true;
+    }
+    if (salvage_index < 0 || salvage_index >= n) {
+        salvage_index = 0;
+    }
+    md_profile_unlock_part(&game->profile, unowned[salvage_index]);
+    md_profile_save(&game->profile);
+    snprintf(game->menu.whisper, sizeof(game->menu.whisper), "Blueprint filed — %s",
+             md_part_def(unowned[salvage_index]) != NULL
+                 ? md_part_def(unowned[salvage_index])->name
+                 : "part");
+    game->menu.whisper_timer = 4.5f;
+    rr->awaiting_blueprint_file = false;
+    rr->awaiting_draft = false;
+    md_riftrun_end_run(game, true, true);
+    game->match_over.cursor = MD_MATCH_OVER_HUB;
     return true;
 }
 
@@ -2279,12 +2536,18 @@ bool md_riftrun_begin_ghost(MdGame *game, int ghost_index)
             rr->frame = MD_FRAME_MID;
         }
         rr->systems_mask = g->systems_mask;
+        if (g->mech_canonical) {
+            rr->mech_loadout = g->mech_loadout;
+            rr->mech_canonical = true;
+            md_loadout_sync_riftrun_legacy(rr);
+        }
     } else {
         rr->hardpoint[MD_HP_LEFT] = rr->player_weapon;
         rr->hardpoint[MD_HP_RIGHT] = md_riftrun_split_pair(rr->player_weapon);
         rr->active_hardpoint = MD_HP_LEFT;
         rr->frame = MD_FRAME_MID;
         rr->systems_mask = MD_SYS_NONE;
+        md_loadout_sync_riftrun_from_mech(rr);
     }
     rr->rival_weapon = rr->player_weapon;
     rr->seed = g->seed;
@@ -2343,11 +2606,35 @@ bool md_riftrun_continue(MdGame *game)
              game->riftrun.node);
     game->menu.whisper_timer = 3.0f;
     if (game->riftrun.awaiting_draft) {
-        if (game->riftrun.draft_kind == MD_DRAFT_HANGAR ||
-            md_riftrun_cleared_opens_hangar(game->riftrun.node)) {
-            md_riftrun_generate_hangar_offers(&game->riftrun);
+        if (game->riftrun.draft_kind == MD_DRAFT_BLUEPRINT) {
+            game->riftrun.blueprint_pick_cursor = 0;
+            game->scene = MD_SCENE_RIFT_DRAFT;
+            return true;
+        }
+        bool regen = false;
+        if (game->riftrun.draft_kind == MD_DRAFT_HANGAR) {
+            regen = true;
+            for (int i = 0; i < MD_RIFTRUN_OFFER_COUNT; ++i) {
+                const MdPartOffer *po = &game->riftrun.part_offers[i];
+                if (po->valid && po->part_id != MD_PART_INVALID) {
+                    regen = false;
+                    break;
+                }
+            }
+            if (regen) {
+                md_riftrun_generate_hangar_offers(&game->riftrun);
+            }
         } else {
-            md_riftrun_generate_offers(&game->riftrun);
+            regen = true;
+            for (int i = 0; i < MD_RIFTRUN_OFFER_COUNT; ++i) {
+                if (game->riftrun.offers[i] != MD_MUT_NONE) {
+                    regen = false;
+                    break;
+                }
+            }
+            if (regen) {
+                md_riftrun_generate_offers(&game->riftrun);
+            }
         }
         game->riftrun.draft_cursor = 0;
         game->scene = MD_SCENE_RIFT_DRAFT;

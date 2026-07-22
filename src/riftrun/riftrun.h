@@ -40,6 +40,8 @@ typedef struct MdRiftGhost {
     int hardpoint_r;
     int active_hardpoint;
     int systems_mask;
+    MdMechLoadout mech_loadout;
+    bool mech_canonical;
 } MdRiftGhost;
 
 const MdMutationDef *md_riftrun_mut_def(MdMutationId id);
@@ -50,11 +52,14 @@ void md_riftrun_init(MdRiftRunState *rr);
 void md_riftrun_load_meta(MdRiftRunState *rr);
 bool md_riftrun_unlocked(const MdProfile *profile);
 bool md_riftrun_begin(MdGame *game, MdWeaponId player_weapon);
+bool md_riftrun_begin_loadout(MdGame *game, const MdMechLoadout *loadout);
 void md_riftrun_abort_to_hub(MdGame *game);
 bool md_riftrun_on_match_over(MdGame *game);
 void md_riftrun_generate_offers(MdRiftRunState *rr);
 void md_riftrun_generate_hangar_offers(MdRiftRunState *rr);
 bool md_riftrun_pick_offer(MdGame *game, int offer_index);
+bool md_riftrun_pick_blueprint(MdGame *game, int salvage_index);
+int md_riftrun_unowned_salvage_count(const MdRiftRunState *rr, const MdProfile *profile);
 bool md_riftrun_advance_node(MdGame *game); /* RF1: Continue without draft */
 void md_riftrun_apply_to_fight(MdGame *game);
 void md_riftrun_tick(MdGame *game, float dt);

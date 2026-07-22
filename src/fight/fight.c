@@ -6,6 +6,7 @@
 #include "facet/facet.h"
 #include "fight/combat.h"
 #include "fight/aim.h"
+#include "fight/fight_loadout.h"
 #include "fight/input.h"
 #include "render/present.h"
 #include "rival/rival.h"
@@ -30,11 +31,8 @@ static const float MD_FRICTION_OVERSPEED = 48.0f; /* dump post-dash carry fast *
 static const float MD_RIM_FRICTION_BAND = 3.2f;
 static const float MD_DASH_SPEED = 22.0f;
 static const float MD_DASH_DURATION = 0.2f;
-static const float MD_DASH_COOLDOWN = 0.7f;
 static const float MD_MOVE_EPS = 0.01f;
 static const float MD_FACING_TURN_RATE = 14.0f;
-/* Slight shuffle during startup/active/recovery — not full twin-stick strafe. */
-static const float MD_ATTACK_CRAWL_MOVE_MUL = 0.28f;
 static const float MD_BOW_CHARGE_MOVE_MUL = 0.35f;
 
 /* Rival AI ranges */
@@ -107,6 +105,42 @@ static void md_fighter_reset(MdFighter *f, MdFighterId id, Vector3 position, flo
     f->on_arena = true;
     f->ember_team = ember_team;
     memset(&f->attack, 0, sizeof(f->attack));
+    f->loadout_applied = false;
+    f->en_current = 0.0f;
+    f->en_max = 0.0f;
+    f->en_recharge_delay = 0.0f;
+}
+
+void md_fight_set_mech_loadout(MdFightState *fight, MdFighterId id, const MdMechLoadout *loadout)
+{
+    if (fight == NULL || loadout == NULL || id < 0 || id >= MD_MAX_FIGHTERS) {
+        return;
+    }
+    fight->fighter_mech[id] = *loadout;
+    fight->fighter_mech_valid[id] = true;
+}
+
+static void md_fight_reapply_fighter_mechs(MdFightState *fight)
+{
+    float hp_max = fight->hp_max_setting > 1.0f ? fight->hp_max_setting : MD_FIGHTER_HP;
+    float hp_frac = fight->rr_hp_start_frac > 0.05f ? fight->rr_hp_start_frac : 1.0f;
+
+    for (int i = 0; i < MD_MAX_FIGHTERS; ++i) {
+        MdFighter *f = &fight->fighters[i];
+        MdWeaponId w =
+            (i == MD_FIGHTER_PLAYER) ? fight->selected_weapon : fight->rival_weapon;
+        if (w < 0 || w >= MD_WEAPON_COUNT) {
+            w = MD_WEAPON_EMBER_BLADES;
+        }
+        if (fight->fighter_mech_valid[i]) {
+            md_fight_apply_mech(f, &fight->fighter_mech[i], hp_max, hp_frac);
+        } else {
+            MdMechLoadout lo;
+            md_fight_loadout_default_starter(w, &lo);
+            md_fight_apply_mech(f, &lo, hp_max, hp_frac);
+        }
+        md_fight_sync_weapon(f, w);
+    }
 }
 
 void md_fight_reset_round(MdFightState *fight)
@@ -255,6 +289,7 @@ void md_fight_reset_round(MdFightState *fight)
     fight->rival_weapon = rival_w;
     md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_PLAYER], selected);
     md_weapon_apply_to_fighter(&fight->fighters[MD_FIGHTER_RIVAL], rival_w);
+    md_fight_reapply_fighter_mechs(fight);
 
     fight->arena_radius = (arena != NULL) ? arena->outer_radius : MD_ARENA_RADIUS;
     if (fight->rr_arena_radius_mul > 0.05f && fight->rr_arena_radius_mul < 0.999f) {
@@ -412,24 +447,19 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
     bool stunned = md_fighter_stun_locked(f);
     bool swinging = md_fighter_attacking(f);
 
-    float move_mul = f->move_speed_mul;
-    if (move_mul < 0.05f) {
-        move_mul = 1.0f;
-    }
+    float move_mul = md_fight_move_mul(f);
     if (charging) {
         move_mul *= MD_BOW_CHARGE_MOVE_MUL;
     } else if (swinging) {
-        move_mul *= MD_ATTACK_CRAWL_MOVE_MUL;
+        move_mul *= md_fight_attack_crawl_mul(f);
     }
-    float dash_mul = f->dash_speed_mul;
-    if (dash_mul < 0.05f) {
-        dash_mul = 1.0f;
-    }
+    float dash_mul = md_fight_dash_mul(f);
     float max_speed = MD_MAX_SPEED * move_mul;
     float dash_speed = MD_DASH_SPEED * dash_mul;
 
     /* Start dash if requested and available. */
-    if (!locked && !charging && intent->dash && f->dash_cooldown <= 0.0f && f->dash_timer <= 0.0f) {
+    if (!locked && !charging && intent->dash && f->dash_cooldown <= 0.0f && f->dash_timer <= 0.0f &&
+        md_fight_try_consume_dash_en(f)) {
         Vector2 dash_dir;
         if (move_len > MD_MOVE_EPS) {
             dash_dir = move;
@@ -441,7 +471,7 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
         f->velocity.y = 0.0f;
         f->velocity.z = dash_dir.y * dash_speed;
         f->dash_timer = MD_DASH_DURATION;
-        f->dash_cooldown = MD_DASH_COOLDOWN;
+        f->dash_cooldown = md_fight_dash_cooldown_base(f);
         if (fight != NULL && fight->rr_dash_cd_mul > 0.05f && fight->rr_dash_cd_mul < 0.999f &&
             (f->id == MD_FIGHTER_PLAYER || fight->rr_prime_equal)) {
             f->dash_cooldown *= fight->rr_dash_cd_mul;
@@ -464,7 +494,11 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
             f->dash_timer = 0.0f;
         }
     } else {
-        float accel = MD_ACCEL;
+        float accel_mul = md_fight_accel_mul(f);
+        float friction_mul = md_fight_friction_mul(f);
+        float turn_mul = md_fight_turn_mul(f);
+
+        float accel = MD_ACCEL * accel_mul;
         /* Hit/block stun still plants feet; swings allow a slow crawl. */
         if (stunned) {
             accel = 0.0f;
@@ -503,19 +537,20 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
             /* Player facing handled by aim module; rivals still turn with movement. */
             if (f->id != MD_FIGHTER_PLAYER) {
                 float target_yaw = atan2f(move.y, move.x);
-                f->facing_yaw = md_approach_angle(f->facing_yaw, target_yaw, MD_FACING_TURN_RATE * dt);
+                f->facing_yaw =
+                    md_approach_angle(f->facing_yaw, target_yaw, MD_FACING_TURN_RATE * turn_mul * dt);
             }
         } else {
             Vector2 vel_xz = {f->velocity.x, f->velocity.z};
             float speed = Vector2Length(vel_xz);
-            float friction = MD_FRICTION;
+            float friction = MD_FRICTION * friction_mul;
             if (stunned) {
                 friction *= 1.35f;
             } else if (speed > max_speed * 1.15f) {
                 /* Post-dash overspeed: dump carry so dash stays a commit, not a skate. */
-                friction = MD_FRICTION_OVERSPEED;
+                friction = MD_FRICTION_OVERSPEED * friction_mul;
             } else if (near_rim) {
-                friction = MD_FRICTION_RIM;
+                friction = MD_FRICTION_RIM * friction_mul;
             }
             float friction_step = friction * dt;
             if (speed <= friction_step) {
@@ -1115,7 +1150,7 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
                         fight->active_hardpoint = next;
                         MdWeaponId nw = fight->hardpoint[next];
                         fight->selected_weapon = nw;
-                        md_weapon_apply_to_fighter(p, nw);
+                        md_fight_sync_weapon(p, nw);
                         p->weapon = nw;
                         p->finisher_meter -= MD_HARD_SWAP_METER_COST;
                         if (p->finisher_meter < 0.0f) {
@@ -1172,7 +1207,7 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
             MdWeaponId aw = fight->hardpoint[fight->active_hardpoint];
             if (p->weapon != aw && fight->hard_swap_open <= 0.0f) {
                 fight->selected_weapon = aw;
-                md_weapon_apply_to_fighter(p, aw);
+                md_fight_sync_weapon(p, aw);
                 p->weapon = aw;
             }
         }
@@ -1223,7 +1258,7 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
                         fight->rival_active_hardpoint = next;
                         MdWeaponId nw = fight->rival_hardpoint[next];
                         fight->rival_weapon = nw;
-                        md_weapon_apply_to_fighter(r, nw);
+                        md_fight_sync_weapon(r, nw);
                         r->weapon = nw;
                         r->finisher_meter -= MD_HARD_SWAP_METER_COST;
                         if (r->finisher_meter < 0.0f) {
@@ -1267,7 +1302,7 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
             MdWeaponId aw = fight->rival_hardpoint[fight->rival_active_hardpoint];
             if (r->weapon != aw && fight->rival_hard_swap_open <= 0.0f) {
                 fight->rival_weapon = aw;
-                md_weapon_apply_to_fighter(r, aw);
+                md_fight_sync_weapon(r, aw);
                 r->weapon = aw;
             }
         }
@@ -1380,6 +1415,8 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
                 f->block_stun = 0.0f;
             }
         }
+
+        md_fight_tick_en(f, sim_dt);
 
         /* Update attacks before integrate so finisher lunge / charge release apply this tick. */
         MdAttackPhase before = f->attack.phase;

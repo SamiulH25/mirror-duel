@@ -138,11 +138,8 @@ void md_arena_select_draw(const MdGame *game)
     {
         const char *arm_name = "Arm";
         MdWeaponId wid = game->fight.selected_weapon;
-        if ((int)wid >= 0 && (int)wid < MD_WEAPON_COUNT) {
-            static const char *wn[MD_WEAPON_COUNT] = {
-                "Ember Blades", "Rift Glaive", "Cinder Bow", "Mercury Shield"
-            };
-            arm_name = wn[wid];
+        if (md_weapon_id_valid(wid)) {
+            arm_name = md_weapon_name(wid);
         }
         char chip[96];
         snprintf(chip, sizeof(chip), "ARMS  ·  %s", arm_name);

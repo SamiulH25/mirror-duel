@@ -1,5 +1,6 @@
 #include "fight/combat.h"
 #include "fight/aim.h"
+#include "fight/fight_loadout.h"
 #include "fight/input.h"
 
 #include "audio/audio.h"
@@ -12,6 +13,25 @@
 
 /* Declared in weapons.c — phase timing source of truth. */
 float md_weapon_phase_duration(MdWeaponId weapon, MdAttackKind kind, MdAttackPhase phase);
+
+static const MdWeaponDef *md_combat_weapon_def(const MdFighter *f)
+{
+    if (f == NULL) {
+        return md_weapon_def(MD_WEAPON_EMBER_BLADES);
+    }
+    return md_weapon_def(f->weapon);
+}
+
+static bool md_combat_weapon_has(const MdFighter *f, MdWeaponBehavior flag)
+{
+    return (md_combat_weapon_def(f)->behavior & flag) != 0;
+}
+
+static float md_combat_phase_duration(const MdFighter *f, MdWeaponId weapon, MdAttackKind kind,
+                                      MdAttackPhase phase)
+{
+    return md_weapon_phase_duration(weapon, kind, phase) * md_fight_attack_phase_mul(f);
+}
 
 static const float MD_BLOCK_DAMAGE_SCALE = 0.35f;
 static const float MD_GUARD_BREAK_BLOCK_SCALE = 0.70f; /* mercury heavy vs block */
@@ -60,7 +80,7 @@ static Vector3 md_attack_hitbox_center(const MdFighter *f)
     Vector3 dir = md_attack_facing_dir(f);
     /* Glaive light: tip-only at 0.65*reach overshoots face-hugs — bias mid-shaft. */
     float forward = MD_HITBOX_FORWARD;
-    if (f->weapon == MD_WEAPON_RIFT_GLAIVE && f->attack.kind == MD_ATK_LIGHT) {
+    if (md_combat_weapon_has(f, MD_WPN_BEH_SHAFT_HITBOX) && f->attack.kind == MD_ATK_LIGHT) {
         forward = 0.48f;
     }
     float dist = f->attack.reach * forward;
@@ -73,7 +93,7 @@ static Vector3 md_attack_hitbox_center(const MdFighter *f)
 
 static Vector3 md_aoe_center(const MdFighter *f)
 {
-    if (f->weapon == MD_WEAPON_CINDER_BOW) {
+    if (md_combat_weapon_has(f, MD_WPN_BEH_AOE_FORWARD)) {
         Vector3 dir = md_attack_facing_dir(f);
         float dist = (f->attack.reach > 0.1f) ? f->attack.reach : 4.0f;
         return (Vector3){
@@ -375,14 +395,14 @@ void md_combat_try_start_attack(MdFightState *fight, MdFighter *f, MdAttackKind 
     f->attack.hit_landed = false;
     f->blocking = false;
 
-    if (f->weapon == MD_WEAPON_CINDER_BOW && kind == MD_ATK_HEAVY) {
+    if (md_combat_weapon_has(f, MD_WPN_BEH_HEAVY_CHARGE) && kind == MD_ATK_HEAVY) {
         f->attack.phase = MD_PHASE_CHARGE;
         f->attack.phase_timer = 0.0f; /* charge elapsed */
         return;
     }
 
     f->attack.phase = MD_PHASE_STARTUP;
-    f->attack.phase_timer = md_weapon_phase_duration(f->weapon, kind, MD_PHASE_STARTUP);
+    f->attack.phase_timer = md_combat_phase_duration(f, f->weapon, kind, MD_PHASE_STARTUP);
 
     if (kind == MD_ATK_FINISHER) {
         Vector3 dir = md_attack_facing_dir(f);
@@ -400,7 +420,8 @@ void md_combat_try_start_attack(MdFightState *fight, MdFighter *f, MdAttackKind 
 static void md_combat_enter_active(MdFightState *fight, MdFighter *f)
 {
     f->attack.phase = MD_PHASE_ACTIVE;
-    f->attack.phase_timer = md_weapon_phase_duration(f->weapon, f->attack.kind, MD_PHASE_ACTIVE);
+    f->attack.phase_timer =
+        md_combat_phase_duration(f, f->weapon, f->attack.kind, MD_PHASE_ACTIVE);
     f->attack.hit_landed = false;
 
     if (f->attack.is_projectile) {
@@ -470,7 +491,7 @@ void md_combat_update_attack(MdFightState *fight, MdFighter *f, float dt)
     }
 
     /* Ember blades finisher: rush forward during startup. */
-    if (f->weapon == MD_WEAPON_EMBER_BLADES && f->attack.kind == MD_ATK_FINISHER &&
+    if (md_combat_weapon_has(f, MD_WPN_BEH_FINISHER_LUNGE) && f->attack.kind == MD_ATK_FINISHER &&
         f->attack.phase == MD_PHASE_STARTUP) {
         Vector3 dir = md_attack_facing_dir(f);
         f->velocity.x = dir.x * MD_BLADES_FINISHER_LUNGE;
@@ -488,8 +509,8 @@ void md_combat_update_attack(MdFightState *fight, MdFighter *f, float dt)
             break;
         case MD_PHASE_ACTIVE:
             f->attack.phase = MD_PHASE_RECOVERY;
-            f->attack.phase_timer =
-                md_weapon_phase_duration(f->weapon, f->attack.kind, MD_PHASE_RECOVERY);
+            f->attack.phase_timer = md_combat_phase_duration(f, f->weapon, f->attack.kind,
+                                                               MD_PHASE_RECOVERY);
             break;
         case MD_PHASE_RECOVERY:
         default:
@@ -503,12 +524,14 @@ void md_combat_update_attack(MdFightState *fight, MdFighter *f, float dt)
 
 static bool md_combat_is_guard_break(const MdFighter *attacker)
 {
-    return attacker->weapon == MD_WEAPON_MERCURY_SHIELD && attacker->attack.kind == MD_ATK_HEAVY;
+    return md_combat_weapon_has(attacker, MD_WPN_BEH_GUARD_BREAK_HEAVY) &&
+           attacker->attack.kind == MD_ATK_HEAVY;
 }
 
 static bool md_combat_is_pull_finisher(const MdFighter *attacker)
 {
-    return attacker->weapon == MD_WEAPON_RIFT_GLAIVE && attacker->attack.kind == MD_ATK_FINISHER;
+    return md_combat_weapon_has(attacker, MD_WPN_BEH_PULL_FINISHER) &&
+           attacker->attack.kind == MD_ATK_FINISHER;
 }
 
 static Vector3 md_combat_knockback_dir(const MdFighter *attacker, const MdFighter *defender)
@@ -516,7 +539,8 @@ static Vector3 md_combat_knockback_dir(const MdFighter *attacker, const MdFighte
     Vector3 dir = md_attack_facing_dir(attacker);
 
     /* Glaive heavy: push sideways + slight toward arena edge (outward from origin). */
-    if (attacker->weapon == MD_WEAPON_RIFT_GLAIVE && attacker->attack.kind == MD_ATK_HEAVY) {
+    if (md_combat_weapon_has(attacker, MD_WPN_BEH_HEAVY_SIDE_KB) &&
+        attacker->attack.kind == MD_ATK_HEAVY) {
         Vector3 outward = {defender->position.x, 0.0f, defender->position.z};
         float olen = sqrtf(outward.x * outward.x + outward.z * outward.z);
         if (olen > 0.15f) {
@@ -550,6 +574,10 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
                                        float shake, Vector3 dir, Vector3 contact, bool from_projectile)
 {
     attacker->attack.hit_landed = true;
+
+    damage = md_fight_scale_outgoing_damage(attacker, damage);
+    knockback = md_fight_scale_knockback(attacker, defender, knockback);
+    hit_stun = md_fight_scale_hit_stun(defender, hit_stun);
 
     bool blocked = defender->blocking;
     bool guard_break = !from_projectile && md_combat_is_guard_break(attacker);
@@ -591,7 +619,8 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
         if (!from_projectile && attacker->attack.phase == MD_PHASE_ACTIVE) {
             attacker->attack.phase = MD_PHASE_RECOVERY;
             attacker->attack.phase_timer =
-                md_weapon_phase_duration(attacker->weapon, attacker->attack.kind, MD_PHASE_RECOVERY) *
+                md_combat_phase_duration(attacker, attacker->weapon, attacker->attack.kind,
+                                         MD_PHASE_RECOVERY) *
                 0.85f;
         }
 
@@ -615,15 +644,18 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
 
         /* RF2/RF8 Descent dual-arm balance — damp kite/poke for whoever holds the arm. */
         if (fight->hard_swap_enabled && damage > 0.0f) {
-            if (attacker->weapon == MD_WEAPON_CINDER_BOW) {
+            MdWeaponObsArchetype arch = md_weapon_obs_archetype(attacker->weapon);
+            if (arch == MD_WPN_OBS_RANGED) {
                 damage *= 0.88f;
-            } else if (attacker->weapon == MD_WEAPON_RIFT_GLAIVE) {
+            } else if (arch == MD_WPN_OBS_POLEARM) {
                 damage *= 0.94f;
             }
         }
 
         defender->hit_stun = hit_stun;
         defender->blocking = false;
+
+        damage = md_fight_scale_incoming_damage(defender, damage);
 
         if (md_combat_is_pull_finisher(attacker) && !from_projectile) {
             Vector3 toward = {
@@ -770,11 +802,13 @@ void md_combat_resolve_hits(MdFightState *fight)
 
                 a->attack.phase = MD_PHASE_RECOVERY;
                 a->attack.phase_timer =
-                    md_weapon_phase_duration(a->weapon, a->attack.kind, MD_PHASE_RECOVERY) * 0.75f;
+                    md_combat_phase_duration(a, a->weapon, a->attack.kind, MD_PHASE_RECOVERY) *
+                    0.75f;
                 a->attack.hit_landed = true;
                 b->attack.phase = MD_PHASE_RECOVERY;
                 b->attack.phase_timer =
-                    md_weapon_phase_duration(b->weapon, b->attack.kind, MD_PHASE_RECOVERY) * 0.75f;
+                    md_combat_phase_duration(b, b->weapon, b->attack.kind, MD_PHASE_RECOVERY) *
+                    0.75f;
                 b->attack.hit_landed = true;
 
                 /* Small reciprocal push so clash reads as a bounce. */
@@ -827,7 +861,7 @@ void md_combat_resolve_hits(MdFightState *fight)
             radius += md_aim_melee_forgiveness_radius(attacker, defender);
         }
         bool hit = false;
-        if (attacker->weapon == MD_WEAPON_RIFT_GLAIVE && !attacker->attack.is_aoe) {
+        if (md_combat_weapon_has(attacker, MD_WPN_BEH_SHAFT_HITBOX) && !attacker->attack.is_aoe) {
             hit = md_glaive_shaft_hits(attacker, defender, radius);
         } else {
             hit = md_spheres_overlap(center, radius, body, defender->radius);

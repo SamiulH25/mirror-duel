@@ -2,9 +2,9 @@
 
 Stylish 1v1 Descent fighter — ember you vs cold-copy contacts that learn your habits. C11 + raylib, hand-rolled MLP — no game engine, no PyTorch.
 
-**Version:** `1.3.0` — *Redline Sector* (`MD_VERSION_STRING` in `src/core/version.h`).
+**Version:** `1.4.0` — *Redline Sector* (`MD_VERSION_STRING` in `src/core/version.h`).
 
-Headline mode is **Descent** (Bay 7 brief → 9-node shaft → Prime Draft). See [docs/RIFT_FRAMES.md](docs/RIFT_FRAMES.md) and [docs/RF_PHASES.md](docs/RF_PHASES.md). Legacy design bible: [PLAN.md](PLAN.md). Ideas scratchpad: [IDEAS.md](IDEAS.md).
+Headline mode is **Descent** (Bay 7 brief → 9-node shaft → Prime Draft). See [docs/RIFT_FRAMES.md](docs/RIFT_FRAMES.md) and [docs/RF_PHASES.md](docs/RF_PHASES.md). Systems inventory: [docs/SYSTEMS.md](docs/SYSTEMS.md). Known issues + low-tech visual gaps: [docs/ISSUES_AND_VISION_GAPS.md](docs/ISSUES_AND_VISION_GAPS.md). Legacy design bible: [PLAN.md](PLAN.md). Ideas scratchpad: [IDEAS.md](IDEAS.md).
 
 ## Requirements (Linux)
 

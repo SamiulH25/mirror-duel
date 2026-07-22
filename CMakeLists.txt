@@ -31,8 +31,13 @@ add_executable(mirror_duel
     src/facet/facet.c
     src/trial/trial.c
     src/riftrun/riftrun.c
+    src/parts/parts.c
+    src/loadout/loadout.c
+    src/loadout/loadout_riftrun.c
+    src/loadout/loadout_profile.c
     src/core/mastery.c
     src/fight/fight.c
+    src/fight/fight_loadout.c
     src/fight/combat.c
     src/fight/input.c
     src/fight/aim.c
@@ -41,9 +46,12 @@ add_executable(mirror_duel
     src/rival/obs.c
     src/rival/rival.c
     src/render/render.c
+    src/render/mech_assembly.c
+    src/render/mech_render.c
     src/render/arena.c
     src/render/vfx.c
     src/render/weapon_select.c
+    src/render/garage.c
     src/render/arena_select.c
     src/render/trials_ui.c
     src/render/riftrun_ui.c

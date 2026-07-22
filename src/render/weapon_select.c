@@ -25,7 +25,10 @@ typedef struct MdWeaponSelectCopy {
     const char *controls_hint;
 } MdWeaponSelectCopy;
 
-static const MdWeaponSelectCopy kWeaponCopy[MD_WEAPON_COUNT] = {
+/* Legacy Bay 7 armory shows the original four weapons until Garage ships. */
+#define MD_WEAPON_ARMORY_COUNT MD_WEAPON_LEGACY_COUNT
+
+static const MdWeaponSelectCopy kWeaponCopy[MD_WEAPON_ARMORY_COUNT] = {
     {
         "Ember Blades",
         "Aggressive infighter. Dash in, cut deep.",
@@ -88,7 +91,7 @@ static float s_shatter_flash = 0.0f;
 
 static const MdWeaponSelectCopy *md_weapon_select_copy(int index)
 {
-    if (index < 0 || index >= MD_WEAPON_COUNT) {
+    if (index < 0 || index >= MD_WEAPON_ARMORY_COUNT) {
         return &kWeaponCopy[0];
     }
     return &kWeaponCopy[index];
@@ -96,7 +99,7 @@ static const MdWeaponSelectCopy *md_weapon_select_copy(int index)
 
 static MdWeaponId md_weapon_select_clamp_id(int cursor)
 {
-    if (cursor < 0 || cursor >= MD_WEAPON_COUNT) {
+    if (cursor < 0 || cursor >= MD_WEAPON_ARMORY_COUNT) {
         return MD_WEAPON_EMBER_BLADES;
     }
     return (MdWeaponId)cursor;
@@ -239,7 +242,7 @@ void md_weapon_select_update(MdGame *game)
         active = &ws->rival_cursor;
     }
     int cursor = *active;
-    if (md_input_menu_navigate(&cursor, MD_WEAPON_COUNT, 2)) {
+    if (md_input_menu_navigate(&cursor, MD_WEAPON_ARMORY_COUNT, 2)) {
         md_audio_play(MD_SFX_UI_MOVE);
     }
     *active = cursor;
@@ -409,7 +412,7 @@ void md_weapon_select_draw(const MdGame *game)
     const int origin_x = (sw - grid_w) / 2;
     const int origin_y = 220;
 
-    for (int i = 0; i < MD_WEAPON_COUNT; i++) {
+    for (int i = 0; i < MD_WEAPON_ARMORY_COUNT; i++) {
         int col = i % cols;
         int row = i / cols;
         int x = origin_x + col * (card_w + gap_x);

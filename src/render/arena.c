@@ -25,6 +25,16 @@ static const Color kCyanCold = MD_COL_COLD;
 #define MD_ARENA_DRIFT_COUNT 28
 #define MD_ARENA_SUCK_COUNT 36
 
+/* Fight-deck elevation — one walk surface; decals sit on staggered steps above it. */
+#define MD_DECK_TOP 0.10f
+#define MD_DECK_SLAB_H 0.14f
+#define MD_DECK_Y_CENTER (MD_DECK_TOP - MD_DECK_SLAB_H * 0.5f)
+
+static float md_arena_deck_decal_y(int layer)
+{
+    return MD_DECK_TOP + 0.006f + (float)layer * 0.014f;
+}
+
 /* Flat bridge deck — DrawCylinderEx with half_width as radius puts end-caps
  * facing the camera on N/S spans and reads as a giant disc. Cubes stay flat. */
 static void md_arena_draw_bridge_box(float ax, float az, float bx, float bz, float y,
@@ -47,6 +57,336 @@ static void md_arena_draw_bridge_box(float ax, float az, float bx, float bz, flo
     rlPopMatrix();
 }
 
+/* Descent clearance tiers — unique geometry kits, not only floor tint. */
+typedef enum {
+    MD_DESCENT_KIT_NONE = 0,
+    MD_DESCENT_KIT_SURPLUS = 1, /* Act I: nodes 1-3 */
+    MD_DESCENT_KIT_STRIP = 2,   /* Act II: nodes 4-6 */
+    MD_DESCENT_KIT_CLEAN = 3,   /* Act III: nodes 7-8 */
+} MdDescentKit;
+
+static MdDescentKit md_arena_descent_kit(const MdFightState *fight, MdArenaId aid)
+{
+    if (fight == NULL || !fight->rift_run_active || fight->rr_descent_node <= 0) {
+        return MD_DESCENT_KIT_NONE;
+    }
+    if (aid == MD_ARENA_SPIRE_WALK || aid == MD_ARENA_SHARD_GARDEN) {
+        return MD_DESCENT_KIT_NONE;
+    }
+    int node = fight->rr_descent_node;
+    if (node >= 7) {
+        return MD_DESCENT_KIT_CLEAN;
+    }
+    if (node >= 4) {
+        return MD_DESCENT_KIT_STRIP;
+    }
+    return MD_DESCENT_KIT_SURPLUS;
+}
+
+/* Fake top-down light — brighter cap, darker skirt (V9). Skip accent caps on flat slabs. */
+static void md_arena_draw_lit_cube(Vector3 center, float w, float h, float d, Color base)
+{
+    DrawCube(center, w, h, d, base);
+    if (h < 0.22f) {
+        return;
+    }
+    Color top = (Color){(unsigned char)(base.r + 26 > 255 ? 255 : base.r + 26),
+                        (unsigned char)(base.g + 22 > 255 ? 255 : base.g + 22),
+                        (unsigned char)(base.b + 16 > 255 ? 255 : base.b + 16), base.a};
+    Color skirt = (Color){(unsigned char)(base.r > 26 ? base.r - 24 : 0),
+                          (unsigned char)(base.g > 26 ? base.g - 24 : 0),
+                          (unsigned char)(base.b > 22 ? base.b - 20 : 0), base.a};
+    DrawCube((Vector3){center.x, center.y + h * 0.42f, center.z}, w * 0.96f, h * 0.14f, d * 0.96f,
+             top);
+    DrawCube((Vector3){center.x, center.y - h * 0.44f, center.z}, w * 0.98f, h * 0.10f, d * 0.98f,
+             skirt);
+}
+
+/* Chain-link fence segment — wire grid on a vertical quad. */
+static void md_arena_draw_chainlink_wall(float cx, float cz, float span, float height, bool along_x,
+                                         Color wire, Color post)
+{
+    float half = span * 0.5f;
+    int posts = (int)(span / 1.8f);
+    if (posts < 3) {
+        posts = 3;
+    }
+    for (int i = 0; i <= posts; ++i) {
+        float u = -half + (float)i * (span / (float)posts);
+        float px = along_x ? cx + u : cx;
+        float pz = along_x ? cz : cz + u;
+        md_arena_draw_lit_cube((Vector3){px, height * 0.5f, pz}, 0.10f, height, 0.10f, post);
+    }
+    int wires_v = (int)(height / 0.45f);
+    if (wires_v < 4) {
+        wires_v = 4;
+    }
+    for (int v = 1; v < wires_v; ++v) {
+        float y = (float)v * (height / (float)wires_v);
+        if (along_x) {
+            DrawLine3D((Vector3){cx - half, y, cz}, (Vector3){cx + half, y, cz}, wire);
+        } else {
+            DrawLine3D((Vector3){cx, y, cz - half}, (Vector3){cx, y, cz + half}, wire);
+        }
+    }
+    int wires_h = (int)(span / 0.55f);
+    for (int h = 1; h < wires_h; ++h) {
+        float u = -half + (float)h * (span / (float)wires_h);
+        if (along_x) {
+            DrawLine3D((Vector3){cx + u, 0.05f, cz}, (Vector3){cx + u, height, cz}, wire);
+        } else {
+            DrawLine3D((Vector3){cx, 0.05f, cz + u}, (Vector3){cx, height, cz + u}, wire);
+        }
+    }
+}
+
+/* Act I — surplus bay: chain-link perimeter, olive bulkhead, shelving. */
+static void md_arena_draw_descent_surplus_backdrop(float radius, float t)
+{
+    float wall_r = radius + 2.8f;
+    float wall_h = 3.6f;
+    Color wire = Fade(MD_COL_STEEL, 0.65f);
+    Color post = MD_COL_OLIVE;
+    Color bulk = (Color){52, 56, 42, 255};
+
+    md_arena_draw_chainlink_wall(0.0f, -wall_r, wall_r * 1.6f, wall_h, true, wire, post);
+    md_arena_draw_chainlink_wall(-wall_r, 0.0f, wall_r * 1.6f, wall_h, false, wire, post);
+    md_arena_draw_chainlink_wall(wall_r, 0.0f, wall_r * 1.6f, wall_h, false, wire, post);
+
+    /* Rear bulkhead — surplus storage bay */
+    md_arena_draw_lit_cube((Vector3){0.0f, wall_h * 0.48f, -wall_r - 0.6f}, wall_r * 3.2f, wall_h,
+                           0.35f, bulk);
+    md_arena_draw_lit_cube((Vector3){-wall_r * 0.55f, 1.4f, -wall_r - 0.2f}, 2.4f, 2.8f, 0.55f,
+                           Fade(MD_COL_MUD, 0.90f));
+    md_arena_draw_lit_cube((Vector3){wall_r * 0.50f, 1.2f, -wall_r - 0.2f}, 2.0f, 2.4f, 0.50f,
+                           Fade(MD_COL_RUST, 0.85f));
+
+    /* Overhead fluoro stub — muddy wash */
+    float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.05f));
+    for (int i = -1; i <= 1; ++i) {
+        float z = (float)i * 2.6f;
+        DrawCube((Vector3){0.0f, wall_h + 0.4f, z - wall_r * 0.3f}, 8.0f, 0.10f, 0.45f,
+                 Fade(MD_COL_COLD_HI, 0.35f * breath));
+        DrawCube((Vector3){0.0f, wall_h + 0.25f, z - wall_r * 0.3f}, 7.2f, 0.06f, 0.30f,
+                 Fade(MD_COL_COLD_HI, 0.18f * breath));
+    }
+}
+
+/* Act II — strip range: corrugated panels, berm, lane markers. */
+static void md_arena_draw_descent_strip_backdrop(float radius, float t)
+{
+    (void)t;
+    float wall_r = radius + 2.6f;
+    float wall_h = 3.8f;
+    Color panel = (Color){78, 74, 66, 255};
+    Color rib = MD_COL_STEEL;
+
+    /* Corrugated side walls — vertical rib cubes */
+    for (int side = -1; side <= 1; side += 2) {
+        float x = (float)side * wall_r;
+        for (int i = 0; i < 14; ++i) {
+            float z = -wall_r * 0.9f + (float)i * (wall_r * 1.8f / 13.0f);
+            bool out = (i & 1) == 0;
+            float rib_x = x + (float)side * (out ? 0.14f : 0.04f);
+            md_arena_draw_lit_cube((Vector3){rib_x, wall_h * 0.5f, z}, 0.22f, wall_h, 0.38f,
+                                   out ? rib : panel);
+        }
+        md_arena_draw_lit_cube((Vector3){x, wall_h * 0.5f, 0.0f}, 0.30f, wall_h, wall_r * 2.0f,
+                               Fade(panel, 0.55f));
+    }
+
+    /* Rear berm — earth + sandbags */
+    md_arena_draw_lit_cube((Vector3){0.0f, 0.55f, -wall_r - 0.8f}, wall_r * 2.8f, 1.1f, 1.4f,
+                           MD_COL_MUD);
+    for (int i = -3; i <= 3; ++i) {
+        float sx = (float)i * 1.1f;
+        md_arena_draw_lit_cube((Vector3){sx, 0.35f, -wall_r - 0.35f}, 0.85f, 0.55f, 0.55f,
+                               Fade(MD_COL_OLIVE, 0.80f));
+    }
+
+    /* Target silhouettes on berm — humanoid cutouts */
+    static const float kTargetX[] = {-2.8f, 0.0f, 2.6f};
+    for (int i = 0; i < 3; ++i) {
+        float tx = kTargetX[i];
+        float tz = -wall_r - 0.5f + (float)i * 0.05f;
+        Color tgt = Fade(MD_COL_STONE_DEEP, 0.92f);
+        md_arena_draw_lit_cube((Vector3){tx, 1.55f, tz}, 0.55f, 1.1f, 0.08f, tgt);
+        md_arena_draw_lit_cube((Vector3){tx, 2.35f, tz}, 0.38f, 0.38f, 0.08f, tgt);
+        md_arena_draw_lit_cube((Vector3){tx - 0.28f, 1.0f, tz}, 0.22f, 0.65f, 0.06f, tgt);
+        md_arena_draw_lit_cube((Vector3){tx + 0.28f, 1.0f, tz}, 0.22f, 0.65f, 0.06f, tgt);
+        DrawCube((Vector3){tx, 1.55f, tz + 0.06f}, 0.18f, 0.18f, 0.02f, MD_COL_HOT_HI);
+    }
+}
+
+/* Act III — clean-room shaft: dark vertical shaft, fluoro tubes, sterile walls. */
+static void md_arena_draw_descent_clean_backdrop(float radius, float t)
+{
+    float wall_r = radius + 2.4f;
+    float shaft_h = 7.5f;
+    Color shaft = MD_COL_STONE_DEEP;
+    Color wall = (Color){48, 52, 50, 255};
+    float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.12f));
+
+    /* Dark shaft void behind the pad */
+    md_arena_draw_lit_cube((Vector3){0.0f, shaft_h * 0.5f, -wall_r - 1.2f}, wall_r * 3.4f, shaft_h,
+                           1.8f, shaft);
+    md_arena_draw_lit_cube((Vector3){-wall_r - 0.9f, shaft_h * 0.5f, 0.0f}, 1.2f, shaft_h,
+                           wall_r * 2.6f, shaft);
+    md_arena_draw_lit_cube((Vector3){wall_r + 0.9f, shaft_h * 0.5f, 0.0f}, 1.2f, shaft_h,
+                           wall_r * 2.6f, shaft);
+
+    /* Sterile inner wall panels */
+    md_arena_draw_lit_cube((Vector3){0.0f, 2.8f, -wall_r - 0.15f}, wall_r * 2.6f, 5.6f, 0.25f, wall);
+    md_arena_draw_lit_cube((Vector3){-wall_r - 0.05f, 2.8f, 0.0f}, 0.25f, 5.6f, wall_r * 2.2f, wall);
+    md_arena_draw_lit_cube((Vector3){wall_r + 0.05f, 2.8f, 0.0f}, 0.25f, 5.6f, wall_r * 2.2f, wall);
+
+    /* Fluorescent tube quads on walls */
+    Color tube = Fade(MD_COL_COLD_HI, 0.50f + 0.30f * breath);
+    Color tube_dim = Fade(MD_COL_COLD, 0.25f + 0.15f * breath);
+    for (int i = -2; i <= 2; ++i) {
+        float z = (float)i * 2.2f;
+        DrawCube((Vector3){-wall_r + 0.18f, 4.2f, z}, 0.08f, 1.6f, 0.22f, tube);
+        DrawCube((Vector3){-wall_r + 0.22f, 4.2f, z}, 0.04f, 1.4f, 0.14f, tube_dim);
+        DrawCube((Vector3){wall_r - 0.18f, 4.2f, z}, 0.08f, 1.6f, 0.22f, tube);
+        DrawCube((Vector3){wall_r - 0.22f, 4.2f, z}, 0.04f, 1.4f, 0.14f, tube_dim);
+    }
+    for (int i = -1; i <= 1; ++i) {
+        float x = (float)i * 3.5f;
+        DrawCube((Vector3){x, 4.5f, -wall_r + 0.18f}, 1.8f, 0.08f, 0.22f, tube);
+        DrawCube((Vector3){x, 4.45f, -wall_r + 0.22f}, 1.6f, 0.04f, 0.14f, tube_dim);
+    }
+
+    /* Shaft ceiling slab — darker overhang */
+    md_arena_draw_lit_cube((Vector3){0.0f, shaft_h + 0.2f, 0.0f}, wall_r * 3.0f, 0.35f, wall_r * 2.8f,
+                           Fade(MD_COL_STONE, 0.95f));
+}
+
+static void md_arena_draw_descent_backdrop(MdDescentKit kit, float radius, float t)
+{
+    switch (kit) {
+    case MD_DESCENT_KIT_SURPLUS:
+        md_arena_draw_descent_surplus_backdrop(radius, t);
+        break;
+    case MD_DESCENT_KIT_STRIP:
+        md_arena_draw_descent_strip_backdrop(radius, t);
+        break;
+    case MD_DESCENT_KIT_CLEAN:
+        md_arena_draw_descent_clean_backdrop(radius, t);
+        break;
+    default:
+        break;
+    }
+}
+
+/* Act I props — hazard tape posts, stacked crates, diesel stains. */
+static void md_arena_draw_descent_surplus_props(float radius, float pulse)
+{
+    Color tape = Fade(MD_COL_HOT_HI, 0.75f);
+    Color tape_blk = Fade(MD_COL_STONE_DEEP, 0.80f);
+    Color crate = (Color){72, 58, 40, 255};
+
+    /* Corner crate stacks */
+    static const float kCrates[][2] = {{-0.72f, 0.68f}, {0.75f, 0.62f}, {-0.68f, -0.55f}};
+    for (int i = 0; i < 3; ++i) {
+        float cx = kCrates[i][0] * radius;
+        float cz = kCrates[i][1] * radius;
+        for (int layer = 0; layer < 2; ++layer) {
+            float y = 0.35f + (float)layer * 0.55f;
+            float s = 0.85f - (float)layer * 0.12f;
+            md_arena_draw_lit_cube((Vector3){cx, y, cz}, s, s * 0.9f, s * 0.85f, crate);
+        }
+    }
+
+    /* Hazard tape bollards at rim */
+    for (int i = 0; i < 8; ++i) {
+        float ang = (float)i * (MD_PI * 2.0f / 8.0f) + 0.2f;
+        float x = cosf(ang) * radius * 0.92f;
+        float z = sinf(ang) * radius * 0.92f;
+        md_arena_draw_lit_cube((Vector3){x, 0.45f, z}, 0.14f, 0.90f, 0.14f, MD_COL_OLIVE);
+        DrawCube((Vector3){x, 0.82f, z}, 0.28f, 0.06f, 0.28f, (i & 1) ? tape : tape_blk);
+    }
+
+    /* Diesel stain decals */
+    DrawCircle3D((Vector3){-radius * 0.22f, md_arena_deck_decal_y(3), radius * 0.18f}, 1.4f,
+                 (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(MD_COL_MUD, 0.55f + 0.10f * pulse));
+    DrawCircle3D((Vector3){radius * 0.30f, md_arena_deck_decal_y(4), -radius * 0.12f}, 1.0f,
+                 (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(MD_COL_RUST, 0.45f + 0.08f * pulse));
+    DrawCircle3D((Vector3){0.1f * radius, md_arena_deck_decal_y(5), 0.35f * radius}, 0.7f,
+                 (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(MD_COL_MUD, 0.40f + 0.06f * pulse));
+}
+
+/* Act II props — shell casings on rim, lane paint, brass glint. */
+static void md_arena_draw_descent_strip_props(float radius, float pulse)
+{
+    (void)pulse;
+    Color brass = MD_COL_HOT_HI;
+
+    /* Spent shell casings scattered on rim kickboard */
+    for (int i = 0; i < 22; ++i) {
+        float seed = (float)i * 1.37f;
+        float ang = seed * 2.4f;
+        float rad = radius * (0.88f + 0.08f * fmodf(seed, 1.0f));
+        float x = cosf(ang) * rad;
+        float z = sinf(ang) * rad;
+        DrawCube((Vector3){x, md_arena_deck_decal_y(1), z}, 0.06f, 0.10f, 0.06f, Fade(brass, 0.70f));
+        DrawCube((Vector3){x + 0.03f, md_arena_deck_decal_y(2), z + 0.02f}, 0.04f, 0.06f, 0.04f,
+                 Fade(MD_COL_RUST, 0.55f));
+    }
+
+    /* Firing lane chevrons toward berm */
+    for (int c = -2; c <= 2; ++c) {
+        float z = -radius * (0.25f + (float)(c + 2) * 0.12f);
+        DrawCube((Vector3){0.0f, md_arena_deck_decal_y(1), z}, 0.8f, 0.022f, 0.12f, Fade(MD_COL_PAPER, 0.35f));
+        DrawCube((Vector3){-0.35f, md_arena_deck_decal_y(1), z - 0.18f}, 0.35f, 0.022f, 0.10f,
+                 Fade(MD_COL_PAPER, 0.28f));
+        DrawCube((Vector3){0.35f, md_arena_deck_decal_y(1), z - 0.18f}, 0.35f, 0.022f, 0.10f,
+                 Fade(MD_COL_PAPER, 0.28f));
+    }
+}
+
+/* Act III props — sterile strip lanes, polymer floor wash. */
+static void md_arena_draw_descent_clean_props(float radius, float t, float lab)
+{
+    float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.05f));
+    Color lane = Fade(MD_COL_PAPER, 0.14f + 0.18f * lab);
+    Color poly = Fade(MD_COL_STEEL, 0.05f + 0.08f * lab);
+    Color fluoro = Fade(MD_COL_COLD_HI, (0.06f + 0.10f * lab) * breath);
+
+    DrawCircle3D((Vector3){0.0f, 2.6f, 0.0f}, radius * 0.88f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 fluoro);
+    DrawCircle3D((Vector3){0.0f, md_arena_deck_decal_y(3), 0.0f}, radius * 0.96f,
+                 (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, poly);
+
+    for (int s = -3; s <= 3; ++s) {
+        float u = (float)s * (radius * 0.22f);
+        DrawCube((Vector3){-radius * 0.85f, md_arena_deck_decal_y(1), u}, radius * 1.7f, 0.022f, 0.06f,
+                 lane);
+        DrawCube((Vector3){u, md_arena_deck_decal_y(1), -radius * 0.85f}, 0.06f, 0.022f, radius * 1.7f,
+                 lane);
+    }
+
+    DrawCircle3D((Vector3){0.0f, md_arena_deck_decal_y(4), radius * 0.82f}, 1.1f,
+                 (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(MD_COL_COLD, 0.12f + 0.10f * lab));
+}
+
+static void md_arena_draw_descent_kit_props(MdDescentKit kit, float radius, float t, float pulse,
+                                            float lab)
+{
+    switch (kit) {
+    case MD_DESCENT_KIT_SURPLUS:
+        md_arena_draw_descent_surplus_props(radius, pulse);
+        break;
+    case MD_DESCENT_KIT_STRIP:
+        md_arena_draw_descent_strip_props(radius, pulse);
+        break;
+    case MD_DESCENT_KIT_CLEAN:
+        md_arena_draw_descent_clean_props(radius, t, lab);
+        break;
+    default:
+        break;
+    }
+}
+
 /* Hollow ring — NEVER use DrawCylinder for a "ring" (it fills solid caps). */
 static void md_arena_draw_hollow_ring(float y, float radius, float tube_r, int segs, Color color)
 {
@@ -64,15 +404,40 @@ static void md_arena_draw_hollow_ring(float y, float radius, float tube_r, int s
 
 static void md_arena_draw_disk(float radius)
 {
-    /* Slightly recessed body + raised lip for thickness read. */
-    DrawCylinder((Vector3){0.0f, -0.22f, 0.0f}, radius, radius, 0.28f, 64, kStone);
-    DrawCylinder((Vector3){0.0f, -0.42f, 0.0f}, radius * 0.98f, radius * 0.92f, 0.22f, 48, kStoneDeep);
+    /*
+     * CRITICAL: Do NOT use DrawCylinder for the fight deck.
+     * Raylib's cylinder top-cap winding is backface-culled from our overhead
+     * camera, so the whole arena vanished into the clear color (black void).
+     * Flat cubes always show their top face.
+     *
+     * One concrete slab at MD_DECK_TOP — no stacked coplanar lids (z-fight fix).
+     */
+    Color deck = (Color){92, 84, 68, 255};       /* lit concrete */
+    Color deck_inner = (Color){110, 100, 80, 255};
+    Color under = (Color){48, 42, 34, 255};
+    Color rail = (Color){140, 132, 112, 255};
+    float d = radius * 2.0f;
+    float wear_y = md_arena_deck_decal_y(0);
+    float grid_y = md_arena_deck_decal_y(1);
+    float rim_y = md_arena_deck_decal_y(2);
 
-    /* Thin bright rim sitting just above the deck. */
-    DrawCylinderWires((Vector3){0.0f, 0.02f, 0.0f}, radius, radius, 0.04f, 64, kRim);
-    DrawCircle3D((Vector3){0.0f, 0.03f, 0.0f}, radius, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, kRim);
-    DrawCircle3D((Vector3){0.0f, 0.035f, 0.0f}, radius * 0.992f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kRim, 0.45f));
+    DrawCube((Vector3){0.0f, MD_DECK_Y_CENTER - 0.14f, 0.0f}, d * 1.02f, 0.28f, d * 1.02f, under);
+    DrawCube((Vector3){0.0f, MD_DECK_Y_CENTER, 0.0f}, d, MD_DECK_SLAB_H, d, deck);
+    DrawCube((Vector3){0.0f, wear_y, 0.0f}, d * 0.90f, 0.018f, d * 0.90f, deck_inner);
+    DrawCubeWires((Vector3){0.0f, rim_y, 0.0f}, d, 0.012f, d, Fade(rail, 0.85f));
+
+    /* Outer kickboard ring — readable silhouette against void */
+    md_arena_draw_hollow_ring(MD_DECK_TOP + 0.02f, radius * 0.98f, 0.12f, 48, rail);
+    md_arena_draw_hollow_ring(MD_DECK_TOP + 0.14f, radius * 0.98f, 0.08f, 40, Fade(MD_COL_RUST, 0.70f));
+    DrawCircle3D((Vector3){0.0f, rim_y, 0.0f}, radius * 0.99f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(MD_COL_PAPER, 0.45f));
+
+    /* Grid ticks so the pad always reads as a surface */
+    for (int i = -3; i <= 3; ++i) {
+        float u = (float)i * (radius * 0.22f);
+        DrawCube((Vector3){0.0f, grid_y, u}, d * 0.88f, 0.016f, 0.06f, Fade(MD_COL_STEEL, 0.35f));
+        DrawCube((Vector3){u, grid_y, 0.0f}, 0.06f, 0.016f, d * 0.88f, Fade(MD_COL_STEEL, 0.35f));
+    }
 }
 
 static void md_arena_crack_seg(Vector3 a, Vector3 b, Color warm, Color cool, bool use_warm,
@@ -82,11 +447,12 @@ static void md_arena_crack_seg(Vector3 a, Vector3 b, Color warm, Color cool, boo
     Color cSoft = use_warm ? Fade(MD_COL_RUST, 0.45f) : Fade(MD_COL_STEEL, 0.45f);
     float glow = 0.55f + 0.20f * pulse; /* weld bead read, not neon breath */
 
-    a.y = 0.04f;
-    b.y = 0.04f;
+    a.y = md_arena_deck_decal_y(0);
+    b.y = md_arena_deck_decal_y(0);
     DrawLine3D(a, b, Fade(c, glow));
     DrawCylinderEx(a, b, 0.028f, 0.018f, 5, Fade(c, 0.75f * glow));
-    DrawLine3D((Vector3){a.x, 0.055f, a.z}, (Vector3){b.x, 0.055f, b.z}, Fade(cSoft, glow * 0.7f));
+    DrawLine3D((Vector3){a.x, md_arena_deck_decal_y(1), a.z}, (Vector3){b.x, md_arena_deck_decal_y(1), b.z},
+               Fade(cSoft, glow * 0.7f));
 }
 
 static void md_arena_draw_cracks(float radius, float pulse)
@@ -117,8 +483,10 @@ static void md_arena_draw_cracks(float radius, float pulse)
                        kEmber, kCyan, false, pulse);
 
     /* Center hatch scuff — flat plate, not glowing orbs. */
-    DrawCube((Vector3){0.0f, 0.03f, 0.0f}, 0.55f, 0.04f, 0.55f, Fade(MD_COL_STEEL, 0.55f + 0.15f * pulse));
-    DrawCubeWires((Vector3){0.0f, 0.03f, 0.0f}, 0.55f, 0.04f, 0.55f, Fade(MD_COL_RIM, 0.40f));
+    DrawCube((Vector3){0.0f, md_arena_deck_decal_y(0), 0.0f}, 0.55f, 0.022f, 0.55f,
+             Fade(MD_COL_STEEL, 0.55f + 0.15f * pulse));
+    DrawCubeWires((Vector3){0.0f, md_arena_deck_decal_y(0), 0.0f}, 0.55f, 0.022f, 0.55f,
+                  Fade(MD_COL_RIM, 0.40f));
 }
 
 static void md_arena_draw_shards(void)
@@ -203,13 +571,12 @@ static void md_arena_draw_crown_well(const MdArenaHole *h, float pulse, float t)
                  (Color){8, 6, 5, 255});
 
     /* Raised iron lip + hazard paint ticks. */
-    DrawCylinderWires((Vector3){c.x, 0.06f, c.z}, r * 1.02f, r * 1.02f, 0.10f, 40, MD_COL_STEEL);
-    DrawCircle3D((Vector3){c.x, 0.05f, c.z}, r * 1.01f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+    float lip_y = md_arena_deck_decal_y(2);
+    DrawCylinderWires((Vector3){c.x, lip_y, c.z}, r * 1.02f, r * 1.02f, 0.10f, 40, MD_COL_STEEL);
+    DrawCircle3D((Vector3){c.x, lip_y, c.z}, r * 1.01f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                  Fade(MD_COL_STEEL, 0.55f));
-    DrawCircle3D((Vector3){c.x, 0.04f, c.z}, r, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(MD_COL_RUST, 0.35f));
-    DrawCircle3D((Vector3){c.x, 0.035f, c.z}, r * 1.06f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(MD_COL_OLIVE, 0.18f));
+    DrawCircle3D((Vector3){c.x, md_arena_deck_decal_y(3), c.z}, r * 1.06f, (Vector3){1.0f, 0.0f, 0.0f},
+                 90.0f, Fade(MD_COL_OLIVE, 0.18f));
 
     /* Oil film lower in the shaft — flat discs, not glowing orbs. */
     DrawCircle3D((Vector3){c.x, -0.45f, c.z}, r * 0.78f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
@@ -311,13 +678,11 @@ static void md_arena_draw_spawn_pad(Vector3 p, float radius, Color accent, float
     if (radius < 0.2f) {
         return;
     }
-    DrawCylinder((Vector3){p.x, -0.06f, p.z}, radius, radius, 0.10f, 20, kStoneDeep);
-    DrawCylinder((Vector3){p.x, 0.01f, p.z}, radius * 0.92f, radius * 0.92f, 0.04f, 18,
-                 (Color){32, 30, 34, 255});
-    DrawCircle3D((Vector3){p.x, 0.05f, p.z}, radius * 0.95f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(accent, 0.28f + 0.18f * pulse));
-    DrawCircle3D((Vector3){p.x, 0.06f, p.z}, radius * 0.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(accent, 0.16f + 0.10f * pulse));
+    float d = radius * 2.0f;
+    float pad_y = md_arena_deck_decal_y(1);
+    DrawCube((Vector3){p.x, pad_y, p.z}, d * 0.92f, 0.020f, d * 0.92f, (Color){78, 70, 56, 255});
+    DrawCubeWires((Vector3){p.x, md_arena_deck_decal_y(2), p.z}, d * 0.92f, 0.012f, d * 0.92f,
+                  Fade(accent, 0.55f + 0.25f * pulse));
 }
 
 /* Twin Moats — paired wells with a soft diagonal read between them. */
@@ -331,26 +696,23 @@ static void md_arena_draw_moats_pair(const MdArenaDef *def, float pulse, float t
     const MdArenaHole *b = &def->holes[1];
 
     /* Diagonal seam between moats — spacing identity without changing collision. */
-    Vector3 p0 = {a->cx, 0.045f, a->cz};
-    Vector3 p1 = {b->cx, 0.045f, b->cz};
+    Vector3 p0 = {a->cx, md_arena_deck_decal_y(0), a->cz};
+    Vector3 p1 = {b->cx, md_arena_deck_decal_y(0), b->cz};
     DrawLine3D(p0, p1, Fade(kRim, 0.22f + 0.10f * pulse));
     DrawCylinderEx(p0, p1, 0.04f, 0.03f, 6, Fade(kStoneDeep, 0.85f));
 
     float mx = 0.5f * (a->cx + b->cx);
     float mz = 0.5f * (a->cz + b->cz);
     /* Survey marker plate between moats — painted steel, not nexus orb. */
-    DrawCube((Vector3){mx, 0.05f, mz}, 0.35f, 0.06f, 0.35f, Fade(MD_COL_STEEL, 0.70f));
-    DrawCubeWires((Vector3){mx, 0.05f, mz}, 0.35f, 0.06f, 0.35f, Fade(MD_COL_RUST, 0.55f));
+    DrawCube((Vector3){mx, md_arena_deck_decal_y(1), mz}, 0.35f, 0.06f, 0.35f, Fade(MD_COL_STEEL, 0.70f));
+    DrawCubeWires((Vector3){mx, md_arena_deck_decal_y(1), mz}, 0.35f, 0.06f, 0.35f,
+                  Fade(MD_COL_RUST, 0.55f));
 
     /* Paired outer accents: rust lip A, olive lip B. */
-    DrawCircle3D((Vector3){a->cx, 0.055f, a->cz}, a->radius * 1.12f, (Vector3){1.0f, 0.0f, 0.0f},
-                 90.0f, Fade(MD_COL_RUST, 0.22f + 0.08f * pulse));
-    DrawCircle3D((Vector3){a->cx, 0.05f, a->cz}, a->radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f},
-                 90.0f, Fade(MD_COL_HOT_HI, 0.08f + 0.04f * pulse));
-    DrawCircle3D((Vector3){b->cx, 0.055f, b->cz}, b->radius * 1.12f, (Vector3){1.0f, 0.0f, 0.0f},
-                 90.0f, Fade(MD_COL_OLIVE, 0.22f + 0.08f * pulse));
-    DrawCircle3D((Vector3){b->cx, 0.05f, b->cz}, b->radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f},
-                 90.0f, Fade(MD_COL_COLD, 0.08f + 0.04f * pulse));
+    DrawCircle3D((Vector3){a->cx, md_arena_deck_decal_y(2), a->cz}, a->radius * 1.12f,
+                 (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(MD_COL_RUST, 0.22f + 0.08f * pulse));
+    DrawCircle3D((Vector3){b->cx, md_arena_deck_decal_y(2), b->cz}, b->radius * 1.12f,
+                 (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(MD_COL_OLIVE, 0.22f + 0.08f * pulse));
 
     /* Short paired ticks along the diagonal — twin-wound read. */
     float dx = b->cx - a->cx;
@@ -365,8 +727,9 @@ static void md_arena_draw_moats_pair(const MdArenaDef *def, float pulse, float t
             float z = a->cz + dz * u;
             float tick = 0.55f + 0.08f * sinf(t * 1.8f + (float)i);
             Color c = (i & 1) ? MD_COL_RUST : MD_COL_STEEL;
-            DrawLine3D((Vector3){x - nx * tick, 0.05f, z - nz * tick},
-                       (Vector3){x + nx * tick, 0.05f, z + nz * tick}, Fade(c, 0.28f + 0.12f * pulse));
+            DrawLine3D((Vector3){x - nx * tick, md_arena_deck_decal_y(1), z - nz * tick},
+                       (Vector3){x + nx * tick, md_arena_deck_decal_y(1), z + nz * tick},
+                       Fade(c, 0.28f + 0.12f * pulse));
         }
     }
 }
@@ -520,6 +883,11 @@ void md_arena_draw(const MdFightState *fight)
     float t = (float)GetTime();
     float crack_pulse = 0.5f + 0.5f * sinf(t * 2.2f);
 
+    MdDescentKit descent_kit = md_arena_descent_kit(fight, aid);
+    if (descent_kit != MD_DESCENT_KIT_NONE) {
+        md_arena_draw_descent_backdrop(descent_kit, radius, t);
+    }
+
     md_arena_draw_shards();
 
     if (aid == MD_ARENA_SPIRE_WALK && def != NULL) {
@@ -554,24 +922,16 @@ void md_arena_draw(const MdFightState *fight)
         md_arena_draw_spawn_pad(def->spawn_player, def->spawn_pad_radius, kEmber, crack_pulse);
         md_arena_draw_spawn_pad(def->spawn_rival, def->spawn_pad_radius, kCyan, crack_pulse);
     } else if (aid == MD_ARENA_CAGE) {
-        /* Darker iron-stone deck — Obsidian, no bright Classic lip. */
-        static const Color kCageStone = {20, 18, 22, 255};
-        static const Color kCageDeep = {10, 9, 12, 255};
-        static const Color kIron = {46, 44, 50, 255};
-        static const Color kIronDark = {28, 26, 32, 255};
-        static const Color kIronHi = {78, 74, 82, 255};
-        static const Color kIronRust = {58, 42, 36, 255};
+        /* Iron cage — cube deck (no culled cylinder lid) + visible bars. */
+        static const Color kIron = {70, 68, 62, 255};
+        static const Color kIronDark = {48, 46, 42, 255};
+        static const Color kIronHi = {120, 116, 104, 255};
+        static const Color kIronRust = {90, 62, 42, 255};
 
-        DrawCylinder((Vector3){0.0f, -0.24f, 0.0f}, radius, radius, 0.30f, 64, kCageStone);
-        DrawCylinder((Vector3){0.0f, -0.48f, 0.0f}, radius * 0.97f, radius * 0.90f, 0.26f, 48,
-                     kCageDeep);
-        /* Scorched footing ring under the bars. */
-        DrawCylinder((Vector3){0.0f, -0.02f, 0.0f}, radius * 0.995f, radius * 0.94f, 0.08f, 48,
-                     kIronDark);
-        DrawCircle3D((Vector3){0.0f, 0.02f, 0.0f}, radius * 0.988f, (Vector3){1.0f, 0.0f, 0.0f},
-                     90.0f, Fade(kIronHi, 0.35f));
+        md_arena_draw_disk(radius);
+        DrawCube((Vector3){0.0f, md_arena_deck_decal_y(3), 0.0f}, radius * 1.9f, 0.018f, radius * 1.9f,
+                 Fade(kIronDark, 0.40f));
 
-        /* Muted rift cracks — still readable, less open-disk drama. */
         md_arena_draw_cracks(radius * 0.88f, crack_pulse * 0.75f);
 
         const int bar_count = 32;
@@ -590,10 +950,8 @@ void md_arena_draw(const MdFightState *fight)
             Color bar_c = post ? kIron : kIronDark;
             DrawCylinderEx((Vector3){x, 0.0f, z}, (Vector3){x, bar_h, z}, r0, r1, 6, bar_c);
             if (post) {
-                /* Base collar + crown cap on structural posts. */
-                DrawCylinder((Vector3){x, 0.05f, z}, r0 * 1.55f, r0 * 1.35f, 0.12f, 8, kIronHi);
-                DrawCylinder((Vector3){x, bar_h - 0.06f, z}, r1 * 1.4f, r1 * 1.15f, 0.10f, 8,
-                             kIronHi);
+                DrawCube((Vector3){x, 0.08f, z}, r0 * 3.0f, 0.14f, r0 * 3.0f, kIronHi);
+                DrawCube((Vector3){x, bar_h - 0.05f, z}, r1 * 2.8f, 0.12f, r1 * 2.8f, kIronHi);
             }
             /* Thin ember kiss on every other bar — heat of the slugfest. */
             if ((i & 1) == 0) {
@@ -634,8 +992,8 @@ void md_arena_draw(const MdFightState *fight)
                 float rib_h = 2.1f;
                 DrawCylinderEx((Vector3){mx, 0.0f, mz}, (Vector3){mx, rib_h, mz}, 0.28f, 0.22f, 8,
                                kIronDark);
-                DrawCylinder((Vector3){mx, 0.08f, mz}, 0.40f, 0.34f, 0.14f, 8, kIron);
-                DrawCylinder((Vector3){mx, rib_h - 0.05f, mz}, 0.30f, 0.26f, 0.12f, 8, kIronHi);
+                DrawCube((Vector3){mx, 0.10f, mz}, 0.80f, 0.16f, 0.80f, kIron);
+                DrawCube((Vector3){mx, rib_h - 0.05f, mz}, 0.60f, 0.14f, 0.60f, kIronHi);
                 DrawCylinderEx((Vector3){w->ax, 0.55f, w->az}, (Vector3){w->bx, 0.55f, w->bz}, 0.07f,
                                0.07f, 4, kIronRust);
             }
@@ -643,6 +1001,7 @@ void md_arena_draw(const MdFightState *fight)
     } else {
         md_arena_draw_disk(radius);
         md_arena_draw_cracks(radius, crack_pulse);
+        /* Bay Pad rim is already drawn inside md_arena_draw_disk. */
     }
 
     /* Bridge floors own their void motes; sealed pads skip rim suck. */
@@ -660,88 +1019,63 @@ void md_arena_draw(const MdFightState *fight)
     DrawCircle3D((Vector3){0.0f, -0.70f, 0.0f}, radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                  Fade(MD_COL_OLIVE, 0.10f + 0.04f * crack_pulse));
 
-    /* Rim edge scuff — dust halo. */
-    DrawCircle3D((Vector3){0.0f, 0.04f, 0.0f}, radius * 1.015f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(MD_COL_RUST, 0.10f + 0.06f * crack_pulse));
-    DrawCircle3D((Vector3){0.0f, 0.05f, 0.0f}, radius * 1.03f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(MD_COL_STEEL, 0.07f + 0.05f * crack_pulse));
-
-    /* RF7: Descent floor skins — surplus military early → clean-room strips deeper.
-     * Uses rr_descent_node (1..N) + fidelity; skips bridge voids (own geometry). */
-    if (fight != NULL && fight->rift_run_active && fight->rr_descent_node > 0 &&
-        aid != MD_ARENA_SPIRE_WALK && aid != MD_ARENA_SHARD_GARDEN) {
-        int node = fight->rr_descent_node;
-        float deep = fight->rr_copy_fidelity;
-        if (deep < 0.0f) {
-            deep = 0.0f;
-        }
-        if (deep > 1.0f) {
-            deep = 1.0f;
-        }
-        /* Node band also drives skin even when fidelity stub is low. */
-        float band = 0.0f;
-        if (node >= 7) {
-            band = 0.85f;
-        } else if (node >= 4) {
-            band = 0.45f;
-        } else {
-            band = 0.12f;
-        }
-        float lab = deep > band ? deep : band;
-        if (fight->rr_prime_equal) {
-            lab = 1.0f;
+    /* RF7: Descent environment kits — unique walls/props per Act (nodes 1-3 / 4-6 / 7-8). */
+    if (descent_kit != MD_DESCENT_KIT_NONE) {
+        float deep = 0.0f;
+        float lab = 0.0f;
+        if (fight != NULL) {
+            deep = fight->rr_copy_fidelity;
+            if (deep < 0.0f) {
+                deep = 0.0f;
+            }
+            if (deep > 1.0f) {
+                deep = 1.0f;
+            }
+            int node = fight->rr_descent_node;
+            float band = 0.0f;
+            if (node >= 7) {
+                band = 0.85f;
+            } else if (node >= 4) {
+                band = 0.45f;
+            } else {
+                band = 0.12f;
+            }
+            lab = deep > band ? deep : band;
+            if (fight->rr_prime_equal) {
+                lab = 1.0f;
+            }
         }
         float surplus = 1.0f - lab;
 
-        if (surplus > 0.08f) {
-            /* Surplus range: hazard tape chevrons + olive deck wash + Corps stencil ticks. */
-            Color olive = Fade((Color){78, 82, 52, 255}, 0.10f + 0.10f * surplus);
-            Color tape = Fade((Color){210, 165, 40, 255}, 0.22f + 0.18f * surplus);
-            Color tape_blk = Fade((Color){18, 16, 14, 255}, 0.28f + 0.20f * surplus);
-            DrawCircle3D((Vector3){0.0f, 0.045f, 0.0f}, radius * 0.94f, (Vector3){1.0f, 0.0f, 0.0f},
-                         90.0f, olive);
-            /* Parallel hazard strips across the deck. */
+        if (descent_kit == MD_DESCENT_KIT_SURPLUS && surplus > 0.08f) {
+            /* Hazard tape chevrons + olive deck wash — surplus bay floor skin. */
+            Color olive = Fade(MD_COL_OLIVE, 0.10f + 0.10f * surplus);
+            Color tape = Fade(MD_COL_HOT_HI, 0.22f + 0.18f * surplus);
+            Color tape_blk = Fade(MD_COL_STONE_DEEP, 0.28f + 0.20f * surplus);
+            DrawCircle3D((Vector3){0.0f, md_arena_deck_decal_y(4), 0.0f}, radius * 0.94f,
+                         (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, olive);
             for (int s = -2; s <= 2; ++s) {
                 float z = (float)s * (radius * 0.28f);
-                Vector3 a = {-radius * 0.78f, 0.055f, z};
-                Vector3 b = {radius * 0.78f, 0.055f, z};
+                Vector3 a = {-radius * 0.78f, md_arena_deck_decal_y(5), z};
+                Vector3 b = {radius * 0.78f, md_arena_deck_decal_y(5), z};
                 DrawCylinderEx(a, b, 0.06f, 0.05f, 4, tape);
-                DrawCylinderEx((Vector3){a.x, 0.058f, a.z + 0.14f},
-                               (Vector3){b.x, 0.058f, b.z + 0.14f}, 0.04f, 0.035f, 4, tape_blk);
+                DrawCylinderEx((Vector3){a.x, md_arena_deck_decal_y(6), a.z + 0.14f},
+                               (Vector3){b.x, md_arena_deck_decal_y(6), b.z + 0.14f}, 0.04f, 0.035f,
+                               4, tape_blk);
             }
-            /* Corner stencil ticks — range survey marks. */
             static const float kTick[4][2] = {
                 {0.62f, 0.62f}, {-0.62f, 0.62f}, {0.62f, -0.62f}, {-0.62f, -0.62f}};
             for (int i = 0; i < 4; ++i) {
                 float tx = kTick[i][0] * radius;
                 float tz = kTick[i][1] * radius;
-                DrawCube((Vector3){tx, 0.06f, tz}, 0.55f, 0.04f, 0.12f, Fade(tape, 0.55f));
-                DrawCube((Vector3){tx, 0.06f, tz}, 0.12f, 0.04f, 0.55f, Fade(tape, 0.55f));
+                DrawCube((Vector3){tx, md_arena_deck_decal_y(5), tz}, 0.55f, 0.022f, 0.12f,
+                         Fade(tape, 0.55f));
+                DrawCube((Vector3){tx, md_arena_deck_decal_y(5), tz}, 0.12f, 0.022f, 0.55f,
+                         Fade(tape, 0.55f));
             }
         }
 
-        if (lab > 0.20f) {
-            /* Clean-room: sick fluorescent tubes + sterile strip lanes (no cyan). */
-            float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.05f));
-            Color fluoro = Fade(MD_COL_COLD_HI, (0.06f + 0.10f * lab) * breath);
-            Color lane = Fade(MD_COL_PAPER, 0.14f + 0.18f * lab);
-            Color poly = Fade(MD_COL_STEEL, 0.05f + 0.08f * lab);
-            DrawCircle3D((Vector3){0.0f, 2.6f, 0.0f}, radius * 0.88f, (Vector3){1.0f, 0.0f, 0.0f},
-                         90.0f, fluoro);
-            DrawCircle3D((Vector3){0.0f, 0.05f, 0.0f}, radius * 0.96f, (Vector3){1.0f, 0.0f, 0.0f},
-                         90.0f, poly);
-            /* Orthogonal clean-room strip grid. */
-            for (int s = -3; s <= 3; ++s) {
-                float u = (float)s * (radius * 0.22f);
-                DrawCylinderEx((Vector3){-radius * 0.85f, 0.052f, u},
-                               (Vector3){radius * 0.85f, 0.052f, u}, 0.035f, 0.03f, 4, lane);
-                DrawCylinderEx((Vector3){u, 0.052f, -radius * 0.85f},
-                               (Vector3){u, 0.052f, radius * 0.85f}, 0.035f, 0.03f, 4, lane);
-            }
-            /* Lab door rail hint at far rim — sealed science underneath. */
-            DrawCircle3D((Vector3){0.0f, 0.07f, radius * 0.82f}, 1.1f, (Vector3){1.0f, 0.0f, 0.0f},
-                         90.0f, Fade(MD_COL_COLD, 0.12f + 0.10f * lab));
-        }
+        md_arena_draw_descent_kit_props(descent_kit, radius, t, crack_pulse, lab);
     }
 
     /* RF5: Prime Draft chamber — briefing-room equal lighting (fluorescent wash). */
@@ -751,15 +1085,14 @@ void md_arena_draw(const MdFightState *fight)
         Color strip = Fade((Color){180, 190, 200, 255}, 0.14f + 0.08f * breath);
         DrawCircle3D((Vector3){0.0f, 2.8f, 0.0f}, radius * 0.92f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                      fluoro);
-        DrawCircle3D((Vector3){0.0f, 0.06f, 0.0f}, radius * 0.96f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+        DrawCircle3D((Vector3){0.0f, md_arena_deck_decal_y(6), 0.0f}, radius * 0.96f,
+                     (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                      Fade((Color){200, 198, 185, 255}, 0.08f + 0.04f * breath));
         /* Equal pads under both frames — same weight, same light. */
-        DrawCircle3D((Vector3){-4.2f, 0.07f, 0.0f}, 1.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, strip);
-        DrawCircle3D((Vector3){4.2f, 0.07f, 0.0f}, 1.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, strip);
-        DrawCircle3D((Vector3){-4.2f, 0.08f, 0.0f}, 0.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                     Fade(WHITE, 0.10f + 0.06f * breath));
-        DrawCircle3D((Vector3){4.2f, 0.08f, 0.0f}, 0.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                     Fade(WHITE, 0.10f + 0.06f * breath));
+        DrawCircle3D((Vector3){-4.2f, md_arena_deck_decal_y(7), 0.0f}, 1.55f,
+                     (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, strip);
+        DrawCircle3D((Vector3){4.2f, md_arena_deck_decal_y(7), 0.0f}, 1.55f,
+                     (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, strip);
     }
 
     /* Staredown: brighter rim so the arena holds the eye before FIGHT. */
@@ -773,42 +1106,42 @@ void md_arena_draw(const MdFightState *fight)
             zoom_hint = 1.0f;
         }
         float presence = 0.85f + 0.35f * zoom_hint;
-        DrawCylinderWires((Vector3){0.0f, 0.05f, 0.0f}, radius * 1.01f, radius * 1.01f, 0.08f, 64,
+        DrawCylinderWires((Vector3){0.0f, md_arena_deck_decal_y(8), 0.0f}, radius * 1.01f,
+                          radius * 1.01f, 0.08f, 64,
                           Fade(WHITE, (0.40f + 0.45f * breath) * presence));
-        DrawCircle3D((Vector3){0.0f, 0.06f, 0.0f}, radius * 1.005f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+        DrawCircle3D((Vector3){0.0f, md_arena_deck_decal_y(9), 0.0f}, radius * 1.005f,
+                     (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                      Fade(kEmberHot, (0.48f + 0.40f * breath) * presence));
-        DrawCircle3D((Vector3){0.0f, 0.07f, 0.0f}, radius * 0.98f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                     Fade(MD_COL_OLIVE, (0.28f + 0.22f * breath) * presence));
-        DrawCircle3D((Vector3){0.0f, 0.08f, 0.0f}, radius * 0.72f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+        DrawCircle3D((Vector3){0.0f, md_arena_deck_decal_y(10), 0.0f}, radius * 0.72f,
+                     (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                      Fade(MD_COL_PAPER, (0.10f + 0.12f * breath) * presence));
     }
 }
 
 void md_arena_draw_overlay(void)
 {
-    /* Cheap fullscreen vignette — dusty bay edges, no neon wash. */
+    /* Light edge wash only — heavy vignette was eating the whole fight plate. */
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
     float t = (float)GetTime();
     float pulse = 0.5f + 0.5f * sinf(t * 1.6f);
-    Color void_edge = {10, 9, 8, (unsigned char)(95.0f + 20.0f * pulse)};
-    Color rust_edge = {42, 22, 12, (unsigned char)(30.0f + 10.0f * pulse)};
-    Color olive_edge = {18, 22, 14, (unsigned char)(24.0f + 8.0f * pulse)};
+    Color void_edge = {18, 16, 12, (unsigned char)(36.0f + 10.0f * pulse)};
+    Color rust_edge = {56, 32, 16, (unsigned char)(28.0f + 8.0f * pulse)};
+    Color olive_edge = {24, 28, 18, (unsigned char)(22.0f + 6.0f * pulse)};
 
-    int band = sh / 7;
-    if (band < 48) {
-        band = 48;
+    int band = sh / 14;
+    if (band < 28) {
+        band = 28;
     }
     DrawRectangle(0, 0, sw, band, void_edge);
     DrawRectangle(0, sh - band, sw, band, void_edge);
-    int side = sw / 9;
-    if (side < 40) {
-        side = 40;
+    int side = sw / 18;
+    if (side < 22) {
+        side = 22;
     }
     DrawRectangle(0, 0, side, sh, void_edge);
     DrawRectangle(sw - side, 0, side, sh, void_edge);
 
-    /* Thin rust / olive edge wash — Redline Sector atmosphere. */
-    DrawRectangle(0, 0, sw, 6, rust_edge);
-    DrawRectangle(0, sh - 6, sw, 6, olive_edge);
+    DrawRectangle(0, 0, sw, 5, rust_edge);
+    DrawRectangle(0, sh - 5, sw, 5, olive_edge);
 }

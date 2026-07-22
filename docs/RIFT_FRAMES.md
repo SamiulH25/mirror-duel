@@ -2,11 +2,11 @@
 
 > **Working / transition title: Mirror Duel: Redline Sector** (RF8 lock). Evolves Mirror Duel’s alpha into a **mech loadout roguelike** whose enemies are **clones of you** — revealed late, paid off at the finale.
 >
-> Status: **RF0–RF8 sealed** (Descent-first Redline build). Last updated: 2026-07-22.
+> Status: **RF0–RF8 sealed** + **1.4 modular mech overhaul** (code/tests complete; playtest verification ongoing). Last updated: 2026-07-22.
 >
 > Parent fantasy still applies: lore never explains the neural net; the rift *kept something*.
 >
-> Related: [IDEAS.md](../IDEAS.md) · [ROADMAP.md](../ROADMAP.md) · lore: [LORE_WORLD.md](LORE_WORLD.md) (active) · [LORE_KILN.md](LORE_KILN.md) (superseded) · phases: [RF_PHASES.md](RF_PHASES.md) · `src/riftrun/`
+> Related: [IDEAS.md](../IDEAS.md) · [ROADMAP.md](../ROADMAP.md) · lore: [LORE_WORLD.md](LORE_WORLD.md) (active) · [LORE_KILN.md](LORE_KILN.md) (superseded) · phases: [RF_PHASES.md](RF_PHASES.md) · systems: [SYSTEMS.md](SYSTEMS.md) · issues/gaps: [ISSUES_AND_VISION_GAPS.md](ISSUES_AND_VISION_GAPS.md) · `src/riftrun/`
 
 ---
 
@@ -34,7 +34,7 @@ Alternates on file: **Exclusion Zone Nine**, **Dead Reach**.
 
 | Surface | Treatment |
 |---------|-----------|
-| Frames | Boxy chassis cubes + pauldrons + cockpit block (`src/render/render.c`) |
+| Frames | Modular procedural assembly — 10 slots, 4 leg silhouettes, dual weapons (`mech_render.c`) |
 | Palette | Shared `src/render/palette.h` (`MD_COL_*`) |
 | Arenas | Weld seams, grit cubes, oil shafts — not energy wells |
 | HUD / Bay 7 | Corps stencil / paperwork olive-amber; rival bars are cold steel-green |
@@ -115,16 +115,31 @@ Alternates on file: **Exclusion Zone Nine**, **Dead Reach**.
 
 ---
 
-## 5. Mech systems (sketch)
+## 5. Mech systems (1.4 lock)
+
+### Persistent vs run-scoped (deliberate vision change)
+
+| Layer | What | Persists? |
+|-------|------|-----------|
+| **Garage blueprints** | Owned parts + saved pre-run build | Yes — `profile.md` |
+| **Field Strip salvage** | Temporary part swaps mid-Descent | No — lost on fail/abort |
+| **Blacksite mods** | Laws / kits / imprint | Run only |
+| **Clear filing** | One salvaged part → blueprint | Yes — once per clear |
+
+RF6 originally said “no permanent blueprints.” **1.4 supersedes that:** blueprints are the Garage inventory; salvage is still temporary until filed.
+
+### Build slots (10)
+
+Head · Core · Arms · Legs · Generator · Booster · FCS · Left Weapon · Right Weapon · Support Unit.
+
+Leg architectures: **biped**, **reverse-joint**, **quadruped**, **tank** — distinct movement tuning and silhouettes.
 
 ### Run-scoped upgrades (primary dopamine)
 Draft between nodes — not a permanent power shop:
 
 | Slot | Examples | Notes |
 |------|----------|-------|
-| **Frame** | Light / Mid / Heavy | Speed, armor, dash economy — Field Strip |
-| **Hardpoints** | L-arm / R-arm | Dual-arm weapons; asymmetric kits first-class |
-| **Systems** | Boost, heat sink, reform, radar | Corps issue bitflags on Field Strip |
+| **All modular slots** | Parts catalog in `parts.c` | Field Strip swaps; Garage confirms pre-run |
 | **Blacksite mods** | Laws / kits / imprint (Silence, Echo Flood, …) | Bay Draft; dangerous rule flips |
 
 **RF3 schedule:** after clears 1/3/5/7 → Field Strip; after 2/4/6/8 → Bay Blacksite; node 9 = Prime. Run loss clears active save.
@@ -190,7 +205,7 @@ Finale = **equal weight**.
 | Heat / weight systems? | Skip for now (post-RF8) |
 | How much Hub “gym” remains? | Deferred — Bay 7 Descent-first until post-RF8 |
 | Facets vs mech scars? | Imprint Scars (invite-only) + Facet code kept |
-| Permanent blueprints? | None / scars + ghosts only (RF6) |
+| Permanent blueprints? | **Yes** — Garage + one-per-clear salvage filing (1.4); RF6 “none” superseded |
 | First vertical slice order? | Done RF1→RF7; RF8 sealed balance/package |
 
 ---

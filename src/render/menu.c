@@ -234,42 +234,162 @@ static void md_menu_draw_brand_split(int cx, int y, int size, float alpha)
     DrawRectangle(rule_x, rule_y, rule_w / 3, 2, Fade(kEmber, alpha * 0.70f));
 }
 
+/* Corps paperwork panel — laminated card with mud stain and fold crease. */
+static void md_menu_draw_paper_panel(int x, int y, int w, int h, float alpha, bool stamped)
+{
+    if (alpha <= 0.02f) {
+        return;
+    }
+    Color paper = Fade(MD_COL_PAPER, 0.82f * alpha);
+    Color shadow = Fade(MD_COL_STONE_DEEP, 0.55f * alpha);
+    Color edge = Fade(MD_COL_MUD, 0.70f * alpha);
+    Color crease = Fade(MD_COL_STEEL, 0.35f * alpha);
+
+    DrawRectangle(x + 3, y + 3, w, h, shadow);
+    DrawRectangle(x, y, w, h, paper);
+    DrawRectangleLinesEx((Rectangle){(float)x, (float)y, (float)w, (float)h}, 1.0f, edge);
+    /* Fold crease — upper-left dog-ear */
+    DrawLineEx((Vector2){(float)x + 2.0f, (float)y + (float)h * 0.35f},
+               (Vector2){(float)x + (float)w * 0.42f, (float)y + 2.0f}, 1.0f, crease);
+    /* Mud smudge corner */
+    DrawRectangle(x + w - 18, y + h - 10, 14, 6, Fade(MD_COL_MUD, 0.25f * alpha));
+    if (stamped) {
+        int stamp_x = x + w - 52;
+        int stamp_y = y + 8;
+        DrawRectangleLinesEx((Rectangle){(float)stamp_x, (float)stamp_y, 44.0f, 18.0f}, 1.5f,
+                             Fade(MD_COL_RUST, 0.55f * alpha));
+        DrawText("APPROVED", stamp_x + 4, stamp_y + 2, 10, Fade(MD_COL_RUST, 0.50f * alpha));
+    }
+}
+
+/* Stencil label — tracked military type with overspray shadow. */
+static void md_menu_draw_stencil_label(const char *text, int x, int y, int size, Color ink, float alpha)
+{
+    if (text == NULL || alpha <= 0.02f) {
+        return;
+    }
+    Color shadow = Fade(MD_COL_STONE_DEEP, alpha * 0.65f);
+    Color fill = Fade(ink, alpha);
+    DrawText(text, x + 1, y + 1, size, shadow);
+    DrawText(text, x, y, size, fill);
+    /* Underscore tick — survey mark */
+    int tw = MeasureText(text, size);
+    DrawRectangle(x, y + size + 2, tw, 1, Fade(MD_COL_STEEL, alpha * 0.45f));
+    DrawRectangle(x, y + size + 2, tw / 4, 1, Fade(MD_COL_RUST, alpha * 0.55f));
+}
+
+/* Bay 7 hangar signage — stencil placards flanking the frame. */
+static void md_menu_draw_bay_signage(int sw, int sh, float hub_a, float t)
+{
+    if (hub_a < 0.05f) {
+        return;
+    }
+    float breath = 0.70f + 0.30f * (0.5f + 0.5f * sinf(t * 1.25f));
+
+    /* Left placard — clearance level */
+    int plate_w = 148;
+    int plate_h = 52;
+    int left_x = (int)((float)sw * 0.04f);
+    if (left_x < 16) {
+        left_x = 16;
+    }
+    int plate_y = (int)((float)sh * 0.14f);
+    md_menu_draw_paper_panel(left_x, plate_y, plate_w, plate_h, hub_a, true);
+    md_menu_draw_stencil_label("BAY 7", left_x + 10, plate_y + 8, 16, MD_COL_OLIVE, hub_a);
+    md_menu_draw_stencil_label("SURPLUS RANGE", left_x + 10, plate_y + 28, 12, MD_COL_STEEL,
+                               hub_a * 0.90f);
+
+    /* Right placard — hazard advisory */
+    int right_x = sw - left_x - plate_w;
+    md_menu_draw_paper_panel(right_x, plate_y, plate_w, plate_h, hub_a, false);
+    md_menu_draw_stencil_label("LIVE FIRE", right_x + 10, plate_y + 8, 14, MD_COL_RUST,
+                               hub_a * breath);
+    md_menu_draw_stencil_label("EYE PRO REQ", right_x + 10, plate_y + 28, 11, MD_COL_MUD,
+                               hub_a * 0.85f);
+
+    /* Overhead bay number — large stencil on upper wall */
+    const char *bay_num = "07";
+    int num_size = (sw > 1400) ? 72 : 56;
+    int num_w = MeasureText(bay_num, num_size);
+    int num_x = sw / 2 - num_w / 2;
+    int num_y = (int)((float)sh * 0.02f);
+    if (num_y < 8) {
+        num_y = 8;
+    }
+    DrawText(bay_num, num_x + 2, num_y + 2, num_size, Fade(MD_COL_STONE_DEEP, hub_a * 0.35f));
+    DrawText(bay_num, num_x, num_y, num_size, Fade(MD_COL_MUD, hub_a * 0.22f));
+}
+
+/* Depth cues — corner brackets and floor perspective lines into the hangar. */
+static void md_menu_draw_depth_cues(int sw, int sh, float hub_a)
+{
+    if (hub_a < 0.05f) {
+        return;
+    }
+    Color bracket = Fade(MD_COL_STEEL, hub_a * 0.50f);
+    Color line = Fade(MD_COL_MUD, hub_a * 0.30f);
+    int len = (sw > 1400) ? 48 : 36;
+    int thick = 2;
+
+    /* Corner L-brackets — frame the 3D hangar stage */
+    DrawRectangle(0, 0, len, thick, bracket);
+    DrawRectangle(0, 0, thick, len, bracket);
+    DrawRectangle(sw - len, 0, len, thick, bracket);
+    DrawRectangle(sw - thick, 0, thick, len, bracket);
+    DrawRectangle(0, sh - thick, len, thick, bracket);
+    DrawRectangle(0, sh - len, thick, len, bracket);
+    DrawRectangle(sw - len, sh - thick, len, thick, bracket);
+    DrawRectangle(sw - thick, sh - len, thick, len, bracket);
+
+    /* Perspective floor lines converging toward center-bottom */
+    int van_x = sw / 2;
+    int van_y = (int)((float)sh * 0.62f);
+    int margin = sw / 8;
+    DrawLineEx((Vector2){(float)margin, (float)sh}, (Vector2){(float)van_x, (float)van_y}, 1.0f,
+               line);
+    DrawLineEx((Vector2){(float)(sw - margin), (float)sh}, (Vector2){(float)van_x, (float)van_y},
+               1.0f, line);
+    DrawLineEx((Vector2){(float)(sw / 2 - margin), (float)sh},
+               (Vector2){(float)van_x, (float)van_y + 20.0f}, 1.0f, Fade(MD_COL_STEEL, hub_a * 0.18f));
+    DrawLineEx((Vector2){(float)(sw / 2 + margin), (float)sh},
+               (Vector2){(float)van_x, (float)van_y + 20.0f}, 1.0f, Fade(MD_COL_STEEL, hub_a * 0.18f));
+}
+
+/* Corps after-action header strip — paperwork band under brand. */
+static void md_menu_draw_header_strip(int sw, int y, int h, float hub_a)
+{
+    if (hub_a < 0.05f) {
+        return;
+    }
+    int strip_w = (sw > 1400) ? 520 : 420;
+    int strip_x = (sw - strip_w) / 2;
+    md_menu_draw_paper_panel(strip_x, y, strip_w, h, hub_a * 0.75f, false);
+    DrawRectangle(strip_x + 8, y + h - 4, strip_w - 16, 2, Fade(MD_COL_RUST, hub_a * 0.40f));
+}
+
 static void md_menu_draw_soft_veil(int sw, int sh, unsigned char alpha)
 {
-    /* Edge-only darkening so the rift and twins stay readable — never full-bleed opaque. */
+    /* Edge-only darkening — mid-frame must keep hangar + Frames visible. */
     if (alpha < 8) {
         return;
     }
-    Color edge = {4, 5, 8, alpha};
-    int band = sh / 5;
-    if (band < 64) {
-        band = 64;
+    Color edge = {10, 9, 8, alpha};
+    int band = sh / 7;
+    if (band < 48) {
+        band = 48;
     }
     DrawRectangle(0, 0, sw, band, edge);
     DrawRectangle(0, sh - band, sw, band, edge);
-    int side = sw / 9;
-    if (side < 40) {
-        side = 40;
+    int side = sw / 12;
+    if (side < 28) {
+        side = 28;
     }
     DrawRectangle(0, 0, side, sh, edge);
     DrawRectangle(sw - side, 0, side, sh, edge);
 
-    /* Soft corner vignette — denser than the band alone */
-    unsigned char v = (unsigned char)(alpha / 2 + 18);
-    if (v > 8) {
-        int corner = (sw < sh ? sw : sh) / 5;
-        if (corner < 80) {
-            corner = 80;
-        }
-        DrawRectangle(0, 0, corner, corner, (Color){3, 4, 7, v});
-        DrawRectangle(sw - corner, 0, corner, corner, (Color){3, 4, 7, v});
-        DrawRectangle(0, sh - corner, corner, corner, (Color){3, 4, 7, v});
-        DrawRectangle(sw - corner, sh - corner, corner, corner, (Color){3, 4, 7, v});
-    }
-
-    /* Bottom CTA reading strip — translucent, leaves mid-frame open for twins */
-    int strip_h = sh / 3;
-    DrawRectangle(0, sh - strip_h, sw, strip_h, (Color){6, 7, 10, (unsigned char)(alpha / 2 + 24)});
+    /* Thin bottom CTA strip — leave mid-frame open for twins */
+    int strip_h = sh / 4;
+    DrawRectangle(0, sh - strip_h, sw, strip_h, (Color){12, 11, 9, (unsigned char)(alpha / 3 + 16)});
 }
 
 /* Boot-only soft radial falloff — keeps the seal centered in darkness. */
@@ -414,6 +534,8 @@ static void md_menu_draw_dogtag_board(const MdGame *game, int sw, int sh, float 
 
     DrawRectangle((int)board_x - 8, (int)board_y - 8, board_w + 16, board_h + 16,
                   Fade((Color){18, 16, 14, 255}, 0.72f * hub_a));
+    md_menu_draw_paper_panel((int)board_x - 4, (int)board_y - 4, board_w + 8, board_h + 8,
+                             hub_a * 0.65f, false);
     DrawRectangleLinesEx(
         (Rectangle){board_x - 8.0f, board_y - 8.0f, (float)(board_w + 16), (float)(board_h + 16)},
         1.0f, Fade(kStoneDim, 0.55f * hub_a));
@@ -815,12 +937,13 @@ void md_menu_draw(const MdGame *game)
     }
     float hub_a = he * he * (3.0f - 2.0f * he); /* smoothstep */
 
-    /* Shatter scar: darker bay veil (obsidian, not purple). */
-    unsigned char veil = game->profile.shatter_scar ? (unsigned char)108 : (unsigned char)72;
+    /* Shatter scar: lighter bay veil — keep hangar readable. */
+    unsigned char veil = game->profile.shatter_scar ? (unsigned char)48 : (unsigned char)28;
     veil = (unsigned char)((float)veil * (0.55f + 0.45f * hub_a));
     md_menu_draw_soft_veil(sw, sh, veil);
+    md_menu_draw_depth_cues(sw, sh, hub_a);
     if (game->profile.shatter_scar) {
-        DrawRectangle(0, sh / 5, sw, (sh * 3) / 5, (Color){3, 4, 7, (unsigned char)(42.0f * hub_a)});
+        DrawRectangle(0, sh / 5, sw, (sh * 3) / 5, (Color){8, 7, 6, (unsigned char)(18.0f * hub_a)});
     }
 
     /* Brand — breathing hero signal */
@@ -831,6 +954,7 @@ void md_menu_draw(const MdGame *game)
         brand_y = 36;
     }
     md_menu_draw_brand_split(cx, brand_y, brand_size, hub_a * brand_breath);
+    md_menu_draw_bay_signage(sw, sh, hub_a, t);
 
     /* Scars owned: lattice glyph under the brand rule. */
     if (md_facet_any_owned(&game->facets)) {
@@ -844,6 +968,7 @@ void md_menu_draw(const MdGame *game)
     if (md_facet_any_owned(&game->facets)) {
         chron_y += 16;
     }
+    md_menu_draw_header_strip(sw, chron_y - 6, 58, hub_a);
     {
         const char *bay = "BAY 7  ·  DETACHMENT BRD-14  ·  AFTER-ACTION";
         int bw = MeasureText(bay, 16);
@@ -959,6 +1084,8 @@ void md_menu_draw(const MdGame *game)
             float glow = sel ? (0.75f + 0.25f * cta_pulse) : (0.55f + 0.20f * cta_pulse);
             c = Fade(kEmberHot, glow * hub_a);
             if (sel) {
+                /* Laminated sortie card behind DESCENT CTA */
+                md_menu_draw_paper_panel(x - 24, y - 8, lw + 48, size + 20, hub_a * 0.55f, true);
                 DrawText(label, x - 1, y + 1, size, Fade(kEmber, (0.35f + 0.25f * cta_pulse) * hub_a));
                 DrawRectangle(x - 18, y + size + 6, lw + 36, 2,
                               Fade(kEmber, (0.40f + 0.35f * cta_pulse) * hub_a));

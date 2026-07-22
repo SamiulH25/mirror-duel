@@ -28,8 +28,13 @@ SRC := \
 	src/facet/facet.c \
 	src/trial/trial.c \
 	src/riftrun/riftrun.c \
+	src/parts/parts.c \
+	src/loadout/loadout.c \
+	src/loadout/loadout_riftrun.c \
+	src/loadout/loadout_profile.c \
 	src/core/mastery.c \
 	src/fight/fight.c \
+	src/fight/fight_loadout.c \
 	src/fight/combat.c \
 	src/fight/input.c \
 	src/fight/aim.c \
@@ -38,9 +43,12 @@ SRC := \
 	src/rival/obs.c \
 	src/rival/rival.c \
 	src/render/render.c \
+	src/render/mech_assembly.c \
+	src/render/mech_render.c \
 	src/render/arena.c \
 	src/render/vfx.c \
 	src/render/weapon_select.c \
+	src/render/garage.c \
 	src/render/present.c \
 	src/render/controls.c \
 	src/render/menu.c \
@@ -85,18 +93,46 @@ run: mirror_duel
 	./mirror_duel
 
 # Headless MLP unit test (no raylib link needed).
-test: tests/nn_selftest tests/obs_selftest
+test: tests/nn_selftest tests/obs_selftest tests/loadout_selftest tests/fight_selftest tests/profile_selftest tests/mech_render_selftest
 	./tests/nn_selftest
 	./tests/obs_selftest
+	./tests/loadout_selftest
+	./tests/fight_selftest
+	./tests/profile_selftest
+	./tests/mech_render_selftest
 
 tests/nn_selftest: tests/nn_selftest.c src/nn/mlp.c src/nn/mlp.h
 	@mkdir -p tests saves
 	$(CC) -std=c11 -O2 -Wall -Wextra -I./src -o $@ tests/nn_selftest.c src/nn/mlp.c -lm
 
-tests/obs_selftest: tests/obs_selftest.c src/rival/obs.c src/rival/obs.h src/nn/mlp.h
+tests/obs_selftest: tests/obs_selftest.c src/rival/obs.c src/rival/obs.h src/nn/mlp.h src/weapons/weapons.c src/fight/fight_loadout.c src/loadout/loadout.c src/parts/parts.c
 	@mkdir -p tests
 	$(CC) -std=c11 -O2 -Wall -Wextra -I./src -I./third_party/raylib/src -include stddef.h \
-		-o $@ tests/obs_selftest.c src/rival/obs.c -lm
+		-o $@ tests/obs_selftest.c src/rival/obs.c src/weapons/weapons.c \
+		src/fight/fight_loadout.c src/loadout/loadout.c src/parts/parts.c -lm
+
+tests/loadout_selftest: tests/loadout_selftest.c src/parts/parts.c src/loadout/loadout.c src/weapons/weapons.c src/fight/fight_loadout.c
+	@mkdir -p tests saves/riftrun
+	$(CC) -std=c11 -O2 -Wall -Wextra -I./src -I./third_party/raylib/src -include stddef.h \
+		-o $@ tests/loadout_selftest.c src/parts/parts.c src/loadout/loadout.c \
+		src/weapons/weapons.c src/fight/fight_loadout.c -lm
+
+tests/fight_selftest: tests/fight_selftest.c src/parts/parts.c src/loadout/loadout.c src/fight/fight_loadout.c src/weapons/weapons.c
+	@mkdir -p tests
+	$(CC) -std=c11 -O2 -Wall -Wextra -I./src -I./third_party/raylib/src -include stddef.h \
+		-o $@ tests/fight_selftest.c src/parts/parts.c src/loadout/loadout.c \
+		src/fight/fight_loadout.c src/weapons/weapons.c -lm
+
+tests/profile_selftest: tests/profile_selftest.c src/parts/parts.c src/loadout/loadout.c src/loadout/loadout_profile.c
+	@mkdir -p tests saves
+	$(CC) -std=c11 -O2 -Wall -Wextra -I./src -I./third_party/raylib/src -include stddef.h \
+		-o $@ tests/profile_selftest.c src/parts/parts.c src/loadout/loadout.c \
+		src/loadout/loadout_profile.c -lm
+
+tests/mech_render_selftest: tests/mech_render_selftest.c src/render/mech_assembly.c src/parts/parts.c
+	@mkdir -p tests
+	$(CC) -std=c11 -O2 -Wall -Wextra -I./src -I./third_party/raylib/src -include stddef.h \
+		-o $@ tests/mech_render_selftest.c src/render/mech_assembly.c src/parts/parts.c -lm
 
 # Release: portable Linux AppImage + Windows EXE zip under dist/
 package dist:
@@ -112,5 +148,5 @@ windows:
 	./scripts/package_dist.sh
 
 clean:
-	rm -f $(OBJ) mirror_duel tests/nn_selftest tests/obs_selftest
+	rm -f $(OBJ) mirror_duel tests/nn_selftest tests/obs_selftest tests/loadout_selftest tests/fight_selftest tests/profile_selftest
 	@if [ -d "$(RAYLIB_SRC)" ]; then $(MAKE) -C $(RAYLIB_SRC) clean; fi

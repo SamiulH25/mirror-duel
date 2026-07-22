@@ -1,6 +1,7 @@
 #ifndef MIRROR_DUEL_TYPES_H
 #define MIRROR_DUEL_TYPES_H
 
+#include "loadout/loadout.h"
 #include "raylib.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -13,13 +14,15 @@
 #define MD_MAX_PROJECTILES 16
 #define MD_ROUNDS_TO_WIN_DEFAULT 3 /* best of 5; runtime uses fight.rounds_to_win */
 #define MD_ROUNDS_TO_WIN MD_ROUNDS_TO_WIN_DEFAULT /* compat for HUD until wired */
-#define MD_WEAPON_COUNT 4
+#define MD_WEAPON_COUNT 9
+#define MD_WEAPON_LEGACY_COUNT 4 /* obs one-hot + legacy armory picker */
 #define MD_FINISHER_METER_MAX 100.0f
 
 typedef enum MdScene {
     MD_SCENE_BOOT = 0,       /* short brand splash → MENU */
     MD_SCENE_MENU,           /* RF0 Bay 7 brief (Descent-first shell) */
     MD_SCENE_WEAPON_SELECT,
+    MD_SCENE_GARAGE,         /* Phase 4: full mech assembly (Descent) */
     MD_SCENE_ARENA_SELECT, /* P9 pit pick after armory */
     MD_SCENE_FIGHT,
     MD_SCENE_MATCH_OVER,
@@ -117,7 +120,13 @@ typedef enum MdWeaponId {
     MD_WEAPON_EMBER_BLADES = 0,
     MD_WEAPON_RIFT_GLAIVE = 1,
     MD_WEAPON_CINDER_BOW = 2,
-    MD_WEAPON_MERCURY_SHIELD = 3
+    MD_WEAPON_MERCURY_SHIELD = 3,
+    /* Phase 3 industrial catalog — stable IDs; legacy 0..3 unchanged. */
+    MD_WEAPON_PILE_DRIVER = 4,
+    MD_WEAPON_AUTOCANNON = 5,
+    MD_WEAPON_SCATTERGUN = 6,
+    MD_WEAPON_MICRO_MISSILE = 7,
+    MD_WEAPON_ARC_EMITTER = 8
 } MdWeaponId;
 
 typedef enum MdAttackKind {
@@ -206,8 +215,8 @@ typedef struct MdFighter {
     float radius;
     float hp;
     float hp_max;
-    float move_speed_mul;
-    float dash_speed_mul;
+    float move_speed_mul; /* legacy fallback when loadout not applied */
+    float dash_speed_mul; /* legacy fallback when loadout not applied */
     float dash_cooldown;
     float dash_timer;
     float hit_stun;
@@ -218,6 +227,15 @@ typedef struct MdFighter {
     bool on_arena;
     bool ember_team;
     MdAttackState attack;
+    /* Phase 2 modular mech — canonical combat stats (applied once per round). */
+    MdMechLoadout loadout;
+    MdDerivedStats derived;
+    MdLegType leg_type;
+    MdCoreFrameClass frame_class;
+    bool loadout_applied;
+    float en_current;
+    float en_max;
+    float en_recharge_delay; /* post-boost lockout before refill */
 } MdFighter;
 
 typedef struct MdVfxEvent {
@@ -332,6 +350,9 @@ typedef struct MdFightState {
     int rival_awakening;        /* 0..3 visual stage from learning rival */
     int player_legend;          /* 0..3 Ember Legend stage (MdLegendStage) */
     MdPresentState present;     /* M5 cinematic beats */
+    /* Phase 2 canonical mech loadouts — survive round reset. */
+    MdMechLoadout fighter_mech[MD_MAX_FIGHTERS];
+    bool fighter_mech_valid[MD_MAX_FIGHTERS];
     /* P8 a11y juice — copied from MdSettings via md_settings_apply_to_fight */
     bool rumble_enabled;        /* default false until settings applied */
     float shake_scale;          /* default 1; camera may also read settings */
@@ -345,6 +366,19 @@ typedef struct MdWeaponSelectState {
     bool asymmetric;  /* toggle on select screen */
     bool confirmed;
 } MdWeaponSelectState;
+
+typedef struct MdGarageState {
+    MdMechLoadout draft;
+    int slot_cursor;   /* MdPartSlot */
+    int part_cursor;   /* index into owned-compatible list */
+    int build_slot;    /* 0..MD_PROFILE_BUILD_SLOTS-1 saved preset */
+    int focus;         /* 0 = slots, 1 = parts */
+    int slot_scroll;   /* first visible slot row when scrolling */
+    int part_scroll;   /* first visible owned part row */
+    float preview_yaw; /* inspection turntable angle */
+    bool pending_descent;
+    bool confirmed;
+} MdGarageState;
 
 typedef struct MdArenaSelectState {
     int cursor;          /* MdArenaId 0..COUNT-1; last = Rift's Choice */
@@ -410,8 +444,19 @@ typedef enum MdHangarOfferId {
 
 typedef enum MdRiftDraftKind {
     MD_DRAFT_MUTATION = 0, /* Bay / Blacksite mods */
-    MD_DRAFT_HANGAR = 1    /* Field Strip — Frame / Arm / Systems */
+    MD_DRAFT_HANGAR = 1,   /* Field Strip — modular part offers */
+    MD_DRAFT_BLUEPRINT = 2 /* Post-clear: file one salvaged blueprint */
 } MdRiftDraftKind;
+
+/* Phase 4 — structured Field Strip offer from part registry. */
+typedef struct MdPartOffer {
+    MdPartSlot slot;
+    MdPartId part_id;
+    bool valid;
+    char invalid_reason[72];
+} MdPartOffer;
+
+#define MD_RIFTRUN_SALVAGE_MAX 24
 
 typedef enum MdMutationId {
     MD_MUT_NONE = 0,
@@ -464,7 +509,12 @@ typedef struct MdRiftRunState {
     MdFrameClass frame;
     int systems_mask; /* MdSystemFlag bits — run-scoped Corps issue */
     MdRiftDraftKind draft_kind;
-    MdHangarOfferId hangar_offers[MD_RIFTRUN_OFFER_COUNT];
+    MdHangarOfferId hangar_offers[MD_RIFTRUN_OFFER_COUNT]; /* legacy save compat */
+    MdPartOffer part_offers[MD_RIFTRUN_OFFER_COUNT];
+    MdPartId salvage_ids[MD_RIFTRUN_SALVAGE_MAX];
+    int salvage_count;
+    bool awaiting_blueprint_file;
+    int blueprint_pick_cursor;
     bool hangar_draft_done; /* legacy / resume; schedule uses node */
     bool pattern_whisper_fired;
     bool finale_whisper_fired; /* RF5 mid-Prime: "You taught it…" */
@@ -482,6 +532,8 @@ typedef struct MdRiftRunState {
     bool boons_unlocked; /* unlocks Systems on Field Strip (+ legacy boon pool) */
     bool steal_pending;
     float heal_bank; /* REFORM / B_HEAL remaining applications */
+    MdMechLoadout mech_loadout;
+    bool mech_canonical; /* true when canonical parts are authoritative on disk */
 } MdRiftRunState;
 
 /* P11 progress — I/O in trial/trial.c */
@@ -510,6 +562,9 @@ typedef struct MdMatchOverState {
     float crystallize_glyph; /* Remembers: seconds of Match Over mercury flash */
 } MdMatchOverState;
 
+#define MD_PROFILE_BLUEPRINT_MAX 64
+#define MD_PROFILE_BUILD_SLOTS 3
+
 /* Lightweight local chronicle — no name entry. */
 typedef struct MdProfile {
     uint32_t matches_played;
@@ -531,6 +586,11 @@ typedef struct MdProfile {
     bool shatter_scar;          /* Hub darker after Shatter with facets */
     uint32_t apex_nicks;        /* bit per weapon — Armory nick after APEX win */
     int last_weapon;           /* MdWeaponId */
+    /* Phase 4 — persistent blueprints and garage builds (stable MdPartId). */
+    int blueprint_count;
+    MdPartId blueprints[MD_PROFILE_BLUEPRINT_MAX];
+    MdMechLoadout garage_loadout;
+    MdMechLoadout build_slots[MD_PROFILE_BUILD_SLOTS];
 } MdProfile;
 
 /* P10 Facets — collection embedded on MdGame; I/O in facet/facet.c */
@@ -589,6 +649,7 @@ typedef struct MdGame {
     MdScene scene_before_pause;    /* should be FIGHT */
     MdFightState fight;
     MdWeaponSelectState weapon_select;
+    MdGarageState garage;
     MdArenaSelectState arena_select;
     MdTrialSelectState trial_select;
     MdRiftLobbyState rift_lobby;
