@@ -108,11 +108,11 @@ void md_controls_draw(const MdGame *game)
     DrawText(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
     DrawText(title, title_x, title_y, title_size, kTitle);
 
-    DrawText("Remap combat binds — sticks / WASD stay fixed",
-             (sw - MeasureText("Remap combat binds — sticks / WASD stay fixed", 18)) / 2, 128, 18,
-             kMuted);
+    DrawText("Remap combat binds — WASD / mouse aim / sticks stay fixed",
+             (sw - MeasureText("Remap combat binds — WASD / mouse aim / sticks stay fixed", 18)) / 2,
+             128, 18, kMuted);
 
-    const int row_w = 560;
+    const int row_w = 640;
     const int row_h = 56;
     const int gap = 12;
     const int origin_x = (sw - row_w) / 2;
@@ -147,9 +147,17 @@ void md_controls_draw(const MdGame *game)
             int lw = MeasureText(listen, 20);
             DrawText(listen, origin_x + row_w - lw - 24, y + 18, 20, Fade(kEmberHot, blink));
         } else {
-            char binds[96];
-            snprintf(binds, sizeof(binds), "%s  /  %s", md_input_bind_key_label((MdActionBind)i),
-                     md_input_bind_pad_label((MdActionBind)i));
+            char binds[128];
+            const char *mouse = md_input_bind_mouse_label((MdActionBind)i);
+            if (mouse[0] != '\0') {
+                snprintf(binds, sizeof(binds), "%s · %s  /  %s",
+                         md_input_bind_key_label((MdActionBind)i), mouse,
+                         md_input_bind_pad_label((MdActionBind)i));
+            } else {
+                snprintf(binds, sizeof(binds), "%s  /  %s",
+                         md_input_bind_key_label((MdActionBind)i),
+                         md_input_bind_pad_label((MdActionBind)i));
+            }
             int bw = MeasureText(binds, 20);
             DrawText(binds, origin_x + row_w - bw - 24, y + 18, 20, hot ? kHint : Fade(kHint, 0.75f));
         }
@@ -163,9 +171,10 @@ void md_controls_draw(const MdGame *game)
                          (Color){70, 62, 54, 255});
 
     if (listening) {
-        DrawText("Press a key or gamepad button  ·  Esc / Back cancel", 60, ly + 26, 18, kEmberHot);
+        DrawText("Press a key, mouse button, or gamepad button  ·  Esc / Back cancel", 60, ly + 26,
+                 18, kEmberHot);
     } else {
-        DrawText("SELECT  Up/Down · W/S  |  CONFIRM  Enter · Space · J / A", 60, ly + 14, 18, kHint);
+        DrawText("SELECT  Up/Down · W/S  |  CONFIRM  Enter · Space / A", 60, ly + 14, 18, kHint);
         DrawText("R reset defaults  ·  Esc / Back return", 60, ly + 42, 18, Fade(kMuted, 0.95f));
     }
 }

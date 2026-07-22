@@ -8,7 +8,7 @@ typedef enum MdInputDevice {
     MD_INPUT_DEVICE_GAMEPAD = 1
 } MdInputDevice;
 
-/* Remappable combat actions (sticks/WASD stay fixed). */
+/* Remappable combat actions (WASD / sticks / mouse-aim stay fixed). */
 typedef enum MdActionBind {
     MD_BIND_DASH = 0,
     MD_BIND_LIGHT,
@@ -26,8 +26,9 @@ typedef struct MdPlayerInput {
 } MdPlayerInput;
 
 /* Poll player input. Pass the active fight camera so move/aim are screen-relative:
- * Right on stick/keyboard = right on screen, Up = up on screen. */
-MdPlayerInput md_input_poll_player(const Camera3D *camera);
+ * Right on stick/keyboard = right on screen, Up = up on screen.
+ * aim_origin is the player world position used for mouse→plane aim rays. */
+MdPlayerInput md_input_poll_player(const Camera3D *camera, Vector3 aim_origin);
 
 MdInputDevice md_input_last_device(void);
 bool md_input_gamepad_connected(void);
@@ -51,6 +52,7 @@ bool md_input_bindings_save(void);
 const char *md_input_bind_name(MdActionBind action);       /* "Dash" */
 const char *md_input_bind_key_label(MdActionBind action);  /* "Left Shift" */
 const char *md_input_bind_pad_label(MdActionBind action);  /* "RB" */
+const char *md_input_bind_mouse_label(MdActionBind action); /* "LMB" or "" if unbound */
 bool md_input_bindings_listening(void);
 void md_input_bindings_begin_rebind(MdActionBind action);
 void md_input_bindings_cancel_rebind(void);

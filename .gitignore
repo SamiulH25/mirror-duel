@@ -13,6 +13,9 @@ third_party/raylib/
 # Portable cross-toolchains (large; fetch locally)
 third_party/toolchains/
 
+# AppImage tooling (downloaded by package_dist.sh)
+third_party/appimage-tools/
+
 # Release packages
 dist/
 

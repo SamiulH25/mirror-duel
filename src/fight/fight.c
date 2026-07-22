@@ -29,7 +29,8 @@ static const float MD_DASH_DURATION = 0.2f;
 static const float MD_DASH_COOLDOWN = 0.7f;
 static const float MD_MOVE_EPS = 0.01f;
 static const float MD_FACING_TURN_RATE = 14.0f;
-static const float MD_LOCKED_ACCEL_SCALE = 0.0f;
+/* Slight shuffle during startup/active/recovery — not full twin-stick strafe. */
+static const float MD_ATTACK_CRAWL_MOVE_MUL = 0.28f;
 static const float MD_BOW_CHARGE_MOVE_MUL = 0.35f;
 
 /* Rival AI ranges */
@@ -62,12 +63,17 @@ static bool md_fighter_attacking(const MdFighter *f)
     return f->attack.phase != MD_PHASE_NONE && f->attack.phase != MD_PHASE_CHARGE;
 }
 
+static bool md_fighter_stun_locked(const MdFighter *f)
+{
+    return f->hit_stun > 0.0f || f->block_stun > 0.0f;
+}
+
+/* No new attacks / dash / block — hitstun or mid-swing commit. */
 static bool md_fighter_action_locked(const MdFighter *f)
 {
-    if (f->hit_stun > 0.0f || f->block_stun > 0.0f) {
+    if (md_fighter_stun_locked(f)) {
         return true;
     }
-    /* Charge allows slowed movement; other attack phases lock steer. */
     return md_fighter_attacking(f);
 }
 
@@ -283,6 +289,8 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
 
     locked = md_fighter_action_locked(f);
     charging = (f->attack.phase == MD_PHASE_CHARGE);
+    bool stunned = md_fighter_stun_locked(f);
+    bool swinging = md_fighter_attacking(f);
 
     float move_mul = f->move_speed_mul;
     if (move_mul < 0.05f) {
@@ -290,6 +298,8 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
     }
     if (charging) {
         move_mul *= MD_BOW_CHARGE_MOVE_MUL;
+    } else if (swinging) {
+        move_mul *= MD_ATTACK_CRAWL_MOVE_MUL;
     }
     float dash_mul = f->dash_speed_mul;
     if (dash_mul < 0.05f) {
@@ -331,8 +341,9 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
         }
     } else {
         float accel = MD_ACCEL;
-        if (locked) {
-            accel *= MD_LOCKED_ACCEL_SCALE;
+        /* Hit/block stun still plants feet; swings allow a slow crawl. */
+        if (stunned) {
+            accel = 0.0f;
             move_len = 0.0f;
         }
 
@@ -357,7 +368,7 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
             Vector2 vel_xz = {f->velocity.x, f->velocity.z};
             float speed = Vector2Length(vel_xz);
             float friction_step = MD_FRICTION * dt;
-            if (locked) {
+            if (stunned) {
                 friction_step *= 1.35f;
             }
             if (speed <= friction_step) {
@@ -407,6 +418,7 @@ static MdIntent md_rival_drill_intent(const MdFightState *fight)
     }
 
     if (md_fighter_action_locked(rival)) {
+        intent.move = (Vector2){0.0f, 0.0f};
         return intent;
     }
 
@@ -495,10 +507,10 @@ static MdIntent md_rival_combat_intent(const MdFightState *fight)
     }
 
     if (md_fighter_action_locked(rival) || rival->attack.phase == MD_PHASE_CHARGE) {
-        /* Keep aiming / continue charge hold — plant feet and face the prey. */
+        /* Plant through swing / stun / charge — crawl is for the player feel test. */
+        intent.move = (Vector2){0.0f, 0.0f};
         if (rival->attack.phase == MD_PHASE_CHARGE) {
             intent.heavy_held = true;
-            intent.move = (Vector2){0.0f, 0.0f};
         }
         return intent;
     }
@@ -809,7 +821,8 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
     {
         MdPresentPhase phase = fight->present.phase;
         if (phase == MD_PRESENT_KO_SLOWMO || phase == MD_PRESENT_RINGOUT) {
-            MdPlayerInput skip_in = md_input_poll_player(camera);
+            MdPlayerInput skip_in =
+                md_input_poll_player(camera, fight->fighters[MD_FIGHTER_PLAYER].position);
             if (skip_in.intent.light || skip_in.intent.heavy || skip_in.intent.finisher) {
                 md_present_request_skip(&fight->present);
             }
@@ -872,7 +885,8 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
         return;
     }
 
-    MdPlayerInput player_in = md_input_poll_player(camera);
+    MdPlayerInput player_in =
+        md_input_poll_player(camera, fight->fighters[MD_FIGHTER_PLAYER].position);
     MdIntent intents[MD_MAX_FIGHTERS];
     intents[MD_FIGHTER_PLAYER] = player_in.intent;
 
@@ -905,9 +919,10 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
     MdFighter *player = &fight->fighters[MD_FIGHTER_PLAYER];
     MdFighter *rival = &fight->fighters[MD_FIGHTER_RIVAL];
 
-    /* Keyboard-only aim assist before attacks. */
+    /* Twin-stick: mouse / right-stick aim owns facing. Soft assist only when
+     * keyboard has no explicit aim (legacy fallback). */
     md_aim_update_facing(player, fight, &player_in, sim_dt);
-    if (player_in.device == MD_INPUT_DEVICE_KEYBOARD) {
+    if (player_in.device == MD_INPUT_DEVICE_KEYBOARD && !player_in.has_aim) {
         if (player_in.intent.finisher) {
             md_aim_assist_on_attack(player, rival, MD_ATK_FINISHER);
         } else if (player_in.intent.light) {

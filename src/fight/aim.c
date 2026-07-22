@@ -80,19 +80,19 @@ void md_aim_update_facing(MdFighter *player, const MdFightState *fight, const Md
 
     const MdFighter *rival = &fight->fighters[MD_FIGHTER_RIVAL];
 
-    /* Right stick aim always wins on gamepad. */
+    /* Twin-stick aim (mouse or right stick) always owns facing. */
     if (input->has_aim && Vector2Length(input->aim) > 0.05f) {
         player->facing_yaw = atan2f(input->aim.y, input->aim.x);
         return;
     }
 
-    /* Move direction sets facing when moving (twin-stick off). */
+    /* Move direction sets facing when moving (no explicit aim). */
     if (Vector2Length(input->intent.move) > 0.12f) {
         player->facing_yaw = atan2f(input->intent.move.y, input->intent.move.x);
         return;
     }
 
-    /* Keyboard assist: gently track rival when idle and in range. */
+    /* Soft idle track toward rival when keyboard has no mouse aim yet. */
     if (input->device == MD_INPUT_DEVICE_KEYBOARD) {
         float dist = md_xz_dist(player, rival);
         if (dist < 10.0f && dist > MD_MOVE_EPS) {

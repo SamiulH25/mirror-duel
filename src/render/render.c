@@ -882,13 +882,23 @@ static void md_render_hud(const MdGame *game)
                      md_input_bind_pad_label(MD_BIND_BLOCK),
                      md_input_bind_pad_label(MD_BIND_FINISHER));
         } else {
-            snprintf(line1, sizeof(line1), "WASD · %s dash",
+            const char *ml = md_input_bind_mouse_label(MD_BIND_LIGHT);
+            const char *mh = md_input_bind_mouse_label(MD_BIND_HEAVY);
+            snprintf(line1, sizeof(line1), "WASD · mouse aim · %s dash",
                      md_input_bind_key_label(MD_BIND_DASH));
-            snprintf(line2, sizeof(line2), "%s · %s · %s · %s",
-                     md_input_bind_key_label(MD_BIND_LIGHT),
-                     md_input_bind_key_label(MD_BIND_HEAVY),
-                     md_input_bind_key_label(MD_BIND_BLOCK),
-                     md_input_bind_key_label(MD_BIND_FINISHER));
+            if (ml[0] != '\0' && mh[0] != '\0') {
+                snprintf(line2, sizeof(line2), "%s/%s · %s/%s · %s · %s",
+                         md_input_bind_key_label(MD_BIND_LIGHT), ml,
+                         md_input_bind_key_label(MD_BIND_HEAVY), mh,
+                         md_input_bind_key_label(MD_BIND_BLOCK),
+                         md_input_bind_key_label(MD_BIND_FINISHER));
+            } else {
+                snprintf(line2, sizeof(line2), "%s · %s · %s · %s",
+                         md_input_bind_key_label(MD_BIND_LIGHT),
+                         md_input_bind_key_label(MD_BIND_HEAVY),
+                         md_input_bind_key_label(MD_BIND_BLOCK),
+                         md_input_bind_key_label(MD_BIND_FINISHER));
+            }
         }
 
         int fs = 14;
@@ -910,7 +920,7 @@ static void md_render_hud(const MdGame *game)
         /* Tutorial tip strip — bottom-center, above foot controls. */
         if (fight->tutorial_active && fight->present.phase == MD_PRESENT_FIGHTING) {
             static const char *tips[] = {
-                "MOVE — steer with WASD / left stick",
+                "MOVE — WASD / left stick · aim with mouse / right stick",
                 "DASH — burst to close or escape",
                 "LIGHT — quick strike",
                 "HEAVY — charged power (hold for bow)",

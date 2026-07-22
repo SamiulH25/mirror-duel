@@ -134,9 +134,14 @@ mkdir -p "$OUT/assets"
 cp -f "$ROOT/assets/icon.png" "$OUT/assets/" 2>/dev/null || true
 cp -f "$ROOT/assets/icon.ico" "$OUT/assets/" 2>/dev/null || true
 
+VERSION="$(sed -n 's/.*MD_VERSION_STRING *"\([^"]*\)".*/\1/p' "$ROOT/src/core/version.h" | head -n1)"
+CODENAME="$(sed -n 's/.*MD_VERSION_CODENAME *"\([^"]*\)".*/\1/p' "$ROOT/src/core/version.h" | head -n1)"
+[[ -n "$VERSION" ]] || VERSION="0.0.0"
+[[ -n "$CODENAME" ]] || CODENAME="dev"
+
 cp -f "$ROOT/README.md" "$OUT/"
-cat > "$OUT/README.txt" <<'EOF'
-Mirror Duel 1.0.0 — Seal the Rift
+cat > "$OUT/README.txt" <<EOF
+Mirror Duel ${VERSION} — ${CODENAME}
 
 Windows x86_64 build.
 Double-click MirrorDuel.exe (or run from a terminal).

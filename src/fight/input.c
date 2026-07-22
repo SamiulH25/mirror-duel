@@ -14,18 +14,22 @@
 #define MD_GAMEPAD_INDEX 0
 #define MD_STICK_DEADZONE 0.22f
 #define MD_AIM_DEADZONE 0.28f
+#define MD_MOUSE_UNBOUND (-1)
 
 static MdInputDevice s_last_device = MD_INPUT_DEVICE_KEYBOARD;
 
 typedef struct MdBindingSet {
     int key[MD_BIND_COUNT];
     int pad[MD_BIND_COUNT];
+    int mouse[MD_BIND_COUNT]; /* raylib MouseButton, or MD_MOUSE_UNBOUND */
 } MdBindingSet;
 
 static MdBindingSet s_binds;
 static bool s_listening;
 static MdActionBind s_listen_action;
 static bool s_binds_ready;
+static Vector2 s_prev_mouse_pos;
+static bool s_prev_mouse_pos_valid;
 
 /* Edge buffer: IsKeyPressed is one frame only; fixed-step / hitstop can miss it. */
 #define MD_INPUT_BUFFER_FRAMES 10
@@ -50,6 +54,27 @@ static void md_input_bindings_set_defaults(MdBindingSet *b)
     b->pad[MD_BIND_HEAVY] = GAMEPAD_BUTTON_RIGHT_FACE_RIGHT;
     b->pad[MD_BIND_BLOCK] = GAMEPAD_BUTTON_RIGHT_FACE_LEFT;
     b->pad[MD_BIND_FINISHER] = GAMEPAD_BUTTON_RIGHT_FACE_UP;
+    /* Twin-stick mouse defaults — attacks on mouse, dash stays Shift. */
+    b->mouse[MD_BIND_DASH] = MD_MOUSE_UNBOUND;
+    b->mouse[MD_BIND_LIGHT] = MOUSE_BUTTON_LEFT;
+    b->mouse[MD_BIND_HEAVY] = MOUSE_BUTTON_RIGHT;
+    b->mouse[MD_BIND_BLOCK] = MOUSE_BUTTON_SIDE;
+    b->mouse[MD_BIND_FINISHER] = MOUSE_BUTTON_MIDDLE;
+}
+
+static bool md_mouse_bound(int button)
+{
+    return button >= 0;
+}
+
+static bool md_mouse_down(int button)
+{
+    return md_mouse_bound(button) && IsMouseButtonDown(button);
+}
+
+static bool md_mouse_pressed(int button)
+{
+    return md_mouse_bound(button) && IsMouseButtonPressed(button);
 }
 
 static float md_apply_deadzone(float v, float deadzone)
@@ -109,6 +134,47 @@ static Vector2 md_read_aim_gamepad_screen(void)
         aim = Vector2Normalize(aim);
     }
     return aim;
+}
+
+/* Mouse → arena plane aim (world XZ from fighter origin). */
+static bool md_read_aim_mouse_world(const Camera3D *camera, Vector3 origin, Vector2 *out_aim)
+{
+    if (camera == NULL || out_aim == NULL) {
+        return false;
+    }
+
+    Ray ray = GetMouseRay(GetMousePosition(), *camera);
+    if (fabsf(ray.direction.y) < 1e-5f) {
+        return false;
+    }
+
+    float t = (origin.y - ray.position.y) / ray.direction.y;
+    if (t < 0.05f) {
+        return false;
+    }
+
+    Vector3 hit = Vector3Add(ray.position, Vector3Scale(ray.direction, t));
+    Vector2 dir = {hit.x - origin.x, hit.z - origin.z};
+    float len = Vector2Length(dir);
+    if (len < 0.05f) {
+        return false;
+    }
+    *out_aim = Vector2Scale(dir, 1.0f / len);
+    return true;
+}
+
+static bool md_mouse_moved_recently(void)
+{
+    Vector2 pos = GetMousePosition();
+    bool moved = false;
+    if (s_prev_mouse_pos_valid) {
+        float dx = pos.x - s_prev_mouse_pos.x;
+        float dy = pos.y - s_prev_mouse_pos.y;
+        moved = (dx * dx + dy * dy) > 0.25f;
+    }
+    s_prev_mouse_pos = pos;
+    s_prev_mouse_pos_valid = true;
+    return moved;
 }
 
 static void md_normalize_move(Vector2 *move)
@@ -238,6 +304,22 @@ void md_input_gather_combat_edges(void)
         s_last_device = MD_INPUT_DEVICE_KEYBOARD;
     }
 
+    if (md_mouse_pressed(s_binds.mouse[MD_BIND_LIGHT])) {
+        s_combat_edges.light = true;
+        s_combat_edges.light_age = 0;
+        s_last_device = MD_INPUT_DEVICE_KEYBOARD;
+    }
+    if (md_mouse_pressed(s_binds.mouse[MD_BIND_HEAVY])) {
+        s_combat_edges.heavy = true;
+        s_combat_edges.heavy_age = 0;
+        s_last_device = MD_INPUT_DEVICE_KEYBOARD;
+    }
+    if (md_mouse_pressed(s_binds.mouse[MD_BIND_FINISHER])) {
+        s_combat_edges.finisher = true;
+        s_combat_edges.finisher_age = 0;
+        s_last_device = MD_INPUT_DEVICE_KEYBOARD;
+    }
+
     if (md_input_gamepad_connected()) {
         if (IsGamepadButtonPressed(MD_GAMEPAD_INDEX, s_binds.pad[MD_BIND_LIGHT])) {
             s_combat_edges.light = true;
@@ -257,7 +339,7 @@ void md_input_gather_combat_edges(void)
     }
 }
 
-MdPlayerInput md_input_poll_player(const Camera3D *camera)
+MdPlayerInput md_input_poll_player(const Camera3D *camera, Vector3 aim_origin)
 {
     if (!s_binds_ready) {
         md_input_bindings_set_defaults(&s_binds);
@@ -289,16 +371,29 @@ MdPlayerInput md_input_poll_player(const Camera3D *camera)
                          IsKeyDown(s_binds.key[MD_BIND_HEAVY]) ||
                          IsKeyDown(s_binds.key[MD_BIND_BLOCK]) ||
                          IsKeyDown(s_binds.key[MD_BIND_FINISHER]);
+    bool mouse_btn_active = md_mouse_down(s_binds.mouse[MD_BIND_DASH]) ||
+                            md_mouse_down(s_binds.mouse[MD_BIND_LIGHT]) ||
+                            md_mouse_down(s_binds.mouse[MD_BIND_HEAVY]) ||
+                            md_mouse_down(s_binds.mouse[MD_BIND_BLOCK]) ||
+                            md_mouse_down(s_binds.mouse[MD_BIND_FINISHER]);
+    bool mouse_moved = md_mouse_moved_recently();
+
+    Vector2 mouse_aim = {0.0f, 0.0f};
+    bool mouse_aim_ok = md_read_aim_mouse_world(camera, aim_origin, &mouse_aim);
 
     Vector2 screen_move = {0.0f, 0.0f};
 
-    /* Keyboard movement always wins over stick so a connected pad can't steal WASD. */
-    if (kb_move_active) {
-        screen_move = kb_screen;
+    /* Keyboard / mouse always wins over stick so a connected pad can't steal WASD. */
+    if (kb_move_active || kb_btn_active || mouse_btn_active || mouse_moved) {
+        if (kb_move_active) {
+            screen_move = kb_screen;
+        }
         s_last_device = MD_INPUT_DEVICE_KEYBOARD;
         out.device = MD_INPUT_DEVICE_KEYBOARD;
-    } else if (pad_move_active) {
-        screen_move = pad_screen;
+    } else if (pad_move_active || pad_aim_active) {
+        if (pad_move_active) {
+            screen_move = pad_screen;
+        }
         s_last_device = MD_INPUT_DEVICE_GAMEPAD;
         out.device = MD_INPUT_DEVICE_GAMEPAD;
     }
@@ -306,13 +401,17 @@ MdPlayerInput md_input_poll_player(const Camera3D *camera)
     md_normalize_move(&screen_move);
     out.intent.move = md_screen_to_world_xz(screen_move, camera);
 
-    if (pad_aim_active) {
+    /* Twin-stick aim: mouse for M&K, right stick for gamepad (parallel devices). */
+    if (out.device == MD_INPUT_DEVICE_KEYBOARD && mouse_aim_ok) {
+        out.aim = mouse_aim;
+        out.has_aim = true;
+    } else if (pad_aim_active) {
         Vector2 aim_world = md_screen_to_world_xz(pad_aim_screen, camera);
         float alen = Vector2Length(aim_world);
         if (alen > 0.05f) {
             out.aim = Vector2Scale(aim_world, 1.0f / alen);
             out.has_aim = true;
-            if (!kb_move_active && !kb_btn_active) {
+            if (out.device != MD_INPUT_DEVICE_KEYBOARD) {
                 s_last_device = MD_INPUT_DEVICE_GAMEPAD;
                 out.device = MD_INPUT_DEVICE_GAMEPAD;
             }
@@ -334,16 +433,17 @@ MdPlayerInput md_input_poll_player(const Camera3D *camera)
     }
 
     /* Held states (charge / block / dash) — not edge-triggered. */
-    if (IsKeyDown(s_binds.key[MD_BIND_HEAVY])) {
+    if (IsKeyDown(s_binds.key[MD_BIND_HEAVY]) || md_mouse_down(s_binds.mouse[MD_BIND_HEAVY])) {
         out.intent.heavy_held = true;
         s_last_device = MD_INPUT_DEVICE_KEYBOARD;
         out.device = MD_INPUT_DEVICE_KEYBOARD;
     }
-    if (IsKeyDown(s_binds.key[MD_BIND_BLOCK])) {
+    if (IsKeyDown(s_binds.key[MD_BIND_BLOCK]) || md_mouse_down(s_binds.mouse[MD_BIND_BLOCK])) {
         out.intent.block = true;
     }
     if (IsKeyDown(s_binds.key[MD_BIND_DASH]) ||
-        (s_binds.key[MD_BIND_DASH] == KEY_LEFT_SHIFT && IsKeyDown(KEY_RIGHT_SHIFT))) {
+        (s_binds.key[MD_BIND_DASH] == KEY_LEFT_SHIFT && IsKeyDown(KEY_RIGHT_SHIFT)) ||
+        md_mouse_down(s_binds.mouse[MD_BIND_DASH])) {
         out.intent.dash = true;
     }
 
@@ -460,7 +560,8 @@ bool md_input_menu_navigate(int *cursor, int count, int grid_cols)
 
 bool md_input_menu_confirm(void)
 {
-    /* Do not use KEY_J — that's the default light attack and would eat presses. */
+    /* Do not use KEY_J — that's the default light attack and would eat presses.
+     * Mouse LMB is also reserved for fight light — menus stay on Enter/Space/A. */
     if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
         s_last_device = MD_INPUT_DEVICE_KEYBOARD;
         return true;
@@ -494,6 +595,7 @@ void md_input_bindings_init(void)
     md_input_bindings_set_defaults(&s_binds);
     s_listening = false;
     s_binds_ready = true;
+    s_prev_mouse_pos_valid = false;
     if (!md_input_bindings_load()) {
         md_input_bindings_save();
     }
@@ -512,12 +614,35 @@ bool md_input_bindings_load(void)
         return false;
     }
     MdBindingSet tmp;
-    int n = fscanf(f, "%d %d %d %d %d %d %d %d %d %d",
-                   &tmp.key[0], &tmp.key[1], &tmp.key[2], &tmp.key[3], &tmp.key[4],
-                   &tmp.pad[0], &tmp.pad[1], &tmp.pad[2], &tmp.pad[3], &tmp.pad[4]);
+    md_input_bindings_set_defaults(&tmp);
+    int k[5], p[5], m[5];
+    int n = fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",
+                   &k[0], &k[1], &k[2], &k[3], &k[4],
+                   &p[0], &p[1], &p[2], &p[3], &p[4],
+                   &m[0], &m[1], &m[2], &m[3], &m[4]);
+    if (n == 15) {
+        for (int i = 0; i < MD_BIND_COUNT; ++i) {
+            tmp.key[i] = k[i];
+            tmp.pad[i] = p[i];
+            tmp.mouse[i] = m[i];
+        }
+        fclose(f);
+        s_binds = tmp;
+        return true;
+    }
+
+    /* Legacy v1: 10 ints (key + pad only) — keep mouse defaults. */
+    rewind(f);
+    n = fscanf(f, "%d %d %d %d %d %d %d %d %d %d",
+               &k[0], &k[1], &k[2], &k[3], &k[4],
+               &p[0], &p[1], &p[2], &p[3], &p[4]);
     fclose(f);
     if (n != 10) {
         return false;
+    }
+    for (int i = 0; i < MD_BIND_COUNT; ++i) {
+        tmp.key[i] = k[i];
+        tmp.pad[i] = p[i];
     }
     s_binds = tmp;
     return true;
@@ -530,9 +655,11 @@ bool md_input_bindings_save(void)
     if (f == NULL) {
         return false;
     }
-    fprintf(f, "%d %d %d %d %d %d %d %d %d %d\n",
+    fprintf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
             s_binds.key[0], s_binds.key[1], s_binds.key[2], s_binds.key[3], s_binds.key[4],
-            s_binds.pad[0], s_binds.pad[1], s_binds.pad[2], s_binds.pad[3], s_binds.pad[4]);
+            s_binds.pad[0], s_binds.pad[1], s_binds.pad[2], s_binds.pad[3], s_binds.pad[4],
+            s_binds.mouse[0], s_binds.mouse[1], s_binds.mouse[2], s_binds.mouse[3],
+            s_binds.mouse[4]);
     fclose(f);
     return true;
 }
@@ -658,6 +785,35 @@ const char *md_input_bind_pad_label(MdActionBind action)
     }
 }
 
+const char *md_input_bind_mouse_label(MdActionBind action)
+{
+    if (action < 0 || action >= MD_BIND_COUNT) {
+        return "";
+    }
+    if (!s_binds_ready) {
+        md_input_bindings_set_defaults(&s_binds);
+        s_binds_ready = true;
+    }
+    switch (s_binds.mouse[action]) {
+    case MOUSE_BUTTON_LEFT:
+        return "LMB";
+    case MOUSE_BUTTON_RIGHT:
+        return "RMB";
+    case MOUSE_BUTTON_MIDDLE:
+        return "MMB";
+    case MOUSE_BUTTON_SIDE:
+        return "Mouse4";
+    case MOUSE_BUTTON_EXTRA:
+        return "Mouse5";
+    case MOUSE_BUTTON_FORWARD:
+        return "MouseFwd";
+    case MOUSE_BUTTON_BACK:
+        return "MouseBack";
+    default:
+        return "";
+    }
+}
+
 bool md_input_bindings_listening(void)
 {
     return s_listening;
@@ -681,6 +837,20 @@ bool md_input_bindings_poll_rebind(void)
 {
     if (!s_listening) {
         return false;
+    }
+
+    /* Mouse buttons first so LMB isn't eaten waiting for a key. */
+    const int mice[] = {
+        MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE,
+        MOUSE_BUTTON_SIDE, MOUSE_BUTTON_EXTRA, MOUSE_BUTTON_FORWARD, MOUSE_BUTTON_BACK
+    };
+    for (unsigned i = 0; i < sizeof(mice) / sizeof(mice[0]); ++i) {
+        if (IsMouseButtonPressed(mice[i])) {
+            s_binds.mouse[s_listen_action] = mice[i];
+            s_listening = false;
+            s_last_device = MD_INPUT_DEVICE_KEYBOARD;
+            return true;
+        }
     }
 
     /* Skip Esc — reserved to cancel listening (game.c). */

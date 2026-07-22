@@ -55,7 +55,7 @@ OBJ := $(SRC:.c=.o)
 # Linux desktop (X11) link line matching raylib PLATFORM_DESKTOP defaults
 LDLIBS := -L$(RAYLIB_SRC) -lraylib -lGL -lm -lpthread -ldl -lrt -lX11
 
-.PHONY: all raylib setup clean run test
+.PHONY: all raylib setup clean run test package dist windows portable
 
 all: mirror_duel
 
@@ -95,6 +95,19 @@ tests/obs_selftest: tests/obs_selftest.c src/rival/obs.c src/rival/obs.h src/nn/
 	@mkdir -p tests
 	$(CC) -std=c11 -O2 -Wall -Wextra -I./src -I./third_party/raylib/src -include stddef.h \
 		-o $@ tests/obs_selftest.c src/rival/obs.c -lm
+
+# Release: portable Linux AppImage + Windows EXE zip under dist/
+package dist:
+	./scripts/package_dist.sh
+
+# Portable Linux ELF only (glibc 2.35 via Zig) — for Fedora / older hosts
+portable:
+	./scripts/build_linux_portable.sh
+
+# Cross-compile Windows EXE (requires llvm-mingw under third_party/toolchains/)
+windows:
+	./scripts/build_windows.sh
+	./scripts/package_dist.sh
 
 clean:
 	rm -f $(OBJ) mirror_duel tests/nn_selftest tests/obs_selftest

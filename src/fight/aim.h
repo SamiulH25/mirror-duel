@@ -4,7 +4,7 @@
 #include "core/types.h"
 #include "fight/input.h"
 
-/* Soft aim toward rival when idle (keyboard) or before attacks.
+/* Twin-stick: mouse / right-stick aim wins; else face move; else soft idle track.
  * Rival gets a full facing snap when committing an attack / bow charge. */
 void md_aim_update_facing(MdFighter *player, const MdFightState *fight, const MdPlayerInput *input,
                           float dt);

@@ -2,7 +2,7 @@
 
 Stylish 1v1 arena fighter (Obsidian Rift): ember you vs a mercury rival that learns your habits. C11 + raylib, hand-rolled MLP — no game engine, no PyTorch.
 
-**Version:** `1.0.0` — *Seal the Rift* (`MD_VERSION_STRING` in `src/core/version.h`).
+**Version:** `1.1.1` — *Twin Rift* (`MD_VERSION_STRING` in `src/core/version.h`).
 
 See [PLAN.md](PLAN.md) for the design bible (M0–M7) and [ROADMAP.md](ROADMAP.md) for post-M7 phases (P8–P13). Ideas scratchpad: [IDEAS.md](IDEAS.md).
 
@@ -40,27 +40,32 @@ CMake prefers `third_party/raylib` via `add_subdirectory`. If that tree is absen
 
 ## Release packages
 
-Outputs land under `dist/` (gitignored).
+Outputs land under `dist/` (gitignored). From now on, ship **AppImage** (Linux) and **EXE** (Windows).
 
-**Linux (native):**
+**Linux AppImage** (portable — built against **glibc 2.35**, runs on Fedora 37+, Ubuntu 22.04+, etc.):
 ```bash
-make
-./scripts/package_dist.sh
-# → dist/linux/mirror_duel + assets/ + Mirror Duel.zip
+make package
+# → dist/linux/Mirror_Duel-<ver>-x86_64.AppImage
 ```
 
-**Windows x86_64 (cross-compile):** needs a portable llvm-mingw under `third_party/toolchains/` (also gitignored), then:
+Requires Zig under `third_party/toolchains/zig/` for the portable Linux build (fetched once for packaging). Do **not** ship a host `make` binary from rolling distros (CachyOS/Arch) — those need newer glibc than Fedora.
+
+Saves for the AppImage go under `~/.local/share/mirror-duel/saves/` (the image itself is read-only).
+
+**Windows x86_64 EXE (cross-compile):** needs a portable llvm-mingw under `third_party/toolchains/` (also gitignored), then:
 ```bash
-./scripts/build_windows.sh
-./scripts/package_dist.sh
-# → dist/windows/MirrorDuel.exe (+ runtime DLLs + assets/icon + Mirror Duel.zip)
+make windows
+# → dist/windows/MirrorDuel.exe (+ runtime DLLs + assets)
+# → dist/windows/Mirror_Duel-<ver>-windows-x86_64.zip
 ```
 
-App icon lives in `assets/` (`icon.png` for the window, `icon.ico` embedded in the Windows exe). Run packages from their `dist/` folder so `assets/` stays beside the binary.
+Or step by step: `./scripts/build_windows.sh` then `./scripts/package_dist.sh`.
+
+App icon lives in `assets/` (`icon.png` for the window, `icon.ico` embedded in the Windows exe). Keep `assets/` (and any `.dll`s) next to `MirrorDuel.exe` on Windows.
 
 ## Controls
 
-Defaults below. From the **Rift Hub**, weapon select, or Match Over, press **C** / Start to open remapping — rebind Dash, Light, Heavy, Block, and Finisher (WASD / sticks stay fixed). **R** resets defaults; Esc / Back returns (prefers the Hub when the prior scene was boot/pause). Binds persist in `saves/controls.cfg`.
+Defaults below. From the **Rift Hub**, weapon select, or Match Over, press **C** / Start to open remapping — rebind Dash, Light, Heavy, Block, and Finisher (WASD / mouse aim / sticks stay fixed). Key, mouse button, and gamepad binds are remapped independently and all work in parallel. **R** resets defaults; Esc / Back returns (prefers the Hub when the prior scene was boot/pause). Binds persist in `saves/controls.cfg`.
 
 ### Rift Hub loop (M7)
 
@@ -116,13 +121,14 @@ Mid-fight **Esc** opens a soft pause (**Resume · Moves · Rift Hub · Quit**). 
 
 The Hub faintly ghosts your **last pit** behind the idle twins.
 
-### Keyboard (fight)
+### Mouse & keyboard (fight) — twin-stick
 - **WASD** / arrows — move
+- **Mouse** — aim / facing (look at where you want to strike)
 - **Shift** — dash
-- **J** — light attack
-- **K** — heavy attack (hold to charge with bow)
-- **L** — block (hold)
-- **Space** — finisher (meter full)
+- **LMB** / **J** — light attack
+- **RMB** / **K** — heavy attack (hold to charge with bow)
+- **Mouse4** / **L** — block (hold)
+- **MMB** / **Space** — finisher (meter full)
 - **R** — rematch / reset round (or reset binds on the controls screen)
 - **M** — mute audio
 - **I** — Practice only: toggle infinite HP
@@ -130,9 +136,9 @@ The Hub faintly ghosts your **last pit** behind the idle twins.
 - **any attack** during stare-down / reform — skip cinematic
 - **Esc** — soft pause (Resume · Moves · Rift Hub · Quit)
 
-Keyboard has light **aim assist**: soft tracking toward the rival when idle, snap-on-attack within a forgiving cone, slightly wider melee hitboxes up close, and gentle bolt homing for the bow.
+Facing follows the mouse while you strafe with WASD. Soft aim-assist only kicks in if mouse aim is unavailable.
 
-### Gamepad (Xbox layout)
+### Gamepad (Xbox layout) — twin-stick
 - **Left stick** — move
 - **Right stick** — aim / facing
 - **RB** — dash
