@@ -36,5 +36,4 @@ saves/*
 .idea/
 
 # Test binaries
-tests/nn_selftest
-tests/obs_selftest
+tests/*_selftest

@@ -1,113 +1,293 @@
-# Mirror Duel: Redline Sector
+<div align="center">
 
-Stylish 1v1 Descent fighter — ember you vs cold-copy contacts that learn your habits. C11 + raylib, hand-rolled MLP — no game engine, no PyTorch.
+# ⚡ Mirror Duel: Redline Sector
 
-**Version:** `1.4.0` — *Redline Sector* (`MD_VERSION_STRING` in `src/core/version.h`).
+### *Walk the shaft. Strip the frame. Fight what the Corps kept.*
 
-Headline mode is **Descent** (Bay 7 brief → 9-node shaft → Prime Draft). See [docs/RIFT_FRAMES.md](docs/RIFT_FRAMES.md) and [docs/RF_PHASES.md](docs/RF_PHASES.md). Systems inventory: [docs/SYSTEMS.md](docs/SYSTEMS.md). Known issues + low-tech visual gaps: [docs/ISSUES_AND_VISION_GAPS.md](docs/ISSUES_AND_VISION_GAPS.md). Legacy design bible: [PLAN.md](PLAN.md). Ideas scratchpad: [IDEAS.md](IDEAS.md).
+**v1.4.0** · Twin-stick mech combat · Roguelike Descent · Echo rivals that learn you
 
-## Requirements (Linux)
+<br>
 
-- GCC (C11)
-- Make
-- OpenGL / X11 development libraries (`libgl`, `libx11`, etc.)
-- Optional: CMake ≥ 3.16 (Makefile works without it)
+| | |
+|:---:|:---:|
+| 🔥 **Hot trace** — your habits, your loadout, your mistakes | 🧊 **Cold copy** — contacts that rhyme your tells until the finale |
 
-Vendored raylib lives in `third_party/raylib`.
+<br>
 
-## Build with Make (recommended if CMake is missing)
+> *"Clearance: SGT. Last sortie on file. Pattern density rising."*  
+> — Bay 7 after-action terminal
+
+</div>
+
+---
+
+## What is this?
+
+**Mirror Duel: Redline Sector** is a stylish **1v1 mech fighter** dressed as a military proving ground — rain on the hangar roof, diesel in the air, fluorescent wash on cold steel. Under the decommissioned dome, the **Imprint Corps** still runs behavioral trials. Every sortie you walk down **records** how you move, when you swap arms, and what you do when cornered.
+
+The headline mode is **Descent**: brief at **Bay 7**, descend a **9-node shaft**, draft parts between floors, and survive until **The Prime Draft** — the contact that kept *everything* you taught it.
+
+No engine. No PyTorch. Just C, raylib, and a hand-rolled neural net pretending to be classified science.
+
+---
+
+## Why it's weird (in a good way)
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 🤖 Build the frame
+**Garage assembly** with 10 part slots — head, core, four leg architectures, twin hardpoints, support systems. Nine weapon kits from blades to missile racks. **Hard-swap** mid-fight: strip an arm while the frame still moves. The recorder logs *when* you do it.
+
+</td>
+<td width="50%" valign="top">
+
+### 👤 Fight yourself
+**Sortie Contacts** start as strangers. By the shaft's end they're **Echo Copies** — incomplete drafts that learned your dash timing, your block habit, your panic swap. Finale: **The Prime Draft**. Same kit. Same tells. Worse fidelity.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🎲 Roguelike Descent
+Node map with combat, **Field Strip** drafts, **Blacksite** gambles, armory stops, and ghost salvage from cleared runs. Crash mid-run? Whisper resume. Give up? Your dogtag stays on the board.
+
+</td>
+<td valign="top">
+
+### 🎵 Scene playlists
+Original procedural score — muddy hangar hum in Bay 7, tense lobby on the Descent brief, fight beds that escalate as you push deeper. Boot seal → hub → draft → shaft combat → results terminal.
+
+</td>
+</tr>
+</table>
+
+---
+
+## The loop
+
+```
+  BAY 7 ──► DESCENT LOBBY ──► NODE 1 ──► … ──► NODE 9 ──► PRIME DRAFT
+    │              │              │
+    │              │              ├── Fight (twin-stick arena combat)
+    │              │              ├── Field Strip (pick a part)
+    │              │              ├── Blacksite (risk/reward mod)
+    │              │              └── Ghost salvage (past runs)
+    │              │
+    └── Garage ◄───┴── Arm between nodes · blueprint unlocks · EN economy
+```
+
+**Primary verb:** *Descent.*  
+**Secondary scars:** Imprint invites · Purge Echo Line · deferred Duel / Trials / Facet gauntlets (still in the build, tucked off the main nav).
+
+---
+
+## World flavor
+
+| Fiction | What you actually do |
+|---------|----------------------|
+| **Redline Sector** | Decommissioned colony dome + orbital lift shaft |
+| **Sortie Operator** | You — PVT → CPL → SGT → WO → LT |
+| **Frames** | Procedural mech silhouettes (biped / reverse / quad / tank legs) |
+| **Imprint Scar** | Crystallized habit-mask rival — optional side bout |
+| **Purge Echo Line** | Wipe the live learning rival; Legend and scars stay |
+| **Dogtags on the wall** | Ghost replays from your cleared runs |
+
+Palette lock: **surplus olive · rust · dirty amber · gray-green fluorescent** — gritty low-tech mech, not arcade cyan neon.
+
+---
+
+## Controls (quick ref)
+
+| Input | Action |
+|-------|--------|
+| **WASD** / left stick | Move |
+| **Mouse** / right stick | Aim & facing |
+| **Shift** / RB | Dash |
+| **LMB** / A | Light attack |
+| **RMB** / B (hold) | Heavy / bow charge |
+| **Mouse4** / X | Block |
+| **MMB** / Y | Finisher (meter full) |
+| **Esc** | Pause · menus |
+
+**C** / Start opens remapping anywhere in menus. Full bind list lives in-game under **Controls**.
+
+---
+
+## Screenshots & status
+
+> 🚧 Visuals are **procedural primitives** (cubes, cylinders, stencil HUD) — no mesh pipeline yet. Combat feel and Descent loop are the focus. Playtest build; art pass ongoing.
+
+| Platform | Status |
+|----------|--------|
+| Linux (native) | ✅ `make` |
+| Linux (AppImage) | ✅ `make package` |
+| Windows (cross) | ✅ `make windows` |
+
+---
+
+<br>
+
+<div align="center">
+
+# ─── Implementation ───
+
+*Everything below is for builders, contributors, and the dangerously curious.*
+
+</div>
+
+---
+
+## Tech stack
+
+| Layer | Choice |
+|-------|--------|
+| Language | **C11** |
+| Graphics / input / audio | **raylib 5.5** (vendored) |
+| Rival brain | Hand-rolled **MLP** — imitation learning between rounds |
+| Build | **Make** (primary) · CMake optional |
+| Tick rate | Fixed **60 Hz** (`MD_TICK_HZ`) |
+| Binary | `mirror_duel` |
+
+No Unity. No Godot. No PyTorch. Weights save to `saves/` as plain files.
+
+---
+
+## Requirements
+
+**Linux**
+- GCC (C11), Make
+- OpenGL + X11 dev libs (`libgl`, `libx11`, …)
+- Optional: CMake ≥ 3.16
+
+raylib is cloned into `third_party/raylib` on first build via `make setup`.
+
+---
+
+## Build & run
 
 ```bash
-# First time: clone vendored raylib, then build
-make setup
+make setup    # first time: vendor raylib 5.5
 make
-
 ./mirror_duel
 ```
 
-`make clean` removes game objects and cleans raylib.
-`make setup` clones raylib 5.5 into `third_party/raylib` if missing.
-
-## Build with CMake
-
+**CMake alternative:**
 ```bash
-cmake -S . -B build
-cmake --build build
+cmake -S . -B build && cmake --build build
 ./build/mirror_duel
 ```
 
-CMake prefers `third_party/raylib` via `add_subdirectory`. If that tree is absent, it falls back to `find_package(raylib)`.
-
-## Release packages
-
-Outputs land under `dist/` (gitignored). From now on, ship **AppImage** (Linux) and **EXE** (Windows).
-
-**Linux AppImage** (portable — built against **glibc 2.35**, runs on Fedora 37+, Ubuntu 22.04+, etc.):
+**Tests (headless):**
 ```bash
-make package
-# → dist/linux/Mirror_Duel-<ver>-x86_64.AppImage
+make test
+```
+Runs six suites: `nn`, `obs`, `loadout`, `fight`, `profile`, `mech_render`.
+
+---
+
+## Release packaging
+
+Outputs under `dist/` (gitignored).
+
+| Target | Command | Output |
+|--------|---------|--------|
+| Linux AppImage | `make package` | `dist/linux/Mirror_Duel-<ver>-x86_64.AppImage` |
+| Linux portable ELF | `make portable` | Zig-built glibc 2.35 binary |
+| Windows zip | `make windows` | `dist/windows/Mirror_Duel-<ver>-windows-x86_64.zip` |
+
+AppImage saves: `~/.local/share/mirror-duel/saves/`  
+Windows: keep `assets/` beside `MirrorDuel.exe`.
+
+---
+
+## Project layout
+
+```
+src/
+├── main.c              # Window + 60 Hz loop
+├── core/               # Game shell, scenes, profile, settings, version
+├── parts/              # Part catalog (10 slots, leg types, weapons)
+├── loadout/            # MdMechLoadout, derived stats, migration
+├── fight/              # Movement, combat, EN economy, input, aim
+├── weapons/            # Attack defs, hardpoint kits
+├── arena/              # Pit geometry + collision
+├── riftrun/            # Descent nodes, drafts, ghosts, run save
+├── rival/ + nn/        # Observation vector + MLP imitation rival
+├── render/             # 3D draw, HUD, Bay 7, Garage, VFX
+├── audio/              # Scene music playlists + procedural SFX
+├── facet/ + trial/     # Deferred side modes (facets, trials)
+assets/
+├── music/              # Scene .ogg tracks (+ .mid sources)
+└── icon.png            # Window / AppImage icon
+docs/                   # Systems, lore, phases, design north star
+saves/                  # Profile, weights, controls, riftrun runs (runtime)
 ```
 
-Requires Zig under `third_party/toolchains/zig/` for the portable Linux build (fetched once for packaging). Do **not** ship a host `make` binary from rolling distros (CachyOS/Arch) — those need newer glibc than Fedora.
+---
 
-Saves for the AppImage go under `~/.local/share/mirror-duel/saves/` (the image itself is read-only).
+## Architecture
 
-**Windows x86_64 EXE (cross-compile):** needs a portable llvm-mingw under `third_party/toolchains/` (also gitignored), then:
-```bash
-make windows
-# → dist/windows/MirrorDuel.exe (+ runtime DLLs + assets)
-# → dist/windows/Mirror_Duel-<ver>-windows-x86_64.zip
+```
+src/main.c
+  └─ MdGame (types.h)
+       ├─ scene router          core/game.c
+       ├─ parts / loadout       parts/, loadout/
+       ├─ fight sim             fight/, weapons/, arena/
+       ├─ rival / imprint       rival/, nn/
+       ├─ Descent (Rift Run)    riftrun/
+       ├─ meta                  profile, mastery, facet, trial
+       ├─ render / UI           render/
+       └─ audio                 audio/
 ```
 
-Or step by step: `./scripts/build_windows.sh` then `./scripts/package_dist.sh`.
+### Scenes (`MdScene`)
 
-App icon lives in `assets/` (`icon.png` for the window, `icon.ico` embedded in the Windows exe). Keep `assets/` (and any `.dll`s) next to `MirrorDuel.exe` on Windows.
+| Scene | Role |
+|-------|------|
+| `BOOT` | Brand splash |
+| `MENU` | Bay 7 hub (Descent-first) |
+| `GARAGE` | Modular frame assembly |
+| `RIFT_RUN` | Descent lobby / continue / ghosts |
+| `RIFT_DRAFT` | Field Strip / Blacksite picks |
+| `FIGHT` | Live bout |
+| `MATCH_OVER` | Results + next actions |
+| `WEAPON_SELECT` | Legacy armory (trials / gym paths) |
+| `SETTINGS` / `CONTROLS` / `PAUSE` / `CREDITS` | Shell |
 
-## Controls
+Bay 7 primary nav: **Descent → Imprint Scar → Purge Echo Line → Settings → Controls → Credits → Quit**
 
-Defaults below. From the **Rift Hub**, weapon select, or Match Over, press **C** / Start to open remapping — rebind Dash, Light, Heavy, Block, and Finisher (WASD / mouse aim / sticks stay fixed). Key, mouse button, and gamepad binds are remapped independently and all work in parallel. **R** resets defaults; Esc / Back returns (prefers the Hub when the prior scene was boot/pause). Binds persist in `saves/controls.cfg`.
+---
 
-### Rift Hub loop (M7)
+## Learning rival (implementation)
 
-Cold boot shows a short brand splash, then the **Rift Hub** (`MD_SCENE_MENU`):
+- **Observation:** 42-float vector (`MD_NN_INPUT`) — position, velocity, weapon state, opponent cues
+- **Policy:** Small MLP trained via imitation on player inputs between rounds
+- **Awakening tiers:** MERCURY → HOLLOW → ECHO → APEX (mercury plating / label, not an XP bar)
+- **Past Self:** Frozen weight snapshot — rematch exact prior version
+- **Facets:** Crystallized habit policies (`saves/facets/`, cap 5)
+- **Shatter / Purge:** Wipes live weights + snapshot; Ember Legend + facet scars persist
 
-| Entry | Action |
-|-------|--------|
-| **Duel** | Weapon select → pit select → fight |
-| **Past Self** | Jump into a frozen snapshot bout (greyed until you’ve finished at least one live match) |
-| **Face Facet** | Optional invite to fight a crystallized habit-mask (greyed until you own one). Label reads e.g. **Face The Rush**. Left/Right cycles among owned facets when that row is selected |
-| **Facet Fusion** | Gauntlet through owned facets in sequence (needs **2+** facets; greyed until then). Win to advance; lose or leave ends the run |
-| **Trials** | Rift Trials list — structured best-of-1 challenges (Rim Law, Cage Heat, …) with clear predicates; separate from live Duel learning |
-| **Practice** | Weapon select → pit select → bout with no learning / no chronicle write; Match Over reads **PRACTICE COMPLETE**. In-fight: **I** infinite HP; **O** / View cycles Teach/Break drills |
-| **Settings** | Volumes, shake/flash, display, rumble, best-of, HP, round timer |
-| **Controls** | Remap binds; Esc returns to Hub |
-| **Chronicle** | Quiet local stats (duels, win rate, favorite arm, Legend) |
-| **Credits** | Version string + thank-you; Esc / Confirm returns to Hub |
-| **Shatter Rival** | Two-step confirm — wipes mercury weights + Past Self; **Ember Legend stays**; **facet scars remain** |
-| **Quit** | Leave the game |
+Player-facing copy never says "neural net" — use **imprint**, **echo**, **draft**, **fidelity**.
 
-**Esc** on the Hub quits. After a duel, Match Over can send you home with **H** / Esc / Back (calls `md_menu_init`, refreshing Legend + Awakening).
+---
 
-Owned **Facets** appear as small mercury masks on the Hub’s left edge (Portrait Wall). Defeated facets look cracked/dimmer; Shatter may scar the wall but never erases it. Facing a facet is always optional — the invite row glows softly when you have one.
+## Mech loadout (1.4.0)
 
-Mid-fight **Esc** opens a soft pause (**Resume · Moves · Rift Hub · Quit**). Esc / Back from pause resumes. **Moves** toggles a weapon movelist overlay for your current arm. Pause → Rift Hub also re-inits the menu chronicle.
+| System | Detail |
+|--------|--------|
+| Slots | Head, core, legs, L/R arms, L/R weapons, booster, radiator, radar, reform |
+| Leg types | Biped · Reverse-joint · Quad · Tank (distinct movement + EN curves) |
+| Weapons | 9 kits — melee, pole, bow, cannon, missile, shield, etc. |
+| EN economy | Dash/boost spend + recharge delay; part-derived caps |
+| Progression | Blueprint unlocks (persistent) + run salvage (Field Strip) |
+| Renderer | `mech_assembly.c` + `mech_render.c` — procedural silhouettes per slot |
 
-### Weapon select
-- **Arrows / A–D / 1–4** (keyboard) or **D-pad / stick** (gamepad) — move cursor
-- **Enter / Space / J** or **A** — confirm (advances to **pit select**)
-- **Esc** — return to Rift Hub
-- **C** / Start — open controls remapping
-- **T** or **LB** — toggle **asymmetric** kits
-  - Mirror (default): one pick, both fighters get that weapon
-  - Asymmetric: confirm **your** arm first, then the **rival** kit; second confirm goes to pit select
-  - **Tab** / gamepad **B** — step back from rival pick to your arm
-- **Delete / Backspace** — Shatter Rival (wipe learned weights; Legend untouched)
+---
 
-### Pit select (after arms)
-- **↑↓** / stick — **Classic Obsidian** · **The Cage** · **Hollow Crown** · **Spire Walk** · **Twin Moats** · **Shard Garden** · **Rift’s Choice** (random among the six)
-- **Enter / A** — enter the pit and start the duel
-- **Back / B** — return to weapon select
-- **Esc** — return to Rift Hub
+## Arenas
 
 | Pit | Feel |
 |-----|------|
@@ -116,120 +296,34 @@ Mid-fight **Esc** opens a soft pause (**Resume · Moves · Rift Hub · Quit**). 
 | Hollow Crown | Center well + outer rim |
 | Spire Walk | Bridges over void |
 | Twin Moats | Wide ring with two offset wells |
-| Shard Garden | Fractured pads / bridge panes over void |
-| Rift’s Choice | Mirror picks any of the six |
+| Shard Garden | Fractured pads over void |
 
-The Hub faintly ghosts your **last pit** behind the idle twins.
+Descent pulls arena context per node; Hub duels use pit select.
 
-### Mouse & keyboard (fight) — twin-stick
-- **WASD** / arrows — move
-- **Mouse** — aim / facing (look at where you want to strike)
-- **Shift** — dash
-- **LMB** / **J** — light attack
-- **RMB** / **K** — heavy attack (hold to charge with bow)
-- **Mouse4** / **L** — block (hold)
-- **MMB** / **Space** — finisher (meter full)
-- **R** — rematch / reset round (or reset binds on the controls screen)
-- **M** — mute audio
-- **I** — Practice only: toggle infinite HP
-- **O** / pad **View** — Practice only: cycle Teach/Break drill (Off → Teach Block → Teach Dash → Break Rush)
-- **any attack** during stare-down / reform — skip cinematic
-- **Esc** — soft pause (Resume · Moves · Rift Hub · Quit)
+---
 
-Facing follows the mouse while you strafe with WASD. Soft aim-assist only kicks in if mouse aim is unavailable.
+## Docs
 
-### Gamepad (Xbox layout) — twin-stick
-- **Left stick** — move
-- **Right stick** — aim / facing
-- **RB** — dash
-- **A** — light
-- **B** — heavy (hold to charge bow)
-- **X** — block
-- **Y** — finisher
-- **Start** — open controls remapping (menus)
+| Doc | Purpose |
+|-----|---------|
+| [docs/SYSTEMS.md](docs/SYSTEMS.md) | Full systems inventory |
+| [docs/RIFT_FRAMES.md](docs/RIFT_FRAMES.md) | Product north star |
+| [docs/LORE_WORLD.md](docs/LORE_WORLD.md) | Redline Sector canon |
+| [docs/RF_PHASES.md](docs/RF_PHASES.md) | RF0–RF8 phase checklist |
+| [docs/ISSUES_AND_VISION_GAPS.md](docs/ISSUES_AND_VISION_GAPS.md) | Known visual / feel gaps |
 
-HUD switches hints based on the last device you used. When asymmetric, the fight HUD shows both weapon names (ember left, mercury right).
+---
 
-### Match Over
+## License
 
-Results card shows winner (or **PRACTICE COMPLETE**), Legend · Awakening titles, ember vs mercury weapon names, and round pips. Cursor defaults to **Rematch**.
+Source not yet under an SPDX license file — treat as **all rights reserved** unless otherwise noted. Open an issue before redistribution.
 
-- **↑↓** / stick — move cursor (Rematch · Swap arms · Past Self · Change arm · Rift Hub)
-- **R** / Enter / **A** — confirm selection (**R** always rematches)
-- **S** — swap arms rematch
-- **F** / pad **X** — Past Self (greyed / no-op until a snapshot exists; hidden meaning in Practice)
-- **W** / Tab / **Y** — change arm (weapon select)
-- **H** / Esc / Back — Rift Hub
+---
 
-Practice bouts keep Hub / Rematch; they do not advance the chronicle or meaningfully offer Past Self. Optional **Teach/Break** drills (**O** / View) bias the scripted mirror only inside Practice — live Duel and Trials are untouched.
+<div align="center">
 
-## Layout
+**Built with stubbornness, raylib, and too many cubes.**
 
-| Path | Role |
-|------|------|
-| `src/main.c` | Window, fixed 60 Hz loop |
-| `src/core/` | Game shell, shared types, silent profile |
-| `src/fight/` | Arena combat + input/aim |
-| `src/weapons/` | Four weapon kits |
-| `src/nn/` | Hand-rolled MLP |
-| `src/rival/` | Observation, imitation rival |
-| `src/render/` | Obsidian Rift visuals (hub, pause, select) |
-| `saves/` | Profile, rival weights, snapshot, controls, facets |
-| `third_party/raylib/` | Vendored via `make setup` |
+*Mirror Duel: Redline Sector* · `1.4.0`
 
-## Dual progression (M7)
-
-Two diegetic axes — never shown as XP bars:
-
-- **Ember Legend** (you): SPARK → KINDLED → BLAZE → INFERNO — earned by playing / winning; stored in `saves/profile.md`
-- **Mercury Awakening** (mirror): MERCURY → HOLLOW → ECHO → APEX — driven by learning
-
-The Hub chronicle is one flavor line, e.g. *“SPARK faces ECHO · 7 duels in the rift”*. Shatter resets Awakening + Past Self; Legend persists.
-
-## Learning rival (M4)
-
-The mercury twin records your play and imitates between rounds (real C neural net, no PyTorch).
-Awakening shows as plating / label (MERCURY → HOLLOW → ECHO → APEX), not a sync meter.
-**Shatter Rival** (Hub confirm, or Delete / Backspace on weapon select) wipes what it learned — including any frozen past-self snapshot. Your Ember Legend is untouched.
-
-## Rematch Past Self (M6)
-
-After a match ends, a snapshot of the rival’s weights is kept so you can fight that exact version again:
-
-- From **Match Over:** **F** / gamepad **X** (greyed until a snapshot exists; not offered in Practice)
-- From **Rift Hub:** **Past Self** (greyed until a snapshot exists)
-- **R** / Enter / **A** — normal rematch against the live learning rival (also refreshes the past-self snapshot)
-- **W** / Tab / **Y** — return to weapon select (clears frozen mode)
-
-In a frozen rematch the HUD shows a **PAST SELF / FROZEN MIRROR** badge. Shatter Rival clears the snapshot along with live weights. Frozen bouts do not advance your Legend.
-
-## Facets (P10) & Facet Fusion (P12)
-
-Strong habits can crystallize into a **Facet** — a frozen rival policy with a personality title (The Rush, The Camp, …), stored under `saves/facets/`. Cap is **5**; same-archetype recapture upgrades that slot.
-
-- **Hub:** Portrait Wall masks + **Face …** invite (ember glow; never auto-starts)
-- **Duel:** Frozen policy, labeled; no learning while facing a facet
-- **Shatter:** Live mercury mirror wipes; facets/scars stay on the wall
-- **Invite pick:** Crystallize points `invite_slot` at the newest facet; on the Face Facet row, **Left/Right** cycles among owned facets
-- **Facet Fusion:** Hub row (greyed until **2+** facets) queues owned facets and fights them in order; no learning during legs; Match Over offers the next facet or returns home when the gauntlet seals
-
-## Rift Trials (P11)
-
-Hub → **Trials** opens a short list of structured challenges (ring-out only, cage KO race, Hollow Crown well, Spire dare, asymmetric Mirror Hands). Clearing writes local progress under `saves/trials.md`. Trials do not train the live rival and do not use Practice drills.
-
-## Weapon Mastery (P11)
-
-Wins with each arm earn diegetic mastery titles (shown in armory / HUD). Beating APEX with a weapon can leave a mercury nick — cosmetic career flavor, never pay-to-power.
-
-## Practice Teach/Break (P11)
-
-In a Practice bout, cycle drills with **O** / pad **View**:
-
-| Drill | Mirror bias |
-|-------|-------------|
-| Off | Normal scripted + learned blend |
-| Teach Block | Locks to block in range |
-| Teach Dash | Dash-heavy locomotion |
-| Break Rush | Prefers lights + dashes |
-
-HUD shows **PRACTICE** or **PRACTICE · \<drill\>**. Pause → Moves still works. Drills never affect Duel, Past Self, Facets, or Trials.
+</div>
