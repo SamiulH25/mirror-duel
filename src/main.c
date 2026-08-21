@@ -45,6 +45,8 @@ int main(void)
 
     char title[64];
     snprintf(title, sizeof(title), "Mirror Duel %s", MD_VERSION_STRING);
+    /* MSAA smooths primitive edges (also applies to post-fx targets); VSync avoids tear. */
+    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
     InitWindow(screen_w, screen_h, title);
     md_apply_window_icon();
     /* Esc is owned by scene navigation (Settings/Pause/Hub) — not window close. */

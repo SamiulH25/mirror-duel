@@ -141,7 +141,9 @@ typedef enum MdVfxKind {
     MD_VFX_CLASH,
     MD_VFX_PROJECTILE_TRAIL,
     MD_VFX_FINISHER,
-    MD_VFX_AOE_RING
+    MD_VFX_AOE_RING,
+    MD_VFX_PARRY,       /* Mind Games: parry burst */
+    MD_VFX_WALL_SPLAT   /* Cage: wall impact */
 } MdVfxKind;
 
 typedef struct MdIntent {
@@ -306,6 +308,10 @@ typedef struct MdFightState {
     bool rumble_enabled;        /* default false until settings applied */
     float shake_scale;          /* default 1; camera may also read settings */
     bool reduce_flash;          /* softens hit / white VFX when true */
+    /* P14 cross-agent contracts (lead-owned) */
+    int daily_mod;              /* 0 none; 1 lowgrav-dash 2 twin-meter 3 hush 4 livingfloor 5 mirrored-spawn */
+    float feint_cd;             /* Mind Games feint cooldown */
+    bool hush_round;            /* Silence Round active this round */
 } MdFightState;
 
 typedef struct MdWeaponSelectState {
@@ -423,6 +429,15 @@ typedef struct MdMatchOverState {
     float crystallize_glyph; /* Remembers: seconds of Match Over mercury flash */
 } MdMatchOverState;
 
+/* P14 pit tallies — counts mirror enums declared further down / in
+ * arena/arena_def.h, which cannot be included here (it includes this header).
+ * Keep in sync: MD_PROFILE_FACET_MAX == MD_FACET_ARCHETYPE_COUNT,
+ * MD_PROFILE_ARENA_MAX == MD_ARENA_COUNT. Guarded by _Static_assert in
+ * core/profile.c. */
+#define MD_PROFILE_FACET_MAX 8
+#define MD_PROFILE_ARENA_MAX 7
+
+
 /* Lightweight local chronicle — no name entry. */
 typedef struct MdProfile {
     uint32_t matches_played;
@@ -442,6 +457,16 @@ typedef struct MdProfile {
     bool shatter_scar;          /* Hub darker after Shatter with facets */
     uint32_t apex_nicks;        /* bit per weapon — Armory nick after APEX win */
     int last_weapon;           /* MdWeaponId */
+    /* P14 — daily rite, wagers, pit tallies (core/daily.c, core/wager.c). */
+    uint32_t daily_last_yyyymmdd;   /* day today's modifier was rolled at boot */
+    uint32_t daily_result_yyyymmdd; /* day of the last recorded rite result */
+    int daily_streak;               /* consecutive days showing up to the rite */
+    unsigned char wager_armed;      /* stake riding on the next duel */
+    uint32_t ember_stakes_won;      /* settled wagers won */
+    uint32_t facet_games[MD_PROFILE_FACET_MAX]; /* duels per rival archetype */
+    uint32_t facet_wins[MD_PROFILE_FACET_MAX];
+    uint32_t arena_games[MD_PROFILE_ARENA_MAX];     /* duels per pit */
+    uint32_t arena_wins[MD_PROFILE_ARENA_MAX];
 } MdProfile;
 
 /* P10 Facets — collection embedded on MdGame; I/O in facet/facet.c */
@@ -492,6 +517,12 @@ typedef struct MdSettings {
     int best_of;          /* 3, 5, or 7 */
     int hp_mode;          /* 0 normal, 1 tank */
     float time_limit_sec; /* 0 = off */
+    /* P14 presentation + arena options */
+    float grade_grain;    /* 0..1 scale on composite grain; 1 default */
+    float grade_ca;       /* 0..1 scale on chromatic aberration */
+    float grade_vignette; /* 0..1 scale on vignette strength */
+    int arena_season;     /* 0 auto, 1 ash, 2 flood, 3 eclipse */
+    int living_floor;     /* 0 off, 1 on (Classic/Crown mid-match hole) */
 } MdSettings;
 
 typedef struct MdGame {
@@ -515,6 +546,11 @@ typedef struct MdGame {
     Camera3D camera;
     uint64_t tick;
     bool quit;
+    /* P14 photo freeze (F12 during a duel) */
+    bool photo_freeze;
+    float photo_yaw;   /* orbit yaw offset */
+    float photo_zoom;  /* 0.6..1.6 radius scale */
+    int prev_present;  /* MdPresentPhase edge watch for impulses / living floor */
 } MdGame;
 
 #endif /* MIRROR_DUEL_TYPES_H */

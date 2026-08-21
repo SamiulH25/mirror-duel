@@ -1,4 +1,5 @@
 #include "render/weapon_select.h"
+#include "render/ui.h"
 
 #include "audio/audio.h"
 #include "core/mastery.h"
@@ -297,24 +298,23 @@ void md_weapon_select_draw(const MdGame *game)
     /* Brand + title stack. */
     const char *brand = "MIRROR DUEL";
     int brand_sz = 18;
-    DrawText(brand, (sw - MeasureText(brand, brand_sz)) / 2, 28, brand_sz,
-             Fade(kMuted, 0.85f));
+    md_ui_text(brand, (sw - md_ui_measure(brand, brand_sz)) / 2, 28, brand_sz, Fade(kMuted, 0.85f));
 
     const char *title = (focus == 1) ? "ARM THE RIVAL" : "CHOOSE YOUR ARM";
     int title_size = 48;
-    int tw = MeasureText(title, title_size);
+    int tw = md_ui_measure(title, title_size);
     int title_x = (sw - tw) / 2;
     int title_y = 52;
     DrawRectangle(title_x, title_y + title_size + 6, tw, 3, Fade(accent, 0.35f + 0.45f * ember_line));
     DrawRectangle(title_x + (int)(tw * 0.15f), title_y + title_size + 6,
                   (int)(tw * 0.70f), 3, Fade(accent_hot, 0.55f + 0.40f * ember_line));
-    DrawText(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
-    DrawText(title, title_x, title_y, title_size, kTitle);
+    md_ui_text(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
+    md_ui_text(title, title_x, title_y, title_size, kTitle);
 
     const char *subtitle =
         asym ? "Asymmetric kits — you first, then the rival's arm"
              : "Mirrored loadout — rival takes the same arm";
-    DrawText(subtitle, (sw - MeasureText(subtitle, 18)) / 2, 118, 18, kMuted);
+    md_ui_text(subtitle, (sw - md_ui_measure(subtitle, 18)) / 2, 118, 18, kMuted);
     /* Quiet rule under the subtitle — separates brand stack from kit chips. */
     DrawRectangle(sw / 2 - 120, 140, 240, 1, Fade(accent, 0.22f + 0.18f * pulse));
 
@@ -330,12 +330,12 @@ void md_weapon_select_draw(const MdGame *game)
         snprintf(you_buf, sizeof(you_buf), "YOU  ·  %s", you->name);
         snprintf(kit_buf, sizeof(kit_buf), "%s  ·  %s", kit_label, kit->name);
 
-        int you_w = MeasureText(you_buf, 16) + 24;
-        int kit_w = MeasureText(kit_buf, 16) + 24;
+        int you_w = md_ui_measure(you_buf, 16) + 24;
+        int kit_w = md_ui_measure(kit_buf, 16) + 24;
         int gap = 16;
         int row_w = you_w + gap + kit_w;
         if (asym) {
-            row_w += gap + MeasureText("ASYMMETRIC", 16) + 24;
+            row_w += gap + md_ui_measure("ASYMMETRIC", 16) + 24;
         }
         int row_x = (sw - row_w) / 2;
         int row_y = 142;
@@ -347,22 +347,22 @@ void md_weapon_select_draw(const MdGame *game)
         DrawRectangle(row_x, row_y, you_w, 26, (Color){22, 18, 16, 230});
         DrawRectangleLinesEx((Rectangle){(float)row_x, (float)row_y, (float)you_w, 26.0f}, 1.0f,
                              you_edge);
-        DrawText(you_buf, row_x + 12, row_y + 5, 16, (focus == 0) ? kEmberHot : kMuted);
+        md_ui_text(you_buf, row_x + 12, row_y + 5, 16, (focus == 0) ? kEmberHot : kMuted);
 
         int kit_x = row_x + you_w + gap;
         DrawRectangle(kit_x, row_y, kit_w, 26, (Color){16, 20, 24, 230});
         DrawRectangleLinesEx((Rectangle){(float)kit_x, (float)row_y, (float)kit_w, 26.0f}, 1.0f,
                              kit_edge);
-        DrawText(kit_buf, kit_x + 12, row_y + 5, 16, (focus == 1) ? kMercuryHot : kMuted);
+        md_ui_text(kit_buf, kit_x + 12, row_y + 5, 16, (focus == 1) ? kMercuryHot : kMuted);
 
         if (asym) {
             int badge_x = kit_x + kit_w + gap;
-            int badge_w = MeasureText("ASYMMETRIC", 16) + 24;
+            int badge_w = md_ui_measure("ASYMMETRIC", 16) + 24;
             DrawRectangle(badge_x, row_y, badge_w, 26, (Color){28, 22, 18, 235});
             DrawRectangleLinesEx(
                 (Rectangle){(float)badge_x, (float)row_y, (float)badge_w, 26.0f}, 1.0f,
                 Fade(kEmberHot, 0.55f + 0.30f * pulse));
-            DrawText("ASYMMETRIC", badge_x + 12, row_y + 5, 16, kEmberHot);
+            md_ui_text("ASYMMETRIC", badge_x + 12, row_y + 5, 16, kEmberHot);
         }
     }
 
@@ -370,8 +370,8 @@ void md_weapon_select_draw(const MdGame *game)
     {
         const char *leg_prefix = "LEGEND  ·  ";
         const char *aw_prefix = "AWAKENING  ·  ";
-        int leg_w = MeasureText(leg_prefix, 16) + MeasureText(legend_name, 16) + 28;
-        int aw_w = MeasureText(aw_prefix, 16) + MeasureText(awake_name, 16) + 28;
+        int leg_w = md_ui_measure(leg_prefix, 16) + md_ui_measure(legend_name, 16) + 28;
+        int aw_w = md_ui_measure(aw_prefix, 16) + md_ui_measure(awake_name, 16) + 28;
         int gap = 14;
         int row_w = leg_w + gap + aw_w;
         int chip_x = (sw - row_w) / 2;
@@ -380,20 +380,20 @@ void md_weapon_select_draw(const MdGame *game)
         DrawRectangle(chip_x, chip_y, leg_w, 26, (Color){24, 18, 14, 230});
         DrawRectangleLinesEx((Rectangle){(float)chip_x, (float)chip_y, (float)leg_w, 26.0f}, 1.0f,
                              Fade(kEmber, 0.55f + 0.25f * pulse));
-        DrawText(leg_prefix, chip_x + 12, chip_y + 5, 16, kMuted);
-        DrawText(legend_name, chip_x + 12 + MeasureText(leg_prefix, 16), chip_y + 5, 16, kEmberHot);
+        md_ui_text(leg_prefix, chip_x + 12, chip_y + 5, 16, kMuted);
+        md_ui_text(legend_name, chip_x + 12 + md_ui_measure(leg_prefix, 16), chip_y + 5, 16, kEmberHot);
 
         int aw_x = chip_x + leg_w + gap;
         DrawRectangle(aw_x, chip_y, aw_w, 26, (Color){18, 22, 26, 230});
         DrawRectangleLinesEx((Rectangle){(float)aw_x, (float)chip_y, (float)aw_w, 26.0f}, 1.0f,
                              Fade(kMercury, 0.55f + 0.25f * pulse));
-        DrawText(aw_prefix, aw_x + 12, chip_y + 5, 16, kMuted);
-        DrawText(awake_name, aw_x + 12 + MeasureText(aw_prefix, 16), chip_y + 5, 16, kMercury);
+        md_ui_text(aw_prefix, aw_x + 12, chip_y + 5, 16, kMuted);
+        md_ui_text(awake_name, aw_x + 12 + md_ui_measure(aw_prefix, 16), chip_y + 5, 16, kMercury);
     }
 
     {
         const char *past_hint = "After a match · F / pad X rematches a frozen past self";
-        DrawText(past_hint, (sw - MeasureText(past_hint, 14)) / 2, 202, 14, Fade(kMercury, 0.80f));
+        md_ui_text(past_hint, (sw - md_ui_measure(past_hint, 14)) / 2, 202, 14, Fade(kMercury, 0.80f));
     }
 
     /* 2x2 card grid. */
@@ -440,16 +440,16 @@ void md_weapon_select_draw(const MdGame *game)
         char index_label[4];
         index_label[0] = (char)('1' + i);
         index_label[1] = '\0';
-        DrawText(index_label, x + 24, y + 14, 22, hot ? accent_hot : kMuted);
-        DrawText(copy->name, x + 54, y + 14, 26, hot ? accent_hot : kCardText);
+        md_ui_text(index_label, x + 24, y + 14, 22, hot ? accent_hot : kMuted);
+        md_ui_text(copy->name, x + 54, y + 14, 26, hot ? accent_hot : kCardText);
 
         /* Mastery title under the arm name — diegetic, no XP chrome. */
         {
             const char *title = md_mastery_title((MdWeaponId)i, &game->profile);
-            DrawText(title, x + 54, y + 42, 15, hot ? Fade(kEmberHot, 0.88f) : Fade(kMuted, 0.80f));
+            md_ui_text(title, x + 54, y + 42, 15, hot ? Fade(kEmberHot, 0.88f) : Fade(kMuted, 0.80f));
         }
-        DrawText(copy->tagline, x + 24, y + 64, 16, kMuted);
-        DrawText(copy->controls_hint, x + 24, y + 98, 14, hot ? kHint : Fade(kHint, 0.65f));
+        md_ui_text(copy->tagline, x + 24, y + 64, 16, kMuted);
+        md_ui_text(copy->controls_hint, x + 24, y + 98, 14, hot ? kHint : Fade(kHint, 0.65f));
 
         /* Mercury nick — subtle mark when this arm has beaten APEX. */
         if (md_mastery_has_apex_nick(&game->profile, (MdWeaponId)i)) {
@@ -461,30 +461,29 @@ void md_weapon_select_draw(const MdGame *game)
         /* Locked picks when choosing the other kit. */
         if (asym && !hot) {
             if (you_pick && focus == 1) {
-                DrawText("YOU", x + card_w - 52, y + 16, 14, Fade(kEmber, 0.85f));
+                md_ui_text("YOU", x + card_w - 52, y + 16, 14, Fade(kEmber, 0.85f));
             }
             if (rival_pick && focus == 0) {
-                DrawText("RIVAL", x + card_w - 68, y + 16, 14, Fade(kMercury, 0.85f));
+                md_ui_text("RIVAL", x + card_w - 68, y + 16, 14, Fade(kMercury, 0.85f));
             }
         }
     }
 
     /* Selected detail strip — arm name + mastery title. */
     int detail_y = origin_y + grid_h + 16;
-    DrawText(sel->name, (sw - MeasureText(sel->name, 24)) / 2, detail_y, 24, accent_hot);
+    md_ui_text(sel->name, (sw - md_ui_measure(sel->name, 24)) / 2, detail_y, 24, accent_hot);
     {
         MdWeaponId sel_id = md_weapon_select_clamp_id(active_cursor);
         const char *title = md_mastery_title(sel_id, &game->profile);
         int title_sz = 18;
-        int title_x = (sw - MeasureText(title, title_sz)) / 2;
-        DrawText(title, title_x, detail_y + 28, title_sz, Fade(kEmberHot, 0.90f));
+        int title_x = (sw - md_ui_measure(title, title_sz)) / 2;
+        md_ui_text(title, title_x, detail_y + 28, title_sz, Fade(kEmberHot, 0.90f));
         if (md_mastery_has_apex_nick(&game->profile, sel_id)) {
             md_weapon_select_draw_nick(title_x - 18, detail_y + 36, 1.0f,
                                       0.55f + 0.30f * pulse);
         }
     }
-    DrawText(sel->tagline, (sw - MeasureText(sel->tagline, 16)) / 2, detail_y + 52, 16,
-             Fade(kHint, 0.92f));
+    md_ui_text(sel->tagline, (sw - md_ui_measure(sel->tagline, 16)) / 2, detail_y + 52, 16, Fade(kHint, 0.92f));
 
     /* Slim footer — armory actions only (fight binds live on Controls / combat HUD). */
     const int footer_h = 56;
@@ -493,19 +492,22 @@ void md_weapon_select_draw(const MdGame *game)
     DrawRectangleLinesEx((Rectangle){40.0f, (float)ly, (float)(sw - 80), (float)footer_h}, 1.0f,
                          (Color){55, 50, 46, 220});
 
-    DrawText("Enter · A  confirm", 56, ly + 10, 16, accent_hot);
+    md_ui_text("Enter · A  confirm", 56, ly + 10, 16, accent_hot);
     if (game->riftrun.pending_armory) {
-        DrawText("Rift Run armory — your arm only", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
-        DrawText("Esc · cancel run", sw / 2 - MeasureText("Esc · cancel run", 15) / 2, ly + 10, 15,
-                 Fade(kMuted, 0.95f));
-        DrawText("C · Controls", sw / 2 - MeasureText("C · Controls", 15) / 2, ly + 30, 15,
-                 Fade(kMuted, 0.90f));
+        md_ui_text("Rift Run armory — your arm only", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
+        md_ui_text("Esc · cancel run", sw / 2 - md_ui_measure("Esc · cancel run", 15) / 2, ly + 10, 15, Fade(kMuted, 0.95f));
+        md_ui_text("C · Controls", sw / 2 - md_ui_measure("C · Controls", 15) / 2, ly + 30, 15, Fade(kMuted, 0.90f));
     } else {
-        DrawText("T · LB  asymmetric", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
-        DrawText("Esc · Hub", sw / 2 - MeasureText("Esc · Hub", 15) / 2, ly + 10, 15,
-                 Fade(kMuted, 0.95f));
-        DrawText("C · Controls", sw / 2 - MeasureText("C · Controls", 15) / 2, ly + 30, 15,
-                 Fade(kMuted, 0.90f));
+        md_ui_text("T · LB  asymmetric", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
+        md_ui_text("Esc · Hub", sw / 2 - md_ui_measure("Esc · Hub", 15) / 2, ly + 10, 15, Fade(kMuted, 0.95f));
+        {
+            /* Wager the Edge — armed state reads hot on the footer. */
+            const char *wtxt = game->profile.wager_armed ? "W · stake ARMED" : "W · stake ember";
+            Color wcol = game->profile.wager_armed ? (Color){255, 190, 90, 255}
+                                                   : Fade(kEmberHot, 0.75f);
+            md_ui_text(wtxt, sw - 56 - md_ui_measure(wtxt, 15), ly + 38, 14, wcol);
+        }
+        md_ui_text("C · Controls", sw / 2 - md_ui_measure("C · Controls", 15) / 2, ly + 30, 15, Fade(kMuted, 0.90f));
 
         {
             Color shatter_c = (Color){255, 140, 120, 220};
@@ -517,7 +519,7 @@ void md_weapon_select_draw(const MdGame *game)
                               Fade((Color){80, 20, 18, 255}, 0.35f * sf));
             }
             const char *shatter = "Del · Shatter";
-            DrawText(shatter, sw - 56 - MeasureText(shatter, 15), ly + 20, 15, shatter_c);
+            md_ui_text(shatter, sw - 56 - md_ui_measure(shatter, 15), ly + 20, 15, shatter_c);
         }
     }
 

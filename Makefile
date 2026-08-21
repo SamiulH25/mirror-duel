@@ -5,6 +5,7 @@ CC       ?= gcc
 CFLAGS   ?= -std=c11 -O2 -Wall -Wextra
 # Ensure NULL is available even if a TU forgets <stddef.h>
 CFLAGS   += -I./src -I./third_party/raylib/src -include stddef.h
+CFLAGS   += -MMD -MP
 
 RAYLIB_DIR := third_party/raylib
 RAYLIB_SRC := $(RAYLIB_DIR)/src
@@ -29,6 +30,9 @@ SRC := \
 	src/trial/trial.c \
 	src/riftrun/riftrun.c \
 	src/core/mastery.c \
+	src/core/daily.c \
+	src/core/wager.c \
+	src/core/rivalshare.c \
 	src/fight/fight.c \
 	src/fight/combat.c \
 	src/fight/input.c \
@@ -39,6 +43,8 @@ SRC := \
 	src/rival/rival.c \
 	src/render/render.c \
 	src/render/arena.c \
+	src/render/post.c \
+	src/render/ui.c \
 	src/render/vfx.c \
 	src/render/weapon_select.c \
 	src/render/present.c \
@@ -50,14 +56,19 @@ SRC := \
 	src/render/arena_select.c \
 	src/render/trials_ui.c \
 	src/render/riftrun_ui.c \
+	src/arena/arena_eclipse.c \
+	src/arena/living_floor.c \
 	src/render/credits.c
 
 OBJ := $(SRC:.c=.o)
+DEP := $(SRC:.c=.d)
+-include $(DEP)
 
-# Linux desktop (X11) link line matching raylib PLATFORM_DESKTOP defaults
+# Included .d files would otherwise claim the default goal (their first target).
+.DEFAULT_GOAL := all
 LDLIBS := -L$(RAYLIB_SRC) -lraylib -lGL -lm -lpthread -ldl -lrt -lX11
 
-.PHONY: all raylib setup clean run test package dist windows portable
+.PHONY: all raylib setup clean run test package dist portable compile_commands
 
 all: mirror_duel
 
@@ -85,9 +96,16 @@ run: mirror_duel
 	./mirror_duel
 
 # Headless MLP unit test (no raylib link needed).
-test: tests/nn_selftest tests/obs_selftest
+test: tests/nn_selftest tests/obs_selftest tests/profile_selftest
 	./tests/nn_selftest
 	./tests/obs_selftest
+tests/profile_selftest: tests/profile_selftest.c src/core/profile.c src/core/daily.c src/core/wager.c src/core/mastery.c src/facet/facet.c src/trial/trial.c src/nn/mlp.c \
+	src/arena/arena_registry.c src/arena/arena_collision.c src/arena/living_floor.c \
+	src/arena/arena_classic.c src/arena/arena_cage.c src/arena/arena_crown.c src/arena/arena_spire.c \
+	src/arena/arena_moats.c src/arena/arena_garden.c src/arena/arena_eclipse.c
+	@mkdir -p tests saves
+	$(CC) -std=c11 -O2 -Wall -Wextra -I./src -I./third_party/raylib/src -include stddef.h -o $@ $^ -lm
+
 
 tests/nn_selftest: tests/nn_selftest.c src/nn/mlp.c src/nn/mlp.h
 	@mkdir -p tests saves
@@ -112,5 +130,13 @@ windows:
 	./scripts/package_dist.sh
 
 clean:
-	rm -f $(OBJ) mirror_duel tests/nn_selftest tests/obs_selftest
+	rm -f $(OBJ) mirror_duel tests/nn_selftest tests/obs_selftest tests/profile_selftest
 	@if [ -d "$(RAYLIB_SRC)" ]; then $(MAKE) -C $(RAYLIB_SRC) clean; fi
+
+# clangd support: exact per-file flags (run once after adding sources)
+compile_commands:
+	@{ printf '[\n'; first=1; for f in $(SRC); do \
+	   [ $$first -eq 0 ] && printf ',\n'; first=0; \
+	   printf '  {"directory": "%s", "command": "%s %s -c %s", "file": "%s"}' "$$PWD" "$(CC)" "$(CFLAGS)" "$$f" "$$f"; \
+	 done; printf '\n]\n'; } > compile_commands.json
+	@echo "wrote compile_commands.json"

@@ -1,6 +1,7 @@
 #include "render/arena.h"
 
 #include "arena/arena_def.h"
+#include "arena/living_floor.h"
 
 #include "raylib.h"
 #include "rlgl.h"
@@ -20,6 +21,76 @@ static const Color kEmber = {255, 110, 42, 255};
 static const Color kEmberHot = {255, 180, 70, 255};
 static const Color kCyan = {70, 210, 230, 255};
 static const Color kCyanCold = {40, 140, 180, 255};
+
+
+/* ---- P14 arena seasons ----------------------------------------------
+ * Palette-only grade over every pit: deck stone, rims, well lips.
+ * Subtle by contract (+/-15% value shifts). AUTO resolves through the
+ * documented month hash in arena_registry.c. ------------------------- */
+static unsigned char md_ch(float v)
+{
+    if (v < 0.0f) {
+        return 0;
+    }
+    if (v > 255.0f) {
+        return 255;
+    }
+    return (unsigned char)v;
+}
+
+static Color md_col_scale(Color c, float v)
+{
+    return (Color){md_ch((float)c.r * v), md_ch((float)c.g * v), md_ch((float)c.b * v), c.a};
+}
+
+static Color md_col_mix(Color a, Color b, float t)
+{
+    return (Color){md_ch((float)a.r + ((float)b.r - (float)a.r) * t),
+                   md_ch((float)a.g + ((float)b.g - (float)a.g) * t),
+                   md_ch((float)a.b + ((float)b.b - (float)a.b) * t), a.a};
+}
+
+static Color md_col_desat(Color c, float t)
+{
+    float g = 0.299f * (float)c.r + 0.587f * (float)c.g + 0.114f * (float)c.b;
+    return md_col_mix(c, (Color){md_ch(g), md_ch(g), md_ch(g), c.a}, t);
+}
+
+/* Deck stone grade — every pit passes its deck colors through here. */
+static Color md_grade_deck(Color c)
+{
+    switch (md_arena_season()) {
+    case MD_ARENA_SEASON_ASH: /* desaturated warm gray, sun-bleached */
+        return md_col_scale(md_col_desat(c, 0.55f), 0.92f);
+    case MD_ARENA_SEASON_FLOOD: /* cold blue sheen, slightly lifted */
+        return md_col_scale(md_col_mix(c, (Color){96, 128, 168, 255}, 0.12f), 1.05f);
+    case MD_ARENA_SEASON_ECLIPSE: /* violet-black, pressed down */
+        return md_col_scale(md_col_mix(c, (Color){34, 24, 50, 255}, 0.18f), 0.86f);
+    default:
+        return c;
+    }
+}
+
+/* Rim / trim grade — pairs with the deck grade above. */
+static Color md_grade_rim(Color c)
+{
+    switch (md_arena_season()) {
+    case MD_ARENA_SEASON_ASH:
+        return md_col_scale(md_col_desat(c, 0.45f), 0.95f);
+    case MD_ARENA_SEASON_FLOOD:
+        return md_col_scale(md_col_mix(c, (Color){150, 190, 230, 255}, 0.14f), 1.06f);
+    case MD_ARENA_SEASON_ECLIPSE:
+        return md_col_scale(md_col_mix(c, (Color){96, 74, 138, 255}, 0.18f), 0.88f);
+    default:
+        return c;
+    }
+}
+
+/* Eclipse season makes every well lip burn hotter (alpha multiplier). */
+static float md_season_lip_heat(void)
+{
+    return (md_arena_season() == MD_ARENA_SEASON_ECLIPSE) ? 1.25f : 1.0f;
+}
 
 #define MD_ARENA_DRIFT_COUNT 28
 #define MD_ARENA_SUCK_COUNT 36
@@ -61,17 +132,57 @@ static void md_arena_draw_hollow_ring(float y, float radius, float tube_r, int s
     }
 }
 
+/* Ground decals (sheen, glow rings, zone markers, tears) composite straight
+ * onto the deck without depth fighting: flush the batch, drop the depth test,
+ * draw, flush again, restore. Call only AFTER the host surface is drawn. */
+static void md_arena_decals_begin(void)
+{
+    rlDrawRenderBatchActive();
+    rlDisableDepthTest();
+}
+
+static void md_arena_decals_end(void)
+{
+    rlDrawRenderBatchActive();
+    rlEnableDepthTest();
+}
+
+/* Soft center-lift on deck tops — stacked alpha disks; composite grain blends
+ * the steps into one smooth falloff so caps stop reading flat. */
+static void md_arena_draw_sheen(float radius, Color lift)
+{
+    DrawCircle3D((Vector3){0.0f, 0.012f, 0.0f}, radius * 0.86f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(lift, 0.05f));
+    DrawCircle3D((Vector3){0.0f, 0.018f, 0.0f}, radius * 0.58f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(lift, 0.06f));
+    DrawCircle3D((Vector3){0.0f, 0.024f, 0.0f}, radius * 0.30f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(lift, 0.08f));
+}
+
+static void md_arena_draw_sheen_decal(float radius, Color lift)
+{
+    md_arena_decals_begin();
+    md_arena_draw_sheen(radius, lift);
+    md_arena_decals_end();
+}
+
 static void md_arena_draw_disk(float radius)
 {
-    /* Slightly recessed body + raised lip for thickness read. */
-    DrawCylinder((Vector3){0.0f, -0.22f, 0.0f}, radius, radius, 0.28f, 64, kStone);
-    DrawCylinder((Vector3){0.0f, -0.42f, 0.0f}, radius * 0.98f, radius * 0.92f, 0.22f, 48, kStoneDeep);
+    /* Slightly recessed body + raised lip for thickness read.
+     * P14: deck + rim run through the season grade. */
+    DrawCylinder((Vector3){0.0f, -0.22f, 0.0f}, radius, radius, 0.28f, 64, md_grade_deck(kStone));
+    DrawCylinder((Vector3){0.0f, -0.42f, 0.0f}, radius * 0.98f, radius * 0.92f, 0.22f, 48,
+                 md_grade_deck(kStoneDeep));
+
+    static const Color kStoneLift = {150, 138, 124, 255};
+    md_arena_draw_sheen_decal(radius, md_grade_deck(kStoneLift));
 
     /* Thin bright rim sitting just above the deck. */
-    DrawCylinderWires((Vector3){0.0f, 0.02f, 0.0f}, radius, radius, 0.04f, 64, kRim);
-    DrawCircle3D((Vector3){0.0f, 0.03f, 0.0f}, radius, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, kRim);
+    DrawCylinderWires((Vector3){0.0f, 0.02f, 0.0f}, radius, radius, 0.04f, 64, md_grade_rim(kRim));
+    DrawCircle3D((Vector3){0.0f, 0.03f, 0.0f}, radius, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 md_grade_rim(kRim));
     DrawCircle3D((Vector3){0.0f, 0.035f, 0.0f}, radius * 0.992f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kRim, 0.45f));
+                 Fade(md_grade_rim(kRim), 0.45f));
 }
 
 static void md_arena_crack_seg(Vector3 a, Vector3 b, Color warm, Color cool, bool use_warm,
@@ -199,30 +310,38 @@ static void md_arena_draw_crown_well(const MdArenaHole *h, float pulse, float t)
 {
     float r = h->radius;
     Vector3 c = {h->cx, 0.0f, h->cz};
+    /* P14: shaft stone takes the season grade; eclipse lips burn hotter.
+     * Max graded alpha stays < 1.0 (0.55 x 1.25), so no clamp needed. */
+    float hot = md_season_lip_heat();
+    float glow = 0.55f + 0.45f * pulse;
 
     /* Cut the deck: dark plug then nested shaft into the void. */
     DrawCylinder((Vector3){c.x, -0.05f, c.z}, r, r, 0.12f, 40, (Color){8, 7, 10, 255});
-    DrawCylinder((Vector3){c.x, -0.70f, c.z}, r * 0.98f, r * 0.88f, 0.75f, 36, kStoneDeep);
+    DrawCylinder((Vector3){c.x, -0.70f, c.z}, r * 0.98f, r * 0.88f, 0.75f, 36,
+                 md_grade_deck(kStoneDeep));
     DrawCylinder((Vector3){c.x, -1.55f, c.z}, r * 0.86f, r * 0.55f, 1.05f, 28,
                  (Color){10, 9, 12, 255});
     DrawCylinder((Vector3){c.x, -2.40f, c.z}, r * 0.50f, r * 0.18f, 0.95f, 20,
                  (Color){6, 5, 8, 255});
 
-    /* Raised stone lip. */
-    DrawCylinderWires((Vector3){c.x, 0.06f, c.z}, r * 1.02f, r * 1.02f, 0.10f, 40, kRim);
+    /* Raised stone lip — season-graded. */
+    DrawCylinderWires((Vector3){c.x, 0.06f, c.z}, r * 1.02f, r * 1.02f, 0.10f, 40,
+                      md_grade_rim(kRim));
     DrawCircle3D((Vector3){c.x, 0.05f, c.z}, r * 1.01f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kRim, 0.55f));
+                 Fade(md_grade_rim(kRim), 0.55f));
 
-    /* Well glow — cyan rim, ember heart below. */
-    float breath = 0.55f + 0.45f * pulse;
+    /* Well glow — cyan rim, ember heart below; eclipse season stokes it.
+     * Decal pass: these sit millimetres over the deck cap. */
+    md_arena_decals_begin();
     DrawCircle3D((Vector3){c.x, 0.04f, c.z}, r, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kCyan, 0.30f + 0.25f * breath));
+                 Fade(kCyan, (0.30f + 0.25f * glow) * hot));
     DrawCircle3D((Vector3){c.x, 0.03f, c.z}, r * 1.06f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kCyanCold, 0.14f + 0.12f * breath));
+                 Fade(kCyanCold, (0.14f + 0.12f * glow) * hot));
+    md_arena_decals_end();
     DrawCircle3D((Vector3){c.x, -0.35f, c.z}, r * 0.82f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kEmber, 0.22f + 0.18f * breath));
+                 Fade(kEmber, (0.22f + 0.18f * glow) * hot));
     DrawCircle3D((Vector3){c.x, -0.85f, c.z}, r * 0.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
-                 Fade(kEmberHot, 0.16f + 0.14f * breath));
+                 Fade(kEmberHot, (0.16f + 0.14f * glow) * hot));
     DrawSphere((Vector3){c.x, -1.15f, c.z}, 0.35f + 0.08f * pulse, Fade(kEmberHot, 0.22f + 0.12f * pulse));
     DrawSphere((Vector3){c.x, -1.15f, c.z}, 0.18f + 0.05f * pulse, Fade(kCyan, 0.18f + 0.10f * pulse));
 
@@ -254,10 +373,11 @@ static void md_arena_draw_spire_bridge(const MdArenaBridge *b, float pulse, floa
     float hw = b->half_width;
 
     /* Flat stacked decks (no fat cylinder caps facing the camera). */
-    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, -0.10f, hw * 1.02f, 0.16f, kStoneDeep);
-    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, 0.00f, hw, 0.10f, kStone);
+    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, -0.10f, hw * 1.02f, 0.16f,
+                             md_grade_deck(kStoneDeep));
+    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, 0.00f, hw, 0.10f, md_grade_deck(kStone));
     md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, 0.06f, hw * 0.94f, 0.06f,
-                             (Color){34, 31, 36, 255});
+                             md_grade_deck((Color){34, 31, 36, 255}));
 
     /* Cross-planks. */
     int n = (int)(len / 0.78f);
@@ -318,13 +438,15 @@ static void md_arena_draw_spawn_pad(Vector3 p, float radius, Color accent, float
     if (radius < 0.2f) {
         return;
     }
-    DrawCylinder((Vector3){p.x, -0.06f, p.z}, radius, radius, 0.10f, 20, kStoneDeep);
+    DrawCylinder((Vector3){p.x, -0.06f, p.z}, radius, radius, 0.10f, 20, md_grade_deck(kStoneDeep));
     DrawCylinder((Vector3){p.x, 0.01f, p.z}, radius * 0.92f, radius * 0.92f, 0.04f, 18,
-                 (Color){32, 30, 34, 255});
+                 md_grade_deck((Color){32, 30, 34, 255}));
+    md_arena_decals_begin();
     DrawCircle3D((Vector3){p.x, 0.05f, p.z}, radius * 0.95f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                  Fade(accent, 0.28f + 0.18f * pulse));
     DrawCircle3D((Vector3){p.x, 0.06f, p.z}, radius * 0.55f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
                  Fade(accent, 0.16f + 0.10f * pulse));
+    md_arena_decals_end();
 }
 
 /* Twin Moats — paired wells with a soft diagonal read between them. */
@@ -348,7 +470,8 @@ static void md_arena_draw_moats_pair(const MdArenaDef *def, float pulse, float t
     DrawSphere((Vector3){mx, 0.06f, mz}, 0.22f + 0.05f * pulse, Fade(kEmberHot, 0.18f + 0.10f * pulse));
     DrawSphere((Vector3){mx, 0.06f, mz}, 0.12f, Fade(kCyan, 0.16f + 0.08f * pulse));
 
-    /* Paired outer accents: ember on well A, mercury on well B. */
+    /* Paired outer accents: ember on well A, mercury on well B (decal pass). */
+    md_arena_decals_begin();
     DrawCircle3D((Vector3){a->cx, 0.055f, a->cz}, a->radius * 1.12f, (Vector3){1.0f, 0.0f, 0.0f},
                  90.0f, Fade(kEmber, 0.18f + 0.14f * pulse));
     DrawCircle3D((Vector3){a->cx, 0.05f, a->cz}, a->radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f},
@@ -357,6 +480,7 @@ static void md_arena_draw_moats_pair(const MdArenaDef *def, float pulse, float t
                  90.0f, Fade(kCyan, 0.18f + 0.14f * pulse));
     DrawCircle3D((Vector3){b->cx, 0.05f, b->cz}, b->radius * 1.20f, (Vector3){1.0f, 0.0f, 0.0f},
                  90.0f, Fade(kCyanCold, 0.08f + 0.06f * pulse));
+    md_arena_decals_end();
 
     /* Short paired ticks along the diagonal — twin-wound read. */
     float dx = b->cx - a->cx;
@@ -371,8 +495,10 @@ static void md_arena_draw_moats_pair(const MdArenaDef *def, float pulse, float t
             float z = a->cz + dz * u;
             float tick = 0.55f + 0.08f * sinf(t * 1.8f + (float)i);
             Color c = (i & 1) ? kEmber : kCyan;
+            md_arena_decals_begin();
             DrawLine3D((Vector3){x - nx * tick, 0.05f, z - nz * tick},
                        (Vector3){x + nx * tick, 0.05f, z + nz * tick}, Fade(c, 0.28f + 0.12f * pulse));
+            md_arena_decals_end();
         }
     }
 }
@@ -412,12 +538,12 @@ static void md_arena_draw_garden_bridge(const MdArenaBridge *b, float pulse, flo
     bool warm_rail = (idx % 2) == 0;
 
     /* Flat decks — avoid fat CylinderEx end-caps. */
-    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, -0.10f, hw * 1.00f, 0.14f, kStoneDeep);
+    md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, -0.10f, hw * 1.00f, 0.14f,
+                             md_grade_deck(kStoneDeep));
     md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, 0.00f, hw * 0.96f, 0.08f,
-                             (Color){26, 24, 28, 255});
+                             md_grade_deck((Color){26, 24, 28, 255}));
     md_arena_draw_bridge_box(b->ax, b->az, b->bx, b->bz, 0.05f, hw * 0.88f, 0.05f,
-                             (Color){32, 29, 34, 255});
-
+                             md_grade_deck((Color){32, 29, 34, 255}));
     /* Jagged shard plates — uneven width / height along the span. */
     int n = (int)(len / 0.62f);
     if (n < 3) {
@@ -507,6 +633,150 @@ static void md_arena_draw_garden_void(float radius, float pulse, float t)
     }
 }
 
+/* Eclipse Well — violet-black iron deck, low iron ring wall from the def,
+ * and a glowing lip that is the pit's whole silhouette. */
+static void md_arena_draw_eclipse(const MdArenaDef *def, float radius, float pulse, float t)
+{
+    static const Color kVoidDeck = {22, 19, 27, 255};
+    static const Color kVoidDeep = {11, 9, 15, 255};
+    static const Color kIronDark = {28, 26, 32, 255};
+    static const Color kIron = {46, 44, 50, 255};
+
+    /* Iron-stone deck — darker and colder than the Cage. */
+    DrawCylinder((Vector3){0.0f, -0.24f, 0.0f}, radius * 0.985f, radius * 0.985f, 0.30f, 64,
+                 md_grade_deck(kVoidDeck));
+    DrawCylinder((Vector3){0.0f, -0.48f, 0.0f}, radius * 0.96f, radius * 0.89f, 0.26f, 48,
+                 md_grade_deck(kVoidDeep));
+    md_arena_draw_sheen_decal(radius * 0.92f, md_grade_deck((Color){70, 58, 104, 255}));
+
+    /* Low iron ring wall — collision segments made visible (Cage rib style). */
+    if (def != NULL) {
+        for (int i = 0; i < def->wall_count; ++i) {
+            const MdArenaWallSeg *w = &def->walls[i];
+            Vector3 a = {w->ax, 0.0f, w->az};
+            Vector3 b = {w->bx, 0.0f, w->bz};
+            DrawCylinder(a, 0.14f, 0.11f, 1.10f, 6, kIronDark);   /* end post */
+            DrawCylinder(b, 0.14f, 0.11f, 1.10f, 6, kIronDark);   /* end post */
+            DrawCylinderEx((Vector3){a.x, 0.92f, a.z}, (Vector3){b.x, 0.92f, b.z}, 0.09f, 0.08f,
+                           4, kIron);
+            /* Faint heat kiss on the rail top — the well breathes on it. */
+            DrawLine3D((Vector3){a.x, 1.02f, a.z}, (Vector3){b.x, 1.02f, b.z},
+                       Fade(kEmberHot, 0.08f + 0.06f * pulse));
+        }
+    }
+
+    /* The well: cut plug + nested shaft + GLOWING LIP. */
+    float r = 2.2f;
+    if (def != NULL && def->hole_count > 0) {
+        r = def->holes[0].radius;
+    }
+    const MdArenaHole lip = {.cx = 0.0f, .cz = 0.0f, .radius = r};
+    md_arena_draw_crown_well(&lip, pulse, t);
+
+    /* Signature lip: double hot ring + three slow orbiting embers. */
+    /* Signature lip: hot ring (decal pass) + three slow orbiting embers. */
+    float breath = 0.55f + 0.45f * pulse;
+    md_arena_decals_begin();
+    DrawCircle3D((Vector3){0.0f, 0.07f, 0.0f}, r * 1.16f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(kEmberHot, 0.30f + 0.22f * breath));
+    md_arena_decals_end();
+    for (int i = 0; i < 3; ++i) {
+        float ang = t * (0.55f + 0.08f * (float)i) + (float)i * (2.0f * MD_PI / 3.0f);
+        float rad = r * (1.22f + 0.05f * sinf(t * 1.7f + (float)i));
+        DrawSphere((Vector3){cosf(ang) * rad, 0.16f, sinf(ang) * rad}, 0.09f,
+                   Fade(kEmberHot, 0.45f + 0.25f * breath));
+    }
+}
+
+/* Living Floor — draw the mutation exactly as collision sees it, plus a
+ * brief crack-flash on the frame the floor tears open. */
+static void md_arena_draw_living_floor(const MdArenaDef *def, float pulse, float t)
+{
+    MdArenaHole extra;
+    bool has_extra = md_arena_livingfloor_extra_hole(def, &extra);
+    float widen = md_arena_livingfloor_widen(def);
+    bool torn = md_arena_livingfloor_torn();
+
+    static bool s_was_torn = false;
+    static float s_flash_start = -100.0f;
+    if (torn && !s_was_torn) {
+        s_flash_start = t;
+    }
+    s_was_torn = torn;
+    if (!torn || (!has_extra && widen <= 0.0f)) {
+        return;
+    }
+
+    /* Fresh tear on Classic reads as a new small well. */
+    if (has_extra) {
+        md_arena_draw_crown_well(&extra, pulse, t);
+    }
+
+    /* Crack-flash: radial spokes racing out from the tear, ~0.9s decay. */
+    float age = t - s_flash_start;
+    float flash = (age >= 0.0f && age < 0.9f) ? (1.0f - age / 0.9f) : 0.0f;
+    if (flash <= 0.01f) {
+        return;
+    }
+    float cx = has_extra ? extra.cx : 0.0f;
+    float cz = has_extra ? extra.cz : 0.0f;
+    float r0 = (has_extra ? extra.radius : 3.5f + widen) + 0.2f;
+    float reach = r0 + age * 5.5f;
+    md_arena_decals_begin();
+    for (int i = 0; i < 8; ++i) {
+        float ang = (float)i * (MD_PI / 4.0f) + 0.35f;
+        DrawLine3D((Vector3){cx + cosf(ang) * r0, 0.05f, cz + sinf(ang) * r0},
+                   (Vector3){cx + cosf(ang) * reach, 0.05f, cz + sinf(ang) * reach},
+                   Fade(kEmberHot, flash * 0.75f));
+    }
+    DrawCircle3D((Vector3){cx, 0.06f, cz}, reach, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                 Fade(kEmberHot, flash * 0.35f));
+    md_arena_decals_end();
+}
+
+/* P14 terrain zones — slick = pale sheen patch, vent = pulsing ember glow.
+ * Kept additive-friendly: flat alpha circles only, no geometry. */
+static void md_arena_draw_zones(const MdArenaDef *def, float pulse, float t)
+{
+    if (def == NULL || def->zone_count <= 0 || def->zones == NULL) {
+        return;
+    }
+    static const Color kSlickSheen = {198, 210, 228, 255};
+    md_arena_decals_begin();
+    for (int i = 0; i < def->zone_count; ++i) {
+        const MdArenaZone *z = &def->zones[i];
+        if (z->radius <= 0.1f) {
+            continue;
+        }
+        Vector3 c = {z->pos.x, 0.035f, z->pos.z};
+        if (z->kind == MD_ZONE_SLICK) {
+            /* Pale sheen ellipse — two stacked washes with slow shimmer. */
+            float shimmer = 0.04f * (0.5f + 0.5f * sinf(t * 1.1f + z->pos.x));
+            DrawCircle3D(c, z->radius, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                         Fade(kSlickSheen, 0.09f + shimmer));
+            DrawCircle3D((Vector3){c.x, 0.045f, c.z}, z->radius * 0.62f,
+                         (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(kSlickSheen, 0.07f + shimmer));
+        } else if (z->kind == MD_ZONE_VENT) {
+            /* Ember vent — breathing glow rings + rising heat sparks. */
+            float breathe = 0.85f + 0.10f * sinf(t * 3.1f + z->pos.z);
+            DrawCircle3D(c, z->radius * breathe, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                         Fade(kEmber, 0.14f + 0.10f * pulse));
+            DrawCircle3D((Vector3){c.x, 0.045f, c.z}, z->radius * 0.55f * breathe,
+                         (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,
+                         Fade(kEmberHot, 0.18f + 0.14f * pulse));
+            for (int s = 0; s < 4; ++s) {
+                float life = fmodf(t * (0.5f + 0.13f * (float)s) + (float)s * 0.37f, 1.0f);
+                float ang = (float)s * 1.9f + life * 1.2f;
+                float rad = z->radius * 0.5f * (1.0f - life);
+                DrawSphere((Vector3){c.x + cosf(ang) * rad, 0.1f + life * 1.1f,
+                                     c.z + sinf(ang) * rad},
+                           0.05f, Fade(kEmberHot, (1.0f - life) * 0.4f));
+            }
+        }
+    }
+    md_arena_decals_end();
+}
+
 void md_arena_draw(const MdFightState *fight)
 {
     float radius = MD_ARENA_RADIUS;
@@ -545,9 +815,18 @@ void md_arena_draw(const MdFightState *fight)
         md_arena_draw_spawn_pad(def->spawn_rival, def->spawn_pad_radius, kCyan, crack_pulse);
     } else if (aid == MD_ARENA_HOLLOW_CROWN && def != NULL && def->hole_count > 0) {
         md_arena_draw_disk(radius);
+        float widen = md_arena_livingfloor_widen(def);
         for (int i = 0; i < def->hole_count; ++i) {
-            md_arena_draw_crown_well(&def->holes[i], crack_pulse, t);
+            const MdArenaHole *h = &def->holes[i];
+            /* Living Floor: Crown's well widens from the lip outward —
+             * same rule collision applies (origin holes only). */
+            MdArenaHole drawn = *h;
+            if (widen > 0.0f && h->cx == 0.0f && h->cz == 0.0f) {
+                drawn.radius += widen;
+            }
+            md_arena_draw_crown_well(&drawn, crack_pulse, t);
         }
+        md_arena_draw_living_floor(def, crack_pulse, t);
         md_arena_draw_cracks(radius, crack_pulse);
         md_arena_draw_spawn_pad(def->spawn_player, def->spawn_pad_radius, kEmber, crack_pulse);
         md_arena_draw_spawn_pad(def->spawn_rival, def->spawn_pad_radius, kCyan, crack_pulse);
@@ -569,14 +848,17 @@ void md_arena_draw(const MdFightState *fight)
         static const Color kIronHi = {78, 74, 82, 255};
         static const Color kIronRust = {58, 42, 36, 255};
 
-        DrawCylinder((Vector3){0.0f, -0.24f, 0.0f}, radius, radius, 0.30f, 64, kCageStone);
+        DrawCylinder((Vector3){0.0f, -0.24f, 0.0f}, radius, radius, 0.30f, 64,
+                     md_grade_deck(kCageStone));
         DrawCylinder((Vector3){0.0f, -0.48f, 0.0f}, radius * 0.97f, radius * 0.90f, 0.26f, 48,
-                     kCageDeep);
+                     md_grade_deck(kCageDeep));
         /* Scorched footing ring under the bars. */
         DrawCylinder((Vector3){0.0f, -0.02f, 0.0f}, radius * 0.995f, radius * 0.94f, 0.08f, 48,
                      kIronDark);
         DrawCircle3D((Vector3){0.0f, 0.02f, 0.0f}, radius * 0.988f, (Vector3){1.0f, 0.0f, 0.0f},
                      90.0f, Fade(kIronHi, 0.35f));
+        static const Color kIronLift = {96, 104, 122, 255};
+        md_arena_draw_sheen_decal(radius * 0.94f, kIronLift);
 
         /* Muted rift cracks — still readable, less open-disk drama. */
         md_arena_draw_cracks(radius * 0.88f, crack_pulse * 0.75f);
@@ -647,9 +929,13 @@ void md_arena_draw(const MdFightState *fight)
                                0.07f, 4, kIronRust);
             }
         }
+    } else if (aid == MD_ARENA_ECLIPSE_WELL && def != NULL) {
+        md_arena_draw_eclipse(def, radius, crack_pulse, t);
     } else {
         md_arena_draw_disk(radius);
         md_arena_draw_cracks(radius, crack_pulse);
+        /* Living Floor tear (Classic) — drawn after deck so it cuts in. */
+        md_arena_draw_living_floor(def, crack_pulse, t);
     }
 
     /* Bridge floors own their void motes; skip deck drift/suck. */
@@ -660,6 +946,9 @@ void md_arena_draw(const MdFightState *fight)
             md_arena_draw_suck_particles(radius, t);
         }
     }
+
+    /* P14 terrain zone floor markers — every pit. */
+    md_arena_draw_zones(def, crack_pulse, t);
 
     /* Soft under-glow ring into the void */
     DrawCircle3D((Vector3){0.0f, -0.55f, 0.0f}, radius * 1.08f, (Vector3){1.0f, 0.0f, 0.0f}, 90.0f,

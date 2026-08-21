@@ -1,7 +1,10 @@
 #include "render/menu.h"
+#include "render/ui.h"
 
 #include "audio/audio.h"
 #include "core/game.h"
+#include "core/daily.h"
+#include "core/wager.h"
 #include "core/profile.h"
 #include "core/settings.h"
 #include "core/version.h"
@@ -113,8 +116,8 @@ static void md_menu_draw_brand_split(int cx, int y, int size, float alpha)
     }
     const char *left = "MIRROR";
     const char *right = " DUEL";
-    int lw = MeasureText(left, size);
-    int rw = MeasureText(right, size);
+    int lw = md_ui_measure(left, size);
+    int rw = md_ui_measure(right, size);
     int total = lw + rw;
     int x = cx - total / 2;
 
@@ -124,12 +127,12 @@ static void md_menu_draw_brand_split(int cx, int y, int size, float alpha)
     Color glow_m = Fade(kMercury, alpha * 0.38f);
 
     /* Ember / mercury bloom — dual offset for a heavier seal on the wordmark */
-    DrawText(left, x - 3, y + 3, size, Fade(kEmber, alpha * 0.22f));
-    DrawText(right, x + lw + 3, y + 3, size, Fade(kMercury, alpha * 0.20f));
-    DrawText(left, x - 2, y + 2, size, glow_e);
-    DrawText(right, x + lw + 2, y + 2, size, glow_m);
-    DrawText(left, x, y, size, ember);
-    DrawText(right, x + lw, y, size, merc);
+    md_ui_text(left, x - 3, y + 3, size, Fade(kEmber, alpha * 0.22f));
+    md_ui_text(right, x + lw + 3, y + 3, size, Fade(kMercury, alpha * 0.20f));
+    md_ui_text(left, x - 2, y + 2, size, glow_e);
+    md_ui_text(right, x + lw + 2, y + 2, size, glow_m);
+    md_ui_text(left, x, y, size, ember);
+    md_ui_text(right, x + lw, y, size, merc);
 
     /* Thin rift rule under the brand */
     int rule_y = y + size + 10;
@@ -216,9 +219,9 @@ static void md_menu_draw_memory_glyph(int cx, int cy, float alpha, float t)
 
 /* Soft mercury mask for Portrait Wall — defeated = cracked / dimmer. Shatter scars, never erases. */
 static void md_menu_draw_mercury_mask(float cx, float cy, float scale, bool defeated, bool invited,
-                                      bool scarred, float t)
+                                      bool scarred, float t, float fade)
 {
-    float a = defeated ? 0.42f : 0.82f;
+    float a = (defeated ? 0.42f : 0.82f) * fade;
     if (scarred) {
         a *= 0.88f;
     }
@@ -230,7 +233,7 @@ static void md_menu_draw_mercury_mask(float cx, float cy, float scale, bool defe
     float ry = 14.0f * scale;
 
     if (invited && !defeated) {
-        float breath = 0.35f + 0.25f * (0.5f + 0.5f * sinf(t * 2.1f));
+        float breath = (0.35f + 0.25f * (0.5f + 0.5f * sinf(t * 2.1f))) * fade;
         DrawEllipse((int)cx, (int)cy, rx + 4.0f * scale, ry + 4.0f * scale, Fade(kEmber, breath));
     }
 
@@ -260,7 +263,7 @@ static void md_menu_draw_mercury_mask(float cx, float cy, float scale, bool defe
     }
 }
 
-static void md_menu_draw_portrait_wall(const MdGame *game, int sw, int sh, float t)
+static void md_menu_draw_portrait_wall(const MdGame *game, int sw, int sh, float t, float hub_a)
 {
     if (game == NULL || !md_facet_any_owned(&game->facets)) {
         return;
@@ -292,7 +295,13 @@ static void md_menu_draw_portrait_wall(const MdGame *game, int sw, int sh, float
         const MdFacetSlot *s = &game->facets.slots[slot];
         bool invited = (slot == game->facets.invite_slot);
         float cy = start_y + (float)i * gap;
-        md_menu_draw_mercury_mask(wall_x, cy, scale, s->defeated, invited, scarred, t);
+        md_menu_draw_mercury_mask(wall_x, cy, scale, s->defeated, invited, scarred, t, hub_a);
+        /* Name the face so a lone mask reads as collection slot, not a glitch. */
+        if (!s->defeated && s->title[0] != '\0') {
+            int tw = md_ui_measure(s->title, 11);
+            md_ui_text(s->title, (int)wall_x - tw / 2, (int)(cy + 18.0f * scale), 11,
+                       Fade(kMercurySoft, 0.60f * hub_a));
+        }
     }
 }
 
@@ -702,15 +711,13 @@ void md_menu_draw(const MdGame *game)
 
         float pulse = 0.50f + 0.50f * (0.5f + 0.5f * sinf(t * 1.8f));
         const char *tag = "OBSIDIAN RIFT";
-        int tw = MeasureText(tag, 18);
-        DrawText(tag, (sw - tw) / 2, below, 18,
-                 Fade((Color){155, 160, 165, 255}, a * 0.62f * pulse));
+        int tw = md_ui_measure(tag, 18);
+        md_ui_text(tag, (sw - tw) / 2, below, 18, Fade((Color){155, 160, 165, 255}, a * 0.62f * pulse));
 
         char ver[72];
         snprintf(ver, sizeof(ver), "v%s  ·  %s", MD_VERSION_STRING, MD_VERSION_CODENAME);
-        int vw = MeasureText(ver, 14);
-        DrawText(ver, (sw - vw) / 2, below + 26, 14,
-                 Fade(kMercurySoft, a * 0.42f * (0.75f + 0.25f * pulse)));
+        int vw = md_ui_measure(ver, 14);
+        md_ui_text(ver, (sw - vw) / 2, below + 26, 14, Fade(kMercurySoft, a * 0.42f * (0.75f + 0.25f * pulse)));
         return;
     }
 
@@ -753,11 +760,37 @@ void md_menu_draw(const MdGame *game)
     if (md_facet_any_owned(&game->facets)) {
         chron_y += 16;
     }
-    int cw = MeasureText(chronicle, 18);
-    DrawText(chronicle, (sw - cw) / 2, chron_y, 18, Fade(kStone, 0.88f * hub_a));
+    int cw = md_ui_measure(chronicle, 18);
+    md_ui_text(chronicle, (sw - cw) / 2, chron_y, 18, Fade(kStone, 0.88f * hub_a));
 
+    /* Daily Mirror tag — today's modifier + streak, quiet under the chronicle. */
+    {
+        int mod = md_daily_modifier(&game->profile);
+        if (mod > 0 && game->profile.daily_streak >= 0) {
+            char daily[96];
+            snprintf(daily, sizeof(daily), "TODAY'S RIFT  ·  %s  ·  streak %d",
+                     md_daily_name(mod), game->profile.daily_streak);
+            int dw = md_ui_measure(daily, 14);
+            md_ui_text(daily, (sw - dw) / 2, sh - 352, 14,
+                       Fade((Color){150, 210, 230, 255}, 0.80f * hub_a));
+        }
+    }
+
+    /* Letter from Tomorrow — rare foreshadow whisper, once a day at most. */
+    {
+        static bool s_letter_tried = false;
+        if (!s_letter_tried && t > 4.0f) {
+            s_letter_tried = true;
+            char letter[96];
+            if (md_letter_tomorrow(&game->profile, letter, (int)sizeof(letter))) {
+                MdGame *mut = (MdGame *)game; /* whisper is presentation state */
+                snprintf(mut->menu.whisper, sizeof(mut->menu.whisper), "%s", letter);
+                mut->menu.whisper_timer = 5.0f;
+            }
+        }
+    }
     /* Portrait Wall — owned facets as mercury masks along the left edge (no stats grid). */
-    md_menu_draw_portrait_wall(game, sw, sh, t);
+    md_menu_draw_portrait_wall(game, sw, sh, t, hub_a);
 
     /* Whisper — soft mercury breath when earned */
     if (game->menu.whisper_timer > 0.0f && game->menu.whisper[0] != '\0') {
@@ -772,18 +805,17 @@ void md_menu_draw(const MdGame *game)
             }
         }
         float breath = 0.70f + 0.30f * (0.5f + 0.5f * sinf(t * 1.8f));
-        int ww = MeasureText(game->menu.whisper, 20);
-        DrawText(game->menu.whisper, (sw - ww) / 2, chron_y + 28, 20,
-                 Fade(kMercurySoft, fade * breath * hub_a));
+        int ww = md_ui_measure(game->menu.whisper, 20);
+        md_ui_text(game->menu.whisper, (sw - ww) / 2, chron_y + 28, 20, Fade(kMercurySoft, fade * breath * hub_a));
     }
 
     /* Soft first-run hint — one line near the menu, never blocks. */
     if (!game->profile.tutorial_done) {
         float breath = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 1.7f));
         const char *tip = "New to the rift?  DUEL opens a short lesson  ·  Esc in stare skips";
-        int tip_w = MeasureText(tip, 16);
+        int tip_w = md_ui_measure(tip, 16);
         int tip_y = chron_y + ((game->menu.whisper_timer > 0.0f) ? 56 : 30);
-        DrawText(tip, (sw - tip_w) / 2, tip_y, 16, Fade(kEmber, (0.50f + 0.35f * breath) * hub_a));
+        md_ui_text(tip, (sw - tip_w) / 2, tip_y, 16, Fade(kEmber, (0.50f + 0.35f * breath) * hub_a));
     }
 
     /* Menu stack — bottom-anchored so rows clear the mid-frame twins. */
@@ -828,7 +860,7 @@ void md_menu_draw(const MdGame *game)
         }
 
         int size = primary ? (sel ? 34 : 30) : (sel ? 22 : 18);
-        int lw = MeasureText(label, size);
+        int lw = md_ui_measure(label, size);
         int x = (sw - lw) / 2;
         /* DUEL at stack top; secondary rows step tightly under it. */
         int y = primary ? stack_y : (stack_y + duel_gap + (i - 1) * row_h);
@@ -842,7 +874,7 @@ void md_menu_draw(const MdGame *game)
             if (sel) {
                 glow = facet_fresh ? (0.55f + 0.35f * cta_pulse) : (0.38f + 0.22f * cta_pulse);
             }
-            DrawText(label, x - 1, y + 1, size, Fade(kEmber, glow * 0.55f * hub_a));
+            md_ui_text(label, x - 1, y + 1, size, Fade(kEmber, glow * 0.55f * hub_a));
             if (sel) {
                 DrawRectangle(x - 14, y + size / 2 - 1, 6, 3,
                               Fade(kEmber, (0.55f + 0.25f * cta_pulse) * hub_a));
@@ -850,8 +882,8 @@ void md_menu_draw(const MdGame *game)
             c = Fade(facet_fresh ? kEmberHot : kEmber, (0.72f + glow * 0.35f) * hub_a);
             if (sel && md_facet_owned_count(&game->facets) > 1) {
                 const char *hint = "< >";
-                int hw = MeasureText(hint, 14);
-                DrawText(hint, x + lw + 10, y + (size - 14) / 2, 14, Fade(kStoneDim, 0.65f * hub_a));
+                int hw = md_ui_measure(hint, 14);
+                md_ui_text(hint, x + lw + 10, y + (size - 14) / 2, 14, Fade(kStoneDim, 0.65f * hub_a));
                 (void)hw;
             }
         } else if (i == MD_MENU_SHATTER && game->menu.shatter_confirm) {
@@ -861,7 +893,7 @@ void md_menu_draw(const MdGame *game)
             c = Fade(kEmberHot, glow * hub_a);
             if (sel) {
                 /* Ember halo behind DUEL */
-                DrawText(label, x - 1, y + 1, size, Fade(kEmber, (0.35f + 0.25f * cta_pulse) * hub_a));
+                md_ui_text(label, x - 1, y + 1, size, Fade(kEmber, (0.35f + 0.25f * cta_pulse) * hub_a));
                 DrawRectangle(x - 18, y + size + 6, lw + 36, 2,
                               Fade(kEmber, (0.40f + 0.35f * cta_pulse) * hub_a));
             }
@@ -872,6 +904,6 @@ void md_menu_draw(const MdGame *game)
             c = Fade(kStoneDim, 0.75f * hub_a);
         }
 
-        DrawText(label, x, y, size, c);
+        md_ui_text(label, x, y, size, c);
     }
 }

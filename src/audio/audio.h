@@ -56,6 +56,12 @@ bool md_audio_is_muted(void);
 /* Switch scene playlist track (crossfade). MD_MUSIC_NONE stops music. */
 void md_audio_set_music(MdMusicId id);
 
+/* Duck the music bed only — hits and UI stay full. Ramps run smoothly in
+ * md_audio_update over fade_s (<= 0 snaps). Ducked target gain is 0;
+ * md_audio_unduck restores the normal bed level. */
+void md_audio_duck(float fade_s);
+void md_audio_unduck(float fade_s);
+
 /* Pick playlist id from current scene + fight flags. */
 MdMusicId md_audio_pick_music(const MdGame *game);
 

@@ -1,4 +1,5 @@
 #include "render/riftrun_ui.h"
+#include "render/ui.h"
 
 #include "audio/audio.h"
 #include "fight/input.h"
@@ -154,27 +155,26 @@ void md_riftrun_ui_draw(const MdGame *game)
     DrawRectangle(0, 0, sw, 8, Fade(kEmber, 0.12f + 0.06f * pulse));
     DrawRectangle(0, sh - 8, sw, 8, Fade(kMercury, 0.10f + 0.05f * pulse));
 
-    DrawText("MIRROR DUEL", (sw - MeasureText("MIRROR DUEL", 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
+    md_ui_text("MIRROR DUEL", (sw - md_ui_measure("MIRROR DUEL", 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
 
     const char *title = "RIFT RUN";
     int title_size = 42;
-    int tw = MeasureText(title, title_size);
+    int tw = md_ui_measure(title, title_size);
     int title_x = (sw - tw) / 2;
     int title_y = 52;
     DrawRectangle(title_x, title_y + title_size + 6, tw, 3, Fade(kEmber, 0.35f + 0.45f * ember_line));
     DrawRectangle(title_x + (int)(tw * 0.15f), title_y + title_size + 6, (int)(tw * 0.70f), 3,
                   Fade(kEmberHot, 0.55f + 0.40f * ember_line));
-    DrawText(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
-    DrawText(title, title_x, title_y, title_size, kTitle);
+    md_ui_text(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
+    md_ui_text(title, title_x, title_y, title_size, kTitle);
 
     char sub[96];
     snprintf(sub, sizeof(sub), "Best node %d  ·  Clears %d  ·  Nine fights. One brain.",
              game->riftrun.best_nodes, game->riftrun.clears);
-    DrawText(sub, (sw - MeasureText(sub, 18)) / 2, 112, 18, kMuted);
+    md_ui_text(sub, (sw - md_ui_measure(sub, 18)) / 2, 112, 18, kMuted);
 
     if (game->rift_lobby.mode == 1) {
-        DrawText("FACE RUN GHOST", (sw - MeasureText("FACE RUN GHOST", 22)) / 2, 150, 22,
-                 kMercuryHot);
+        md_ui_text("FACE RUN GHOST", (sw - md_ui_measure("FACE RUN GHOST", 22)) / 2, 150, 22, kMercuryHot);
         int n = md_riftrun_ghost_count();
         float y = 200.0f;
         for (int i = 0; i < n; ++i) {
@@ -191,17 +191,15 @@ void md_riftrun_ui_draw(const MdGame *game)
                 DrawRectangle(48, (int)y - 4, sw - 96, 32, (Color){22, 18, 16, 220});
                 DrawRectangle(48, (int)y - 4, 4, 32, Fade(kEmber, 0.7f + 0.3f * pulse));
             }
-            DrawText(row, 64, (int)y, 20, c);
+            md_ui_text(row, 64, (int)y, 20, c);
             y += 36.0f;
         }
         bool back_sel = (game->rift_lobby.cursor == n);
         if (back_sel) {
             DrawRectangle(48, (int)y + 4, sw - 96, 32, (Color){22, 18, 16, 220});
         }
-        DrawText("Back", 64, (int)y + 8, 20, back_sel ? kEmberHot : kMuted);
-        DrawText("Enter · A  rematch  ·  Back · B  lobby",
-                 (sw - MeasureText("Enter · A  rematch  ·  Back · B  lobby", 16)) / 2, sh - 48, 16,
-                 Fade(kMuted, 0.90f));
+        md_ui_text("Back", 64, (int)y + 8, 20, back_sel ? kEmberHot : kMuted);
+        md_ui_text("Enter · A  rematch  ·  Back · B  lobby", (sw - md_ui_measure("Enter · A  rematch  ·  Back · B  lobby", 16)) / 2, sh - 48, 16, Fade(kMuted, 0.90f));
         return;
     }
 
@@ -226,18 +224,15 @@ void md_riftrun_ui_draw(const MdGame *game)
             DrawRectangle(48, (int)y - 6, sw - 96, 40, (Color){22, 18, 16, 220});
             DrawRectangle(48, (int)y - 6, 4, 40, Fade(kEmber, 0.7f + 0.3f * pulse));
         }
-        DrawText(rows[i], 64, (int)y, 24, c);
+        md_ui_text(rows[i], 64, (int)y, 24, c);
         if (can_continue && i == 0 && sel) {
-            DrawText("Crash resume — same seed, same stack", 64, (int)y + 26, 14,
-                     Fade(kMercury, 0.85f));
+            md_ui_text("Crash resume — same seed, same stack", 64, (int)y + 26, 14, Fade(kMercury, 0.85f));
             y += 18.0f;
         }
         y += 48.0f;
     }
 
-    DrawText("Armory once. Draft after each win. Lose ends the run.",
-             (sw - MeasureText("Armory once. Draft after each win. Lose ends the run.", 16)) / 2,
-             sh - 48, 16, Fade(kMuted, 0.85f));
+    md_ui_text("Armory once. Draft after each win. Lose ends the run.", (sw - md_ui_measure("Armory once. Draft after each win. Lose ends the run.", 16)) / 2, sh - 48, 16, Fade(kMuted, 0.85f));
 }
 
 void md_riftrun_draft_update(MdGame *game)
@@ -279,31 +274,29 @@ void md_riftrun_draft_draw(const MdGame *game)
     DrawRectangle(0, 0, sw, 8, Fade(kEmber, 0.12f + 0.06f * pulse));
     DrawRectangle(0, sh - 8, sw, 8, Fade(kMercury, 0.10f + 0.05f * pulse));
 
-    DrawText("MIRROR DUEL", (sw - MeasureText("MIRROR DUEL", 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
+    md_ui_text("MIRROR DUEL", (sw - md_ui_measure("MIRROR DUEL", 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
 
     char head[64];
     snprintf(head, sizeof(head), "DRAFT  ·  Node %d cleared", rr->node);
-    int hw = MeasureText(head, 28);
+    int hw = md_ui_measure(head, 28);
     int hx = (sw - hw) / 2;
     DrawRectangle(hx, 78, hw, 3, Fade(kEmber, 0.35f + 0.45f * ember_line));
-    DrawText(head, hx + 1, 49, 28, Fade(BLACK, 0.45f));
-    DrawText(head, hx, 48, 28, kTitle);
-    DrawText("Pick one mutation. It stacks for the rest of the run.",
-             (sw - MeasureText("Pick one mutation. It stacks for the rest of the run.", 16)) / 2,
-             92, 16, kMuted);
+    md_ui_text(head, hx + 1, 49, 28, Fade(BLACK, 0.45f));
+    md_ui_text(head, hx, 48, 28, kTitle);
+    md_ui_text("Pick one mutation. It stacks for the rest of the run.", (sw - md_ui_measure("Pick one mutation. It stacks for the rest of the run.", 16)) / 2, 92, 16, kMuted);
 
     /* Stack strip */
     if (rr->stack_count > 0) {
         int x = 48;
-        DrawText("STACK", x, 118, 14, kMercury);
+        md_ui_text("STACK", x, 118, 14, kMercury);
         x += 56;
         for (int i = 0; i < rr->stack_count; ++i) {
             const char *nm = md_riftrun_mut_name(rr->stack[i]);
-            int w = MeasureText(nm, 14) + 16;
+            int w = md_ui_measure(nm, 14) + 16;
             DrawRectangle(x, 114, w, 22, (Color){24, 22, 20, 230});
             DrawRectangleLinesEx((Rectangle){(float)x, 114.0f, (float)w, 22.0f}, 1.0f,
                                  Fade(kPanelEdge, 0.8f));
-            DrawText(nm, x + 8, 118, 14, kHint);
+            md_ui_text(nm, x + 8, 118, 14, kHint);
             x += w + 8;
             if (x > sw - 80) {
                 break;
@@ -326,7 +319,7 @@ void md_riftrun_draft_draw(const MdGame *game)
             DrawRectangle(x, card_y, 4, card_h, Fade(kEmber, 0.7f + 0.3f * pulse));
         }
         if (id == MD_MUT_NONE) {
-            DrawText("—", x + card_w / 2 - 8, card_y + card_h / 2, 28, kMuted);
+            md_ui_text("—", x + card_w / 2 - 8, card_y + card_h / 2, 28, kMuted);
             continue;
         }
         const MdMutationDef *d = md_riftrun_mut_def(id);
@@ -342,17 +335,15 @@ void md_riftrun_draft_draw(const MdGame *game)
             kind = "BOON";
             kind_c = kMercuryHot;
         }
-        DrawText(kind, x + 16, card_y + 18, 14, kind_c);
-        DrawText(d->name, x + 16, card_y + 48, 26, sel ? kEmberHot : kTitle);
-        DrawText(d->blurb, x + 16, card_y + 96, 16, kHint);
+        md_ui_text(kind, x + 16, card_y + 18, 14, kind_c);
+        md_ui_text(d->name, x + 16, card_y + 48, 26, sel ? kEmberHot : kTitle);
+        md_ui_text(d->blurb, x + 16, card_y + 96, 16, kHint);
         if (d->next_only) {
-            DrawText("Next fight only", x + 16, card_y + card_h - 36, 14, kEmber);
+            md_ui_text("Next fight only", x + 16, card_y + card_h - 36, 14, kEmber);
         } else if (d->stackable) {
-            DrawText("Stacks +", x + 16, card_y + card_h - 36, 14, kMercury);
+            md_ui_text("Stacks +", x + 16, card_y + card_h - 36, 14, kMercury);
         }
     }
 
-    DrawText("Enter · A  take  ·  Back · B  give up run",
-             (sw - MeasureText("Enter · A  take  ·  Back · B  give up run", 16)) / 2, sh - 42, 16,
-             Fade(kMuted, 0.9f));
+    md_ui_text("Enter · A  take  ·  Back · B  give up run", (sw - md_ui_measure("Enter · A  take  ·  Back · B  give up run", 16)) / 2, sh - 42, 16, Fade(kMuted, 0.9f));
 }

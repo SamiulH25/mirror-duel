@@ -2,6 +2,8 @@
 #include "fight/aim.h"
 #include "fight/input.h"
 
+#include "arena/arena_collision.h"
+#include "arena/arena_def.h"
 #include "audio/audio.h"
 #include "weapons/weapons.h"
 
@@ -39,6 +41,8 @@ static const float MD_VFX_CLASH_LIFE = 0.30f;
 static const float MD_VFX_TRAIL_LIFE = 0.20f;
 static const float MD_VFX_FINISHER_LIFE = 0.50f;
 static const float MD_VFX_AOE_LIFE = 0.40f;
+static const float MD_VFX_PARRY_LIFE = 0.32f;   /* Mind Games parry burst */
+static const float MD_VFX_SPLAT_LIFE = 0.36f;   /* wall-impact dust ring */
 
 /* Impact juice tiers — keep light < heavy < finisher readable without touching weapons.c. */
 static const float MD_HIT_SPARK_LIGHT = 0.75f;
@@ -48,6 +52,12 @@ static const float MD_HIT_SPARK_BLOCK = 0.55f;
 static const float MD_KO_SHAKE = 0.92f;
 static const float MD_CLASH_HITSTOP = 0.11f;
 static const float MD_CLASH_SHAKE = 0.48f;
+
+/* Mind Games wall-splat: a heavy sends them flying — a wall ends the flight. */
+static const float MD_SPLAT_SPEED = 6.5f;    /* victim speed that can splat */
+static const float MD_SPLAT_STUN = 0.35f;    /* extra stun on impact */
+static const float MD_SPLAT_MIN_KILL = 0.75f; /* min u/s eaten by the wall */
+static const float MD_SPLAT_STRENGTH = 1.30f;
 
 static Vector3 md_attack_facing_dir(const MdFighter *f)
 {
@@ -181,6 +191,41 @@ void md_combat_add_meter(MdFighter *f, float amount)
     }
 }
 
+/* Twin Meter daily mod — every scrap of finisher meter counts double. */
+float md_combat_meter_gain(const MdFightState *fight, float amount)
+{
+    if (fight != NULL && fight->daily_mod == 2) {
+        amount *= 2.0f;
+    }
+    return amount;
+}
+
+bool md_combat_heavy_charging_past(const MdFighter *f, float frac)
+{
+    if (f == NULL || f->attack.kind != MD_ATK_HEAVY) {
+        return false;
+    }
+    if (f->attack.phase == MD_PHASE_CHARGE) {
+        return f->attack.phase_timer >= frac * MD_BOW_MAX_CHARGE;
+    }
+    if (f->attack.phase == MD_PHASE_STARTUP) {
+        float full =
+            md_weapon_phase_duration(f->weapon, MD_ATK_HEAVY, MD_PHASE_STARTUP);
+        return full > 0.0f && f->attack.phase_timer <= (1.0f - frac) * full;
+    }
+    return false;
+}
+
+bool md_combat_startup_in_first(const MdFighter *f, float frac)
+{
+    if (f == NULL || f->attack.phase != MD_PHASE_STARTUP ||
+        f->attack.kind == MD_ATK_NONE) {
+        return false;
+    }
+    float full = md_weapon_phase_duration(f->weapon, f->attack.kind, MD_PHASE_STARTUP);
+    return full > 0.0f && f->attack.phase_timer >= (1.0f - frac) * full;
+}
+
 /* Lower score = better eviction candidate. Trails/sparks first; protect finishers. */
 static int md_vfx_evict_score(const MdVfxEvent *e)
 {
@@ -239,6 +284,12 @@ void md_combat_push_vfx(MdFightState *fight, MdVfxKind kind, Vector3 pos, Vector
         break;
     case MD_VFX_AOE_RING:
         life = MD_VFX_AOE_LIFE;
+        break;
+    case MD_VFX_PARRY:
+        life = MD_VFX_PARRY_LIFE;
+        break;
+    case MD_VFX_WALL_SPLAT:
+        life = MD_VFX_SPLAT_LIFE;
         break;
     case MD_VFX_SPARK:
     default:
@@ -538,6 +589,52 @@ static Vector3 md_combat_knockback_dir(const MdFighter *attacker, const MdFighte
     return dir;
 }
 
+/* Hush rounds drag: every beat of frozen time stretches. */
+static float md_hush_hitstop(const MdFightState *fight, float t)
+{
+    if (fight != NULL && (fight->hush_round || fight->daily_mod == 3)) {
+        t *= 1.5f;
+    }
+    return t;
+}
+
+/* Heavy knockback into a wall segment: splat — extra stun, dead carry, dust. */
+static void md_combat_wall_splat(MdFightState *fight, MdFighter *defender)
+{
+    if (fight == NULL) {
+        return;
+    }
+    float pre_x = defender->velocity.x;
+    float pre_z = defender->velocity.z;
+    float speed = sqrtf(pre_x * pre_x + pre_z * pre_z);
+    if (speed <= MD_SPLAT_SPEED) {
+        return;
+    }
+    const MdArenaDef *arena = md_arena_get(md_arena_clamp_id(fight->arena_id));
+    if (arena == NULL) {
+        return;
+    }
+    float px = defender->position.x;
+    float pz = defender->position.z;
+    float vx = pre_x;
+    float vz = pre_z;
+    md_arena_resolve_walls(arena, &px, &pz, &vx, &vz, defender->radius);
+    if (speed - sqrtf(vx * vx + vz * vz) < MD_SPLAT_MIN_KILL) {
+        return; /* grazed the wall, not a splat */
+    }
+
+    /* Kill the into-wall carry now so the body drops at the stone. */
+    defender->velocity.x = vx;
+    defender->velocity.z = vz;
+    defender->hit_stun += MD_SPLAT_STUN;
+
+    Vector3 contact = {px, 0.9f, pz};
+    Vector3 into = {pre_x / speed, 0.0f, pre_z / speed};
+    md_combat_push_vfx(fight, MD_VFX_WALL_SPLAT, contact, into, MD_SPLAT_STRENGTH,
+                       defender->ember_team);
+    md_input_rumble(fight->rumble_enabled, 0.35f, 0.60f, 0.14f);
+}
+
 static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker, MdFighter *defender,
                                        float damage, float knockback, float hit_stun, float hitstop,
                                        float shake, Vector3 dir, Vector3 contact, bool from_projectile)
@@ -594,7 +691,7 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
 
         /* Shield (and any high meter_on_block) gains meter on blocked incoming. */
         const MdWeaponDef *ddef = md_weapon_def(defender->weapon);
-        md_combat_add_meter(defender, ddef->meter_on_block);
+        md_combat_add_meter(defender, md_combat_meter_gain(fight, ddef->meter_on_block));
     } else {
         defender->hit_stun = hit_stun;
         defender->blocking = false;
@@ -620,6 +717,10 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
         }
 
         memset(&defender->attack, 0, sizeof(defender->attack));
+
+        if (heavy) {
+            md_combat_wall_splat(fight, defender);
+        }
 
         float spark_str = MD_HIT_SPARK_LIGHT;
         if (is_finisher) {
@@ -660,11 +761,12 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
     if (attacker->attack.kind == MD_ATK_FINISHER) {
         meter_gain = 0.0f; /* already spent */
     }
-    md_combat_add_meter(attacker, meter_gain);
+    md_combat_add_meter(attacker, md_combat_meter_gain(fight, meter_gain));
 
     md_audio_play_hit(heavy, blocked, attacker->ember_team);
 
-    fight->hitstop_timer = hitstop;
+    float stop = md_hush_hitstop(fight, hitstop);
+    fight->hitstop_timer = stop;
     if (blocked) {
         shake *= 0.55f;
         fight->hitstop_timer *= 0.75f;
@@ -693,7 +795,7 @@ static void md_combat_apply_damage_hit(MdFightState *fight, MdFighter *attacker,
         if (MD_KO_SHAKE > fight->camera_shake) {
             fight->camera_shake = MD_KO_SHAKE;
         }
-        fight->hitstop_timer = hitstop > 0.18f ? hitstop : 0.18f;
+        fight->hitstop_timer = stop > 0.18f ? stop : 0.18f;
     }
 }
 
@@ -761,7 +863,7 @@ void md_combat_resolve_hits(MdFightState *fight)
                 md_combat_push_vfx(fight, MD_VFX_SPARK, mid, dir, 1.2f, a->ember_team);
                 md_combat_push_vfx(fight, MD_VFX_SPARK, mid, (Vector3){-dir.x, 0.0f, -dir.z}, 1.2f,
                                    b->ember_team);
-                fight->hitstop_timer = MD_CLASH_HITSTOP;
+                fight->hitstop_timer = md_hush_hitstop(fight, MD_CLASH_HITSTOP);
                 if (MD_CLASH_SHAKE > fight->camera_shake) {
                     fight->camera_shake = MD_CLASH_SHAKE;
                 }

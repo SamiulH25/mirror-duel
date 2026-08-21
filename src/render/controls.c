@@ -1,4 +1,5 @@
 #include "render/controls.h"
+#include "render/ui.h"
 
 #include "audio/audio.h"
 #include "fight/input.h"
@@ -103,22 +104,20 @@ void md_controls_draw(const MdGame *game)
     DrawRectangle(0, sh - 8, sw, 8, Fade(kMercury, 0.10f + 0.05f * pulse));
 
     const char *brand = "MIRROR DUEL";
-    DrawText(brand, (sw - MeasureText(brand, 18)) / 2, 36, 18, Fade(kMuted, 0.85f));
+    md_ui_text(brand, (sw - md_ui_measure(brand, 18)) / 2, 36, 18, Fade(kMuted, 0.85f));
 
     const char *title = "CONTROLS";
     int title_size = 48;
-    int tw = MeasureText(title, title_size);
+    int tw = md_ui_measure(title, title_size);
     int title_x = (sw - tw) / 2;
     int title_y = 62;
     DrawRectangle(title_x, title_y + title_size + 6, tw, 3, Fade(kEmber, 0.35f + 0.45f * ember_line));
     DrawRectangle(title_x + (int)(tw * 0.15f), title_y + title_size + 6, (int)(tw * 0.70f), 3,
                   Fade(kEmberHot, 0.55f + 0.40f * ember_line));
-    DrawText(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
-    DrawText(title, title_x, title_y, title_size, kTitle);
+    md_ui_text(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
+    md_ui_text(title, title_x, title_y, title_size, kTitle);
 
-    DrawText("Remap combat binds — WASD / mouse aim / sticks stay fixed",
-             (sw - MeasureText("Remap combat binds — WASD / mouse aim / sticks stay fixed", 18)) / 2,
-             128, 18, kMuted);
+    md_ui_text("Remap combat binds — WASD / mouse aim / sticks stay fixed", (sw - md_ui_measure("Remap combat binds — WASD / mouse aim / sticks stay fixed", 18)) / 2, 128, 18, kMuted);
 
     const int row_w = 640;
     const int row_h = 56;
@@ -147,13 +146,13 @@ void md_controls_draw(const MdGame *game)
         }
 
         const char *name = md_input_bind_name((MdActionBind)i);
-        DrawText(name, origin_x + 28, y + 16, 22, hot ? kEmberHot : kTitle);
+        md_ui_text(name, origin_x + 28, y + 16, 22, hot ? kEmberHot : kTitle);
 
         if (row_listen) {
             float blink = 0.55f + 0.45f * (0.5f + 0.5f * sinf(t * 8.0f));
             const char *listen = "listening…";
-            int lw = MeasureText(listen, 20);
-            DrawText(listen, origin_x + row_w - lw - 24, y + 18, 20, Fade(kEmberHot, blink));
+            int lw = md_ui_measure(listen, 20);
+            md_ui_text(listen, origin_x + row_w - lw - 24, y + 18, 20, Fade(kEmberHot, blink));
         } else {
             char binds[128];
             const char *mouse = md_input_bind_mouse_label((MdActionBind)i);
@@ -166,8 +165,8 @@ void md_controls_draw(const MdGame *game)
                          md_input_bind_key_label((MdActionBind)i),
                          md_input_bind_pad_label((MdActionBind)i));
             }
-            int bw = MeasureText(binds, 20);
-            DrawText(binds, origin_x + row_w - bw - 24, y + 18, 20, hot ? kHint : Fade(kHint, 0.75f));
+            int bw = md_ui_measure(binds, 20);
+            md_ui_text(binds, origin_x + row_w - bw - 24, y + 18, 20, hot ? kHint : Fade(kHint, 0.75f));
         }
     }
 
@@ -179,10 +178,9 @@ void md_controls_draw(const MdGame *game)
                          (Color){70, 62, 54, 255});
 
     if (listening) {
-        DrawText("Press a key, mouse button, or gamepad button  ·  Esc / Back cancel", 60, ly + 26,
-                 18, kEmberHot);
+        md_ui_text("Press a key, mouse button, or gamepad button  ·  Esc / Back cancel", 60, ly + 26, 18, kEmberHot);
     } else {
-        DrawText("SELECT  Up/Down · W/S  |  CONFIRM  Enter · Space / A", 60, ly + 14, 18, kHint);
-        DrawText("R reset defaults  ·  Esc / Back return", 60, ly + 42, 18, Fade(kMuted, 0.95f));
+        md_ui_text("SELECT  Up/Down · W/S  |  CONFIRM  Enter · Space / A", 60, ly + 14, 18, kHint);
+        md_ui_text("R reset defaults  ·  Esc / Back return", 60, ly + 42, 18, Fade(kMuted, 0.95f));
     }
 }

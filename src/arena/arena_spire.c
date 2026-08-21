@@ -16,6 +16,12 @@ static const MdArenaBridge s_spire_bridges[] = {
     {.ax = 0.0f, .az = 1.2f, .bx = 0.0f, .bz = 11.0f, .half_width = 1.55f},
 };
 
+/* P14 — Rift vent mid main span: the stone breathes upward here and a
+ * dash rides the exhale (+45% boost). */
+static const MdArenaZone s_spire_zones[] = {
+    {.pos = {4.0f, 0.0f, 0.0f}, .radius = 1.6f, .kind = MD_ZONE_VENT},
+};
+
 static const MdArenaDef s_spire = {
     .id = MD_ARENA_SPIRE_WALK,
     .name = "Spire Walk",
@@ -36,6 +42,8 @@ static const MdArenaDef s_spire = {
     .bridge_count = 3,
     .bridges = s_spire_bridges,
     .spawn_pad_radius = 2.2f,
+    .zone_count = (int)(sizeof(s_spire_zones) / sizeof(s_spire_zones[0])),
+    .zones = s_spire_zones,
 };
 
 const MdArenaDef *md_arena_def_spire_walk(void)

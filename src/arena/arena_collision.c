@@ -1,5 +1,7 @@
 #include "arena/arena_collision.h"
 
+#include "arena/living_floor.h"
+
 #include <math.h>
 
 #ifndef MD_PI
@@ -31,10 +33,22 @@ static bool md_arena_on_spawn_pad(const MdArenaDef *def, float x, float z)
 
 static bool md_arena_in_any_hole(const MdArenaDef *def, float x, float z)
 {
+    float widen = md_arena_livingfloor_widen(def);
     for (int i = 0; i < def->hole_count; ++i) {
         const MdArenaHole *h = &def->holes[i];
         float r = h->radius;
+        /* Living Floor: Crown's well grows from its lip outward. */
+        if (widen > 0.0f && h->cx == 0.0f && h->cz == 0.0f) {
+            r += widen;
+        }
         if (md_arena_dist2(x, z, h->cx, h->cz) <= r * r) {
+            return true;
+        }
+    }
+    /* Living Floor: Classic's fresh tear. */
+    MdArenaHole extra;
+    if (md_arena_livingfloor_extra_hole(def, &extra)) {
+        if (md_arena_dist2(x, z, extra.cx, extra.cz) <= extra.radius * extra.radius) {
             return true;
         }
     }
@@ -87,8 +101,19 @@ bool md_arena_is_walkable(const MdArenaDef *def, float x, float z)
             return false;
         }
         return !md_arena_in_any_hole(def, x, z);
-    case MD_FLOOR_WALLED_DISK:
     case MD_FLOOR_DISK:
+        /* Open disk: def holes are empty, but a Living Floor tear must
+         * bite (behavior-identical while dormant). */
+        if (horiz > outer) {
+            return false;
+        }
+        return !md_arena_in_any_hole(def, x, z);
+    case MD_FLOOR_WALLED_DISK:
+        /* Sealed rim, but holes still drink (Eclipse Well). */
+        if (horiz > outer) {
+            return false;
+        }
+        return !md_arena_in_any_hole(def, x, z);
     default:
         return horiz <= outer;
     }
@@ -121,12 +146,23 @@ bool md_arena_should_fall(const MdArenaDef *def, float x, float z)
         }
         return false;
     case MD_FLOOR_WALLED_DISK:
-        /* Walls keep you in; only fall if somehow past outer and rim_lethal. */
+        /* Sealed rim, but holes still drink (Eclipse Well). */
+        if (md_arena_in_any_hole(def, x, z)) {
+            return true;
+        }
         if (def->rim_lethal && horiz > limit) {
             return true;
         }
         return false;
     case MD_FLOOR_DISK:
+        /* Same rule as walkable: only a Living Floor tear opens here. */
+        if (md_arena_in_any_hole(def, x, z)) {
+            return true;
+        }
+        if (def->rim_lethal && horiz > limit) {
+            return true;
+        }
+        return false;
     default:
         if (def->rim_lethal && horiz > limit) {
             return true;

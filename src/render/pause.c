@@ -1,4 +1,5 @@
 #include "render/pause.h"
+#include "render/ui.h"
 
 #include "audio/audio.h"
 #include "fight/input.h"
@@ -105,9 +106,9 @@ void md_pause_draw(const MdGame *game)
     DrawRectangle(0, sh / 2 + 117, sw, 3, Fade(kEmber, 0.30f + 0.20f * pulse));
 
     const char *title = "PAUSED";
-    int tw = MeasureText(title, 36);
-    DrawText(title, (sw - tw) / 2 + 1, sh / 2 - 96 + 1, 36, Fade(BLACK, 0.45f));
-    DrawText(title, (sw - tw) / 2, sh / 2 - 96, 36, kTitle);
+    int tw = md_ui_measure(title, 36);
+    md_ui_text(title, (sw - tw) / 2 + 1, sh / 2 - 96 + 1, 36, Fade(BLACK, 0.45f));
+    md_ui_text(title, (sw - tw) / 2, sh / 2 - 96, 36, kTitle);
 
     const char *labels[MD_PAUSE_ENTRY_COUNT] = {"RESUME", "MOVES", "RIFT HUB", "QUIT"};
     if (game->riftrun.active && !game->riftrun.ghost_rematch) {
@@ -117,12 +118,12 @@ void md_pause_draw(const MdGame *game)
         bool sel = (i == game->pause.cursor);
         Color c = sel ? kEmberHot : (Color){190, 180, 170, 220};
         int size = sel ? 26 : 20;
-        int lw = MeasureText(labels[i], size);
+        int lw = md_ui_measure(labels[i], size);
         int y = sh / 2 - 36 + i * 34;
         if (sel) {
             DrawRectangle((sw - lw) / 2 - 18, y + 4, 4, size - 4, Fade(kEmber, 0.70f + 0.25f * pulse));
         }
-        DrawText(labels[i], (sw - lw) / 2, y, size, c);
+        md_ui_text(labels[i], (sw - lw) / 2, y, size, c);
     }
 
     if (game->pause.show_moves) {
@@ -135,7 +136,7 @@ void md_pause_draw(const MdGame *game)
                              Fade(kEmber, 0.85f));
         DrawRectangle(px, py, panel_w, 3, Fade(kEmberHot, 0.55f + 0.30f * pulse));
 
-        DrawText("MOVES", sw / 2 - MeasureText("MOVES", 26) / 2, py + 18, 26, kEmberHot);
+        md_ui_text("MOVES", sw / 2 - md_ui_measure("MOVES", 26) / 2, py + 18, 26, kEmberHot);
 
         const MdFighter *pf = &game->fight.fighters[MD_FIGHTER_PLAYER];
         static const char *wn[4] = {"Ember Blades", "Rift Glaive", "Cinder Bow", "Mercury Shield"};
@@ -152,12 +153,12 @@ void md_pause_draw(const MdGame *game)
         }
         const char *wname = wn[wi];
         int wn_sz = 24;
-        int wn_w = MeasureText(wname, wn_sz);
+        int wn_w = md_ui_measure(wname, wn_sz);
         int wn_x = (sw - wn_w) / 2;
         int wn_y = py + 56;
         DrawRectangle(wn_x - 14, wn_y - 4, wn_w + 28, wn_sz + 10, (Color){22, 18, 14, 230});
         DrawRectangle(wn_x - 14, wn_y - 4, 3, wn_sz + 10, Fade(kEmber, 0.80f));
-        DrawText(wname, wn_x, wn_y, wn_sz, kTitle);
+        md_ui_text(wname, wn_x, wn_y, wn_sz, kTitle);
 
         int line_y = py + 108;
         for (int m = 0; m < 4; ++m) {
@@ -165,15 +166,14 @@ void md_pause_draw(const MdGame *game)
             if (blurb == NULL) {
                 break;
             }
-            int bw = MeasureText(blurb, 18);
-            DrawText(blurb, (sw - bw) / 2, line_y, 18, (Color){195, 185, 170, 235});
+            int bw = md_ui_measure(blurb, 18);
+            md_ui_text(blurb, (sw - bw) / 2, line_y, 18, (Color){195, 185, 170, 235});
             line_y += 32;
         }
 
-        DrawText("Esc closes moves", sw / 2 - MeasureText("Esc closes moves", 15) / 2, py + panel_h - 36,
-                 15, Fade(kMuted, 0.90f));
+        md_ui_text("Esc closes moves", sw / 2 - md_ui_measure("Esc closes moves", 15) / 2, py + panel_h - 36, 15, Fade(kMuted, 0.90f));
     }
 
     const char *hint = "Esc · Back  resume";
-    DrawText(hint, (sw - MeasureText(hint, 16)) / 2, sh / 2 + 110, 16, Fade(kMuted, 0.95f));
+    md_ui_text(hint, (sw - md_ui_measure(hint, 16)) / 2, sh / 2 + 110, 16, Fade(kMuted, 0.95f));
 }

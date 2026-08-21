@@ -1,4 +1,5 @@
 #include "render/trials_ui.h"
+#include "render/ui.h"
 
 #include "audio/audio.h"
 #include "core/settings.h"
@@ -112,36 +113,35 @@ void md_trials_ui_draw(const MdGame *game)
                   Fade(all_sealed ? kMercury : kMercury, 0.10f + 0.05f * pulse));
 
     const char *brand = "MIRROR DUEL";
-    DrawText(brand, (sw - MeasureText(brand, 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
+    md_ui_text(brand, (sw - md_ui_measure(brand, 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
 
     const char *title = "RIFT TRIALS";
     int title_size = 42;
-    int tw = MeasureText(title, title_size);
+    int tw = md_ui_measure(title, title_size);
     int title_x = (sw - tw) / 2;
     int title_y = 52;
     DrawRectangle(title_x, title_y + title_size + 6, tw, 3, Fade(kEmber, 0.35f + 0.45f * ember_line));
     DrawRectangle(title_x + (int)(tw * 0.15f), title_y + title_size + 6, (int)(tw * 0.70f), 3,
                   Fade(kEmberHot, 0.55f + 0.40f * ember_line));
-    DrawText(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
-    DrawText(title, title_x, title_y, title_size, kTitle);
+    md_ui_text(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
+    md_ui_text(title, title_x, title_y, title_size, kTitle);
 
     const char *subtitle = all_sealed ? "Five seals held. The rift is quiet."
                                       : "Five seals. No shortcuts.";
-    DrawText(subtitle, (sw - MeasureText(subtitle, 18)) / 2, 112, 18,
-             all_sealed ? Fade(kMercuryHot, 0.90f) : kMuted);
+    md_ui_text(subtitle, (sw - md_ui_measure(subtitle, 18)) / 2, 112, 18, all_sealed ? Fade(kMercuryHot, 0.90f) : kMuted);
 
     /* Progress chip. */
     {
         char chip[40];
         snprintf(chip, sizeof(chip), "%d / %d SEALED", game->trials.clear_count, MD_TRIAL_COUNT);
-        int cw = MeasureText(chip, 16) + 28;
+        int cw = md_ui_measure(chip, 16) + 28;
         int cx = (sw - cw) / 2;
         int cy = 140;
         DrawRectangle(cx, cy, cw, 26, (Color){18, 16, 14, 230});
         DrawRectangleLinesEx((Rectangle){(float)cx, (float)cy, (float)cw, 26.0f}, 1.0f,
                              all_sealed ? Fade(kMercury, 0.55f + 0.30f * pulse)
                                         : Fade(kEmber, 0.45f + 0.25f * pulse));
-        DrawText(chip, cx + 14, cy + 5, 16, all_sealed ? kMercuryHot : kEmberHot);
+        md_ui_text(chip, cx + 14, cy + 5, 16, all_sealed ? kMercuryHot : kEmberHot);
     }
 
     const int row_x = 56;
@@ -172,26 +172,26 @@ void md_trials_ui_draw(const MdGame *game)
         snprintf(idx, sizeof(idx), "%d", i + 1);
         Color name_c = sel ? (done ? kMercuryHot : kEmberHot) : (done ? Fade(kMercuryHot, 0.85f) : kTitle);
         Color tag_c = sel ? kHint : Fade(kMuted, 0.90f);
-        DrawText(idx, row_x + 20, (int)y + 10, 20, sel ? name_c : kMuted);
-        DrawText(d->name, row_x + 48, (int)y + 8, 22, name_c);
-        DrawText(d->tagline, row_x + 48, (int)y + 32, 15, tag_c);
+        md_ui_text(idx, row_x + 20, (int)y + 10, 20, sel ? name_c : kMuted);
+        md_ui_text(d->name, row_x + 48, (int)y + 8, 22, name_c);
+        md_ui_text(d->tagline, row_x + 48, (int)y + 32, 15, tag_c);
 
         if (done) {
             const char *seal = "SEALED";
-            int sw_seal = MeasureText(seal, 16);
+            int sw_seal = md_ui_measure(seal, 16);
             int sx = row_x + row_w - sw_seal - 20;
             int sy = (int)y + 16;
             DrawRectangle(sx - 10, sy - 4, sw_seal + 20, 24, (Color){12, 20, 24, 220});
             DrawRectangleLinesEx((Rectangle){(float)(sx - 10), (float)(sy - 4), (float)(sw_seal + 20), 24.0f},
                                  1.0f, Fade(kMercury, 0.55f + 0.25f * pulse));
-            DrawText(seal, sx, sy, 16, Fade(kMercuryHot, 0.90f + 0.10f * pulse));
+            md_ui_text(seal, sx, sy, 16, Fade(kMercuryHot, 0.90f + 0.10f * pulse));
         }
 
         y += (float)row_h;
     }
 
     int ly = sh - 70;
-    DrawText("Enter · A  enter the trial", 56, ly + 10, 16, kEmberHot);
-    DrawText("Esc · B  return to Hub", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
-    DrawText("Rules bind the bout — not the mirror's memory.", 56, ly + 50, 14, Fade(kMuted, 0.90f));
+    md_ui_text("Enter · A  enter the trial", 56, ly + 10, 16, kEmberHot);
+    md_ui_text("Esc · B  return to Hub", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
+    md_ui_text("Rules bind the bout — not the mirror's memory.", 56, ly + 50, 14, Fade(kMuted, 0.90f));
 }

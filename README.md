@@ -2,9 +2,21 @@
 
 Stylish 1v1 arena fighter (Obsidian Rift): ember you vs a mercury rival that learns your habits. C11 + raylib, hand-rolled MLP — no game engine, no PyTorch.
 
-**Version:** `1.1.1` — *Twin Rift* (`MD_VERSION_STRING` in `src/core/version.h`).
+**Version:** `1.5.0` — *Rift Run* (`MD_VERSION_STRING` in `src/core/version.h`).
+Downloads: [GitHub Releases](https://github.com/SamiulH25/mirror-duel/releases) — portable Linux AppImage + Windows zip per tag.
 
-See [PLAN.md](PLAN.md) for the design bible (M0–M7) and [ROADMAP.md](ROADMAP.md) for post-M7 phases (P8–P13). Ideas scratchpad: [IDEAS.md](IDEAS.md).
+See [PLAN.md](PLAN.md) for the design bible (M0–M7), [ROADMAP.md](ROADMAP.md) for post-M7 phases (P8–P13). Ideas scratchpad: [IDEAS.md](IDEAS.md).
+
+## Feature highlights
+
+- **A rival that learns you** — hand-rolled MLP imitates your habits between rounds; Awakening plating shows how far the copy has come
+- **Four arms, seven pits** — Blades · Glaive · Bow · Shield across disks, cages, wells, bridges and moats; terrain zones (slick panes, ember vents) bend movement
+- **Facets** — strong habits crystallize into fightable past selves (Portrait Wall, invites, Fusion gauntlet)
+- **Rift Trials & Weapon Mastery** — structured challenges plus per-arm titles and APEX nicks
+- **Rift Hub** — trailer-first menu with daily modifiers, wagers, and a Chronicle that remembers your nemesis
+- **Mind Games** — feints and parries as real verbs… which the mirror learns too
+- **Modern presentation** — bloom/tonemap/vignette/grain post pipeline, embedded display fonts, MSAA, KO orbit camera, photo freeze
+
 
 ## Requirements (Linux)
 
@@ -104,7 +116,7 @@ Mid-fight **Esc** opens a soft pause (**Resume · Moves · Rift Hub · Quit**). 
 - **Delete / Backspace** — Shatter Rival (wipe learned weights; Legend untouched)
 
 ### Pit select (after arms)
-- **↑↓** / stick — **Classic Obsidian** · **The Cage** · **Hollow Crown** · **Spire Walk** · **Twin Moats** · **Shard Garden** · **Rift’s Choice** (random among the six)
+- **↑↓** / stick — **Classic Obsidian** · **The Cage** · **Hollow Crown** · **Spire Walk** · **Twin Moats** · **Shard Garden** · **Eclipse Well** · **Rift’s Choice** (random among the seven)
 - **Enter / A** — enter the pit and start the duel
 - **Back / B** — return to weapon select
 - **Esc** — return to Rift Hub
@@ -116,8 +128,9 @@ Mid-fight **Esc** opens a soft pause (**Resume · Moves · Rift Hub · Quit**). 
 | Hollow Crown | Center well + outer rim |
 | Spire Walk | Bridges over void |
 | Twin Moats | Wide ring with two offset wells |
-| Shard Garden | Fractured pads / bridge panes over void |
-| Rift’s Choice | Mirror picks any of the six |
+| Shard Garden | Fractured pads / bridge panes over void; a slick pane west |
+| Eclipse Well | Sealed iron ring around a hungry center well |
+| Rift’s Choice | Mirror picks any of the seven |
 
 The Hub faintly ghosts your **last pit** behind the idle twins.
 
@@ -133,10 +146,33 @@ The Hub faintly ghosts your **last pit** behind the idle twins.
 - **M** — mute audio
 - **I** — Practice only: toggle infinite HP
 - **O** / pad **View** — Practice only: cycle Teach/Break drill (Off → Teach Block → Teach Dash → Break Rush)
-- **any attack** during stare-down / reform — skip cinematic
+- **F12** — photo freeze during a duel: world holds still; arrows orbit, +/- zoom, F12 saves `screenshot_last.png`, Esc resumes
+- **Feint** — tap Light while a heavy is charging past half: cancel into a step-fake (1.2s cooldown)
+- **Parry** — Light in the first blink of an enemy swing staggers them and feeds your finisher meter
 - **Esc** — soft pause (Resume · Moves · Rift Hub · Quit)
 
 Facing follows the mouse while you strafe with WASD. Soft aim-assist only kicks in if mouse aim is unavailable.
+
+### Settings additions
+
+**Screen** section scales film grain, edge fringing and corner shade. **Rift** section picks the arena season (**Auto · Ash · Flood · Eclipse** — palette-only) and toggles the **Living Floor**: on Classic, the first KO of a match tears a new hole open mid-bout.
+
+### Daily Mirror
+
+One seeded modifier per day (Low-Grav Dash, Twin Meter, Hush Round, Living Floor, Mirror Spawn). The Hub tags today’s rift under the chronicle with your streak; Chronicle keeps it quiet-side. Wins keep the streak alive across days.
+
+### Wager the Edge
+
+On weapon select, **W** arms a cosmetic stake for the next bout. Win and the Hub remembers a hotter ember (Chronicle shows your tier: Unblooded → Ember-Touched → Hot-Handed).
+
+### Style Exchange
+
+Chronicle screen: **E** copies your rival to the clipboard as a share code; **I** opens someone else’s code and installs their mirror. Nothing leaves your machine but the code you choose to paste.
+
+### Mind Games
+
+Feints and parries are real verbs — and the mirror learns them like any other habit. Fake a heavy and the copy starts faking too.
+
 
 ### Gamepad (Xbox layout) — twin-stick
 - **Left stick** — move
@@ -230,6 +266,8 @@ In a Practice bout, cycle drills with **O** / pad **View**:
 | Off | Normal scripted + learned blend |
 | Teach Block | Locks to block in range |
 | Teach Dash | Dash-heavy locomotion |
-| Break Rush | Prefers lights + dashes |
-
 HUD shows **PRACTICE** or **PRACTICE · \<drill\>**. Pause → Moves still works. Drills never affect Duel, Past Self, Facets, or Trials.
+
+## Nemesis & tallies (P14)
+
+The Chronicle tracks which facet archetype takes the most toll (**Nemesis**, once you’ve traded 3+ bouts with one) and wins per pit. The rival-exchange rows sit under it.

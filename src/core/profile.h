@@ -25,4 +25,16 @@ void md_profile_maybe_whisper(MdGame *game);
 
 int md_profile_favorite_weapon(const MdProfile *p); /* 0..3 by win counts */
 
+/* P14 tallies — facet/arena counters only; no chronicle side effects.
+ * opp_arch: MdFacetArchetype or -1; arena_id: MdArenaId or -1. */
+void md_profile_record_match(MdProfile *p, int opp_arch, int arena_id, bool player_won);
+
+/* The rival face that still beats you: most-played archetype (3+ duels),
+ * ranked by player loss pct. False when no archetype has 3+ duels. */
+bool md_profile_nemesis(const MdProfile *p, int *out_arch, int *out_loss_pct, int *out_games);
+
+/* Letter from Tomorrow — rare hub whisper naming a facet you haven't met yet.
+ * ~12% per call, at most once per day. Returns false silently otherwise. */
+bool md_letter_tomorrow(const MdProfile *p, char *out, int out_n);
+
 #endif /* MIRROR_DUEL_PROFILE_H */

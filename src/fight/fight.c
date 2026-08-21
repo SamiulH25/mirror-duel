@@ -47,6 +47,20 @@ static const float MD_AI_BOW_IDEAL_MIN = 5.0f;
 static const float MD_AI_BOW_IDEAL_MAX = 8.0f;
 static const float MD_AI_SHIELD_BASH_RANGE = 2.0f;
 
+/* Mind Games (P14) — feints, parries, daily-mod feel shifts. */
+static const float MD_FEINT_COOLDOWN = 1.2f;
+static const float MD_FEINT_DISTANCE = 0.6f;
+static const float MD_FEINT_TIME = 0.12f;
+static const float MD_FEINT_WINDUP_FRAC = 0.55f; /* heavy past 55% of windup */
+static const float MD_FEINT_VFX_STRENGTH = 0.35f; /* faint slash — the tell */
+static const float MD_PARRY_WINDOW_FRAC = 0.40f;  /* first 40% of startup */
+static const float MD_PARRY_STAGGER = 0.5f;
+static const float MD_PARRY_METER = 40.0f;
+static const float MD_PARRY_REACH_SLACK = 0.4f;
+static const float MD_DAILY_LOWGRAV_DASH_MUL = 1.35f;
+static const float MD_DAILY_LOWGRAV_GLIDE = 0.5f; /* s of slick footing */
+static const float MD_DAILY_LOWGRAV_FRICTION_MUL = 0.8f;
+
 static float md_approach_angle(float current, float target, float max_delta)
 {
     float diff = target - current;
@@ -83,6 +97,71 @@ static bool md_fighter_action_locked(const MdFighter *f)
     return md_fighter_attacking(f);
 }
 
+/* P14 Mind Games — transient per-fighter state kept file-local so the frozen
+ * types.h contract stays untouched (one live MdFightState per process). */
+typedef struct MdMindState {
+    float glide_left; /* feint nudge distance remaining */
+    float glide_dx;
+    float glide_dz;
+    float lowg_left; /* low-grav day: slick footing window after a dash */
+    bool parried;    /* this fighter's current startup was already parried */
+} MdMindState;
+
+static MdMindState s_mind[MD_MAX_FIGHTERS];
+
+static void md_mind_reset(void)
+{
+    memset(s_mind, 0, sizeof(s_mind));
+}
+
+static void md_fight_push_slash_vfx(MdFightState *fight, const MdFighter *f, float strength);
+
+static void md_mind_start_feint(MdFightState *fight, MdFighter *f)
+{
+    /* Faint slash first — it borrows the heavy's reach before the cancel. */
+    md_fight_push_slash_vfx(fight, f, MD_FEINT_VFX_STRENGTH);
+    memset(&f->attack, 0, sizeof(f->attack)); /* heavy cancelled, no hitbox */
+    MdMindState *mind = &s_mind[(int)f->id];
+    mind->glide_left = MD_FEINT_DISTANCE;
+    mind->glide_dx = cosf(f->facing_yaw);
+    mind->glide_dz = sinf(f->facing_yaw);
+    fight->feint_cd = MD_FEINT_COOLDOWN;
+}
+
+/* Light tap while the other fighter is still winding up: turn their swing
+ * into a stumble. Returns true when the tap became a parry. */
+static bool md_mind_try_parry(MdFightState *fight, MdFighter *f)
+{
+    if (fight == NULL || fight->feint_cd > 0.0f) {
+        return false;
+    }
+    MdFighter *attacker = &fight->fighters[1 - (int)f->id];
+    if (!md_combat_startup_in_first(attacker, MD_PARRY_WINDOW_FRAC) ||
+        s_mind[(int)attacker->id].parried) {
+        return false;
+    }
+    float dx = attacker->position.x - f->position.x;
+    float dz = attacker->position.z - f->position.z;
+    if (sqrtf(dx * dx + dz * dz) > attacker->attack.reach + MD_PARRY_REACH_SLACK) {
+        return false;
+    }
+
+    s_mind[(int)attacker->id].parried = true;
+    attacker->hit_stun = MD_PARRY_STAGGER; /* stagger: hit-stun path, no knockback */
+    memset(&attacker->attack, 0, sizeof(attacker->attack));
+    md_combat_add_meter(f, md_combat_meter_gain(fight, MD_PARRY_METER));
+
+    Vector3 mid = {(f->position.x + attacker->position.x) * 0.5f,
+                   f->position.y + 1.0f,
+                   (f->position.z + attacker->position.z) * 0.5f};
+    Vector3 dir = {cosf(f->facing_yaw), 0.0f, sinf(f->facing_yaw)};
+    md_combat_push_vfx(fight, MD_VFX_PARRY, mid, dir, 1.35f, f->ember_team);
+    /* Same metal ring a clash makes. */
+    md_audio_play_hit(true, true, f->ember_team);
+    md_input_rumble(fight->rumble_enabled, 0.25f, 0.55f, 0.12f);
+    return true;
+}
+
 static void md_fighter_reset(MdFighter *f, MdFighterId id, Vector3 position, float facing_yaw,
                              bool ember_team, float hp_max)
 {
@@ -92,6 +171,7 @@ static void md_fighter_reset(MdFighter *f, MdFighterId id, Vector3 position, flo
     f->velocity = (Vector3){0.0f, 0.0f, 0.0f};
     f->facing_yaw = facing_yaw;
     f->radius = MD_FIGHTER_RADIUS;
+
     if (hp_max < 1.0f) {
         hp_max = MD_FIGHTER_HP;
     }
@@ -167,6 +247,16 @@ void md_fight_reset_round(MdFightState *fight)
     float face_p = md_arena_spawn_facing(arena, MD_FIGHTER_PLAYER);
     float face_r = md_arena_spawn_facing(arena, MD_FIGHTER_RIVAL);
 
+    /* Mirrored-spawn day: both fighters start from the other's corner. */
+    if (fight->daily_mod == 5) {
+        Vector3 swap_p = spawn_p;
+        spawn_p = spawn_r;
+        spawn_r = swap_p;
+        float swap_f = face_p;
+        face_p = face_r;
+        face_r = swap_f;
+    }
+
     md_fighter_reset(&fight->fighters[MD_FIGHTER_PLAYER], MD_FIGHTER_PLAYER, spawn_p, face_p, true,
                      hp_max);
     md_fighter_reset(&fight->fighters[MD_FIGHTER_RIVAL], MD_FIGHTER_RIVAL, spawn_r, face_r, false,
@@ -239,6 +329,9 @@ void md_fight_reset_round(MdFightState *fight)
     fight->vfx_count = 0;
     memset(fight->vfx, 0, sizeof(fight->vfx));
     memset(fight->projectiles, 0, sizeof(fight->projectiles));
+
+    md_mind_reset();
+    fight->feint_cd = 0.0f;
 
     fight->player_wins = player_wins;
     fight->rival_wins = rival_wins;
@@ -334,13 +427,30 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
     MdAttackPhase phase_before = f->attack.phase;
 
     /* Attacks first — a tap must not be eaten by held block. */
-    if (!locked && !charging) {
+    bool fight_live = (fight != NULL);
+    bool feinted = false;
+    if (fight_live && !md_fighter_stun_locked(f) && intent->light &&
+        fight->feint_cd <= 0.0f &&
+        md_combat_heavy_charging_past(f, MD_FEINT_WINDUP_FRAC)) {
+        /* Mind Games: cancel a committed heavy into a feint — all bluff, no bite. */
+        md_mind_start_feint(fight, f);
+        feinted = true;
+    }
+    if (feinted) {
+        if (f->id == MD_FIGHTER_PLAYER) {
+            md_input_consume_combat_edge(MD_ATK_LIGHT);
+        }
+    } else if (!locked && !charging) {
         if (intent->finisher) {
             f->blocking = false;
             md_combat_try_start_attack(fight, f, MD_ATK_FINISHER);
         } else if (intent->light) {
             f->blocking = false;
-            md_combat_try_start_attack(fight, f, MD_ATK_LIGHT);
+            if (!md_mind_try_parry(fight, f)) {
+                md_combat_try_start_attack(fight, f, MD_ATK_LIGHT);
+            } else if (f->id == MD_FIGHTER_PLAYER) {
+                md_input_consume_combat_edge(MD_ATK_LIGHT);
+            }
         } else if (intent->heavy) {
             f->blocking = false;
             md_combat_try_start_attack(fight, f, MD_ATK_HEAVY);
@@ -377,6 +487,14 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
     charging = (f->attack.phase == MD_PHASE_CHARGE);
     bool stunned = md_fighter_stun_locked(f);
     bool swinging = md_fighter_attacking(f);
+    MdMindState *mind = &s_mind[(int)f->id];
+    bool lowgrav_day = (fight != NULL && fight->daily_mod == 1);
+    if (mind->lowg_left > 0.0f) {
+        mind->lowg_left -= dt;
+        if (mind->lowg_left < 0.0f) {
+            mind->lowg_left = 0.0f;
+        }
+    }
 
     float move_mul = f->move_speed_mul;
     if (move_mul < 0.05f) {
@@ -393,6 +511,11 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
     }
     float max_speed = MD_MAX_SPEED * move_mul;
     float dash_speed = MD_DASH_SPEED * dash_mul;
+    /* Low-gravity day and pit floors that give back push the dash harder. */
+    if (lowgrav_day) {
+        dash_speed *= MD_DAILY_LOWGRAV_DASH_MUL;
+    }
+    dash_speed *= (1.0f + md_arena_zone_dash_boost(f->position));
 
     /* Start dash if requested and available. */
     if (!locked && !charging && intent->dash && f->dash_cooldown <= 0.0f && f->dash_timer <= 0.0f) {
@@ -415,6 +538,9 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
         f->facing_yaw = atan2f(dash_dir.y, dash_dir.x);
         f->blocking = false;
         md_audio_play(MD_SFX_DASH);
+        if (lowgrav_day) {
+            mind->lowg_left = MD_DAILY_LOWGRAV_GLIDE;
+        }
     }
 
     if (f->dash_timer > 0.0f) {
@@ -483,6 +609,11 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
             } else if (near_rim) {
                 friction = MD_FRICTION_RIM;
             }
+            /* Pit floor give-back + low-grav day: footing stays slick a beat. */
+            friction *= md_arena_zone_friction_mult(f->position);
+            if (mind->lowg_left > 0.0f) {
+                friction *= MD_DAILY_LOWGRAV_FRICTION_MUL;
+            }
             float friction_step = friction * dt;
             if (speed <= friction_step) {
                 f->velocity.x = 0.0f;
@@ -493,6 +624,17 @@ void md_fight_apply_intent(MdFightState *fight, MdFighter *f, const MdIntent *in
                 f->velocity.z *= scale;
             }
         }
+    }
+
+    /* Feint drift: fixed forward slide, stick-independent. */
+    if (mind->glide_left > 0.0f) {
+        float step = (MD_FEINT_DISTANCE / MD_FEINT_TIME) * dt;
+        if (step > mind->glide_left) {
+            step = mind->glide_left;
+        }
+        f->position.x += mind->glide_dx * step;
+        f->position.z += mind->glide_dz * step;
+        mind->glide_left -= step;
     }
 
     f->velocity.y = 0.0f;
@@ -1105,6 +1247,14 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
         }
     }
 
+    /* Mind Games: feint/parry cooldown ticks only while live fighting. */
+    if (fight->feint_cd > 0.0f) {
+        fight->feint_cd -= sim_dt;
+        if (fight->feint_cd < 0.0f) {
+            fight->feint_cd = 0.0f;
+        }
+    }
+
     MdAttackPhase prev_phase[MD_MAX_FIGHTERS];
     for (int i = 0; i < MD_MAX_FIGHTERS; ++i) {
         prev_phase[i] = fight->fighters[i].attack.phase;
@@ -1123,6 +1273,9 @@ void md_fight_update(MdFightState *fight, float dt, const Camera3D *camera)
                 md_fight_push_slash_vfx(fight, f, strength);
                 md_audio_play(MD_SFX_SWING);
             }
+
+            /* Fresh swing — one parry chance per startup instance. */
+            s_mind[i].parried = false;
         }
 
         if (f->dash_cooldown > 0.0f) {

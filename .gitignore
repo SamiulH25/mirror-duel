@@ -38,3 +38,11 @@ saves/*
 # Test binaries
 tests/nn_selftest
 tests/obs_selftest
+
+# Local backups & capture leftovers
+saves_mech_1.4.0_backup/
+screenshot_last.png
+tests/profile_selftest
+compile_commands.json
+# Compiler dep files (-MMD)
+*.d

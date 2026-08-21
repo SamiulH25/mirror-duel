@@ -28,6 +28,12 @@ static float s_music_fade;      /* 0..1 volume scale during crossfade */
 static int s_music_fade_dir;    /* -1 out, 0 hold, +1 in */
 static char s_music_path[512];
 
+/* Bed duck envelope (md_audio_duck/unduck): 1 = open, 0 = silent. Scales the
+ * music output only; SFX channels are untouched. */
+static float s_bed_duck = 1.0f;
+static float s_bed_duck_target = 1.0f;
+static float s_bed_duck_fade = 0.35f;
+
 static const char *md_music_filename(MdMusicId id)
 {
     switch (id) {
@@ -83,7 +89,7 @@ static float md_music_out_volume(void)
     if (s_muted) {
         return 0.0f;
     }
-    return s_vol_master * s_vol_bed * MD_MUSIC_TARGET_VOL * s_music_fade;
+    return s_vol_master * s_vol_bed * MD_MUSIC_TARGET_VOL * s_music_fade * s_bed_duck;
 }
 
 static void md_audio_apply_mute_volumes(void)
@@ -580,6 +586,26 @@ void md_audio_update(void)
         }
     }
 
+    /* Bed duck envelope ramps toward its target; SFX never touched. */
+    if (s_bed_duck != s_bed_duck_target) {
+        if (s_bed_duck_fade <= 1e-3f) {
+            s_bed_duck = s_bed_duck_target;
+        } else {
+            float step = dt / s_bed_duck_fade;
+            if (s_bed_duck < s_bed_duck_target) {
+                s_bed_duck += step;
+                if (s_bed_duck > s_bed_duck_target) {
+                    s_bed_duck = s_bed_duck_target;
+                }
+            } else {
+                s_bed_duck -= step;
+                if (s_bed_duck < s_bed_duck_target) {
+                    s_bed_duck = s_bed_duck_target;
+                }
+            }
+        }
+    }
+
     if (s_music_loaded) {
         UpdateMusicStream(s_music);
         SetMusicVolume(s_music, md_music_out_volume());
@@ -672,6 +698,18 @@ void md_audio_play_hit(bool heavy, bool blocked, bool ember)
     MdSfxId id = heavy ? MD_SFX_HIT_HEAVY : MD_SFX_HIT_LIGHT;
     SetSoundPitch(s_sfx[id], ember ? 0.90f : 1.10f);
     PlaySound(s_sfx[id]);
+}
+
+void md_audio_duck(float fade_s)
+{
+    s_bed_duck_target = 0.0f;
+    s_bed_duck_fade = fade_s;
+}
+
+void md_audio_unduck(float fade_s)
+{
+    s_bed_duck_target = 1.0f;
+    s_bed_duck_fade = fade_s;
 }
 
 void md_audio_set_muted(bool muted)

@@ -1,4 +1,5 @@
 #include "render/arena_select.h"
+#include "render/ui.h"
 
 #include "arena/arena_def.h"
 #include "audio/audio.h"
@@ -117,21 +118,21 @@ void md_arena_select_draw(const MdGame *game)
     DrawRectangle(0, sh - 8, sw, 8, Fade(kMercury, 0.10f + 0.05f * pulse));
 
     const char *brand = "MIRROR DUEL";
-    DrawText(brand, (sw - MeasureText(brand, 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
+    md_ui_text(brand, (sw - md_ui_measure(brand, 18)) / 2, 28, 18, Fade(kMuted, 0.85f));
 
     const char *title = "CHOOSE YOUR PIT";
     int title_size = 48;
-    int tw = MeasureText(title, title_size);
+    int tw = md_ui_measure(title, title_size);
     int title_x = (sw - tw) / 2;
     int title_y = 52;
     DrawRectangle(title_x, title_y + title_size + 6, tw, 3, Fade(kEmber, 0.35f + 0.45f * ember_line));
     DrawRectangle(title_x + (int)(tw * 0.15f), title_y + title_size + 6, (int)(tw * 0.70f), 3,
                   Fade(kEmberHot, 0.55f + 0.40f * ember_line));
-    DrawText(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
-    DrawText(title, title_x, title_y, title_size, kTitle);
+    md_ui_text(title, title_x + 1, title_y + 1, title_size, Fade(BLACK, 0.45f));
+    md_ui_text(title, title_x, title_y, title_size, kTitle);
 
     const char *subtitle = "The floor changes the duel — pick the wound";
-    DrawText(subtitle, (sw - MeasureText(subtitle, 18)) / 2, 118, 18, kMuted);
+    md_ui_text(subtitle, (sw - md_ui_measure(subtitle, 18)) / 2, 118, 18, kMuted);
 
     /* Arms chip — what you already locked in the armory. */
     {
@@ -145,22 +146,22 @@ void md_arena_select_draw(const MdGame *game)
         }
         char chip[96];
         snprintf(chip, sizeof(chip), "ARMS  ·  %s", arm_name);
-        int cw = MeasureText(chip, 16) + 28;
+        int cw = md_ui_measure(chip, 16) + 28;
         int cx = (sw - cw) / 2;
         int cy = 148;
         DrawRectangle(cx, cy, cw, 26, (Color){22, 18, 16, 230});
         DrawRectangleLinesEx((Rectangle){(float)cx, (float)cy, (float)cw, 26.0f}, 1.0f,
                              Fade(kEmber, 0.50f + 0.25f * pulse));
-        DrawText(chip, cx + 14, cy + 5, 16, kEmberHot);
+        md_ui_text(chip, cx + 14, cy + 5, 16, kEmberHot);
     }
 
     /* Vertical pit list — compact rows when 6 pits + Rift won't fit 720p. */
     {
         const char *sec = "PITS";
-        int sx = (sw - MeasureText(sec, 14)) / 2;
-        DrawText(sec, sx, 178, 14, Fade(kMuted, 0.90f));
+        int sx = (sw - md_ui_measure(sec, 14)) / 2;
+        md_ui_text(sec, sx, 178, 14, Fade(kMuted, 0.90f));
         DrawRectangle(sx - 40, 186, 28, 1, Fade(kEmber, 0.35f));
-        DrawRectangle(sx + MeasureText(sec, 14) + 12, 186, 28, 1, Fade(kMercury, 0.35f));
+        DrawRectangle(sx + md_ui_measure(sec, 14) + 12, 186, 28, 1, Fade(kMercury, 0.35f));
     }
     int list_y = 196;
     int list_bottom = sh - 88;
@@ -230,9 +231,9 @@ void md_arena_select_draw(const MdGame *game)
         idx[1] = '\0';
         Color name_c = sel ? ((i == (int)MD_ARENA_SHARD_GARDEN) ? kMercuryHot : kEmberHot) : kTitle;
         Color tag_c = sel ? kHint : Fade(kMuted, 0.90f);
-        DrawText(idx, row_x + 20, y + name_off, 20, sel ? name_c : kMuted);
-        DrawText(d->name, row_x + 48, y + name_off, name_sz, name_c);
-        DrawText(d->tagline, row_x + 48, y + tag_off, tag_sz, tag_c);
+        md_ui_text(idx, row_x + 20, y + name_off, 20, sel ? name_c : kMuted);
+        md_ui_text(d->name, row_x + 48, y + name_off, name_sz, name_c);
+        md_ui_text(d->tagline, row_x + 48, y + tag_off, tag_sz, tag_c);
     }
 
     /* Rift's Choice — mercury accent, set apart. */
@@ -255,9 +256,9 @@ void md_arena_select_draw(const MdGame *game)
 
         Color name_c = rift_sel ? kMercuryHot : (Color){180, 200, 210, 230};
         Color tag_c = rift_sel ? Fade(kMercury, 0.90f) : Fade(kMuted, 0.85f);
-        DrawText("?", row_x + 22, y + name_off, 22, rift_sel ? kMercuryHot : kMuted);
-        DrawText("Rift's Choice", row_x + 48, y + name_off, name_sz, name_c);
-        DrawText("The mirror picks the wound.", row_x + 48, y + tag_off, tag_sz, tag_c);
+        md_ui_text("?", row_x + 22, y + name_off, 22, rift_sel ? kMercuryHot : kMuted);
+        md_ui_text("Rift's Choice", row_x + 48, y + name_off, name_sz, name_c);
+        md_ui_text("The mirror picks the wound.", row_x + 48, y + tag_off, tag_sz, tag_c);
     }
 
     /* Selected detail whisper. */
@@ -283,8 +284,8 @@ void md_arena_select_draw(const MdGame *game)
         if (dy < list_y + list_h + 4) {
             dy = list_y + list_h + 4;
         }
-        DrawText(detail_name, (sw - MeasureText(detail_name, 22)) / 2, dy, 22, accent);
-        DrawText(detail_tag, (sw - MeasureText(detail_tag, 15)) / 2, dy + 26, 15, Fade(kHint, 0.85f));
+        md_ui_text(detail_name, (sw - md_ui_measure(detail_name, 22)) / 2, dy, 22, accent);
+        md_ui_text(detail_tag, (sw - md_ui_measure(detail_tag, 15)) / 2, dy + 26, 15, Fade(kHint, 0.85f));
     }
 
     /* Footer — confirm fight, back to arms; Esc·Hub matches armory. */
@@ -294,8 +295,7 @@ void md_arena_select_draw(const MdGame *game)
     DrawRectangleLinesEx((Rectangle){40.0f, (float)ly, (float)(sw - 80), (float)footer_h}, 1.0f,
                          (Color){55, 50, 46, 220});
 
-    DrawText("Enter · A  enter the pit", 56, ly + 10, 16, kEmberHot);
-    DrawText("Back · B  return to arms", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
-    DrawText("Esc · Hub", sw / 2 - MeasureText("Esc · Hub", 15) / 2, ly + 18, 15,
-             Fade(kMuted, 0.95f));
+    md_ui_text("Enter · A  enter the pit", 56, ly + 10, 16, kEmberHot);
+    md_ui_text("Back · B  return to arms", 56, ly + 30, 15, Fade(kEmberHot, 0.88f));
+    md_ui_text("Esc · Hub", sw / 2 - md_ui_measure("Esc · Hub", 15) / 2, ly + 18, 15, Fade(kMuted, 0.95f));
 }

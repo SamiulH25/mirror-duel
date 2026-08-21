@@ -1,8 +1,13 @@
 #include "core/game.h"
 
+#include "arena/arena_def.h"
+#include "arena/living_floor.h"
 #include "audio/audio.h"
+#include "core/daily.h"
 #include "core/profile.h"
+#include "core/rivalshare.h"
 #include "core/settings.h"
+#include "core/wager.h"
 #include "facet/facet.h"
 #include "fight/fight.h"
 #include "fight/input.h"
@@ -26,7 +31,9 @@
 #include "raylib.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static void md_game_clear_fusion(MdGame *game)
 {
@@ -191,8 +198,12 @@ static void md_game_begin_rematch(MdGame *game, bool swap_arms, bool frozen)
         md_rival_capture_snapshot();
     }
     md_settings_apply_to_fight(&game->settings, &game->fight);
+    /* Daily modifier + Living Floor opt-in apply to live duels only. */
+    md_daily_apply(&game->profile, &game->fight);
+    md_arena_livingfloor_enable((game->settings.living_floor != 0) ||
+                                (game->fight.daily_mod == 4));
+    md_arena_livingfloor_reset();
     md_fight_reset_match(&game->fight);
-    md_game_sync_selected_weapon(game);
     game->match_over.cursor = MD_MATCH_OVER_REMATCH;
     game->scene = MD_SCENE_FIGHT;
 }
@@ -207,8 +218,10 @@ void md_game_init(MdGame *game)
     md_input_bindings_init();
     md_settings_load(&game->settings);
     md_settings_apply_display(&game->settings);
+    md_arena_set_season(game->settings.arena_season);
     md_audio_apply_volumes(&game->settings);
     md_profile_load(&game->profile);
+    md_daily_boot_roll(&game->profile);
     md_facet_collection_load(&game->facets);
     md_trial_progress_load(&game->trials);
     md_riftrun_init(&game->riftrun);
@@ -227,6 +240,21 @@ void md_game_init(MdGame *game)
     md_render_init(game);
     (void)md_riftrun_try_resume(game); /* whisper if crash save waits */
     md_menu_begin_boot(game);
+
+    /* Dev hook: MD_BOOT_SCENE=fight|weapon_select|arena_select|menu skips the
+     * boot flow — used for screenshots and automated visual checks. */
+    const char *boot_scene = getenv("MD_BOOT_SCENE");
+    if (boot_scene != NULL && boot_scene[0] != '\0') {
+        if (strcmp(boot_scene, "fight") == 0) {
+            game->scene = MD_SCENE_FIGHT;
+        } else if (strcmp(boot_scene, "weapon_select") == 0) {
+            game->scene = MD_SCENE_WEAPON_SELECT;
+        } else if (strcmp(boot_scene, "arena_select") == 0) {
+            game->scene = MD_SCENE_ARENA_SELECT;
+        } else if (strcmp(boot_scene, "menu") == 0) {
+            game->scene = MD_SCENE_MENU;
+        }
+    }
 }
 
 void md_game_shutdown(MdGame *game)
@@ -246,12 +274,40 @@ void md_game_fixed_update(MdGame *game, float dt)
         if (game->fight.frozen_rival != md_rival_is_frozen()) {
             md_rival_set_frozen(game->fight.frozen_rival);
         }
+        if (game->photo_freeze) {
+            return; /* world holds still for captures */
+        }
 
+        /* Present-phase edges: living floor KOs + Silence Round hush per stare. */
+        int ph = (int)game->fight.present.phase;
+        if (ph != game->prev_present) {
+            bool was_beat = (game->prev_present == MD_PRESENT_KO_SLOWMO ||
+                             game->prev_present == MD_PRESENT_RINGOUT);
+            bool is_beat = (ph == MD_PRESENT_KO_SLOWMO || ph == MD_PRESENT_RINGOUT);
+            if (!was_beat && is_beat) {
+                md_arena_livingfloor_notify_ko();
+            }
+            if (!was_beat && ph == MD_PRESENT_STAREDOWN) {
+                bool hush = (game->fight.daily_mod == 3) ||
+                            (md_facet_any_owned(&game->facets) && GetRandomValue(0, 7) == 0);
+                game->fight.hush_round = hush;
+                if (hush) {
+                    md_audio_duck(0.6f);
+                } else {
+                    md_audio_unduck(0.8f);
+                }
+            }
+            game->prev_present = ph;
+        }
         md_fight_update(&game->fight, dt, &game->camera);
         md_trial_tick(game, dt);
         md_riftrun_tick(game, dt);
 
         if (game->fight.match_over) {
+            if (game->fight.hush_round) {
+                game->fight.hush_round = false;
+                md_audio_unduck(1.0f);
+            }
             game->match_over.crystallize_glyph = 0.0f;
             game->match_over.cursor = MD_MATCH_OVER_REMATCH;
             if (game->fight.trial_active) {
@@ -267,6 +323,9 @@ void md_game_fixed_update(MdGame *game, float dt)
                 bool player_won = (game->fight.match_winner == MD_FIGHTER_PLAYER);
                 if (player_won) {
                     md_facet_mark_defeated(&game->facets, game->fight.facet_slot);
+                    md_profile_record_match(&game->profile, game->fight.facet_arch,
+                                            (int)md_arena_clamp_id(game->fight.arena_id),
+                                            player_won);
                 }
                 md_rival_end_facet();
                 md_rival_set_frozen(false);
@@ -303,6 +362,13 @@ void md_game_fixed_update(MdGame *game, float dt)
             } else if (!game->fight.practice_mode) {
                 md_rival_on_match_end();
                 md_profile_on_match_end(&game->profile, &game->fight);
+                bool player_won_plain = (game->fight.match_winner == MD_FIGHTER_PLAYER);
+                md_daily_record_result(&game->profile, player_won_plain);
+                md_wager_settle(&game->profile, player_won_plain);
+                md_profile_record_match(&game->profile, -1,
+                                        (int)md_arena_clamp_id(game->fight.arena_id),
+                                        player_won_plain);
+                md_profile_save(&game->profile);
                 /* Crystallize after profile/rival persist — copy live net. */
                 if (!game->fight.frozen_rival) {
                     const MdMlp *live = md_rival_live_net();
@@ -469,6 +535,11 @@ void md_game_handle_input(MdGame *game)
 
     case MD_SCENE_WEAPON_SELECT:
         md_weapon_select_update(game);
+        if (IsKeyPressed(KEY_W) && !game->riftrun.pending_armory) {
+            /* Wager the Edge — cosmetic stake on the next bout. */
+            md_wager_arm(&game->profile);
+            md_audio_play(MD_SFX_UI_MOVE);
+        }
         if (!game->riftrun.pending_armory &&
             (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE) ||
              (md_input_gamepad_connected() &&
@@ -490,8 +561,29 @@ void md_game_handle_input(MdGame *game)
         md_settings_ui_update(game);
         break;
 
-    case MD_SCENE_STATS:
+    case MD_SCENE_STATS: {
+        if (IsKeyPressed(KEY_E)) {
+            static char code[32768];
+            if (md_rivalshare_export(code, (int)sizeof(code))) {
+                SetClipboardText(code);
+                md_stats_set_exchange_msg("Rival copied to clipboard.");
+            } else {
+                md_stats_set_exchange_msg("No rival to share yet.");
+            }
+            md_audio_play(MD_SFX_UI_MOVE);
+        } else if (IsKeyPressed(KEY_I)) {
+            const char *clip = GetClipboardText();
+            if (clip != NULL && md_rivalshare_import(clip)) {
+                game->fight.rival_awakening = md_rival_awakening();
+                md_stats_set_exchange_msg("A stranger's mirror takes the rift.");
+            } else {
+                md_stats_set_exchange_msg("That code would not open.");
+            }
+            md_audio_play(MD_SFX_UI_MOVE);
+        }
         md_stats_update(game);
+        break;
+    }
         break;
 
     case MD_SCENE_TRIALS:
@@ -543,6 +635,39 @@ void md_game_handle_input(MdGame *game)
             game->fight.practice_drill =
                 (game->fight.practice_drill + 1) % MD_DRILL_COUNT;
             md_audio_play(MD_SFX_UI_MOVE);
+        }
+        if (IsKeyPressed(KEY_F12)) {
+            /* Photo freeze — F12 again while frozen saves a capture. */
+            game->photo_freeze = !game->photo_freeze;
+            if (game->photo_freeze && game->photo_zoom <= 0.01f) {
+                game->photo_yaw = 0.65f;
+                game->photo_zoom = 1.0f;
+            }
+            md_audio_play(MD_SFX_UI_MOVE);
+            break;
+        }
+        if (game->photo_freeze) {
+            float step = 0.06f;
+            if (IsKeyDown(KEY_LEFT)) {
+                game->photo_yaw -= step;
+            }
+            if (IsKeyDown(KEY_RIGHT)) {
+                game->photo_yaw += step;
+            }
+            if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD)) {
+                game->photo_zoom -= 0.04f;
+            }
+            if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT)) {
+                game->photo_zoom += 0.04f;
+            }
+            if (game->photo_zoom < 0.55f) {
+                game->photo_zoom = 0.55f;
+            }
+            if (game->photo_zoom > 1.7f) {
+                game->photo_zoom = 1.7f;
+            }
+            TakeScreenshot("screenshot_last.png");
+            break;
         }
         break;
     }

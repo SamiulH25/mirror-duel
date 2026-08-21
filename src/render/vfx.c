@@ -23,6 +23,18 @@
 #define MD_ACTION_DASH_ZOOM_OUT 5.0f
 #define MD_ACTION_DASH_ZOOM_MAX 0.55f
 
+/* KO camera: on the transition into a round-ending beat the camera takes a
+ * short low orbit punch around the fighters before easing home. */
+#define MD_KO_CAM_DURATION 0.75f
+#define MD_KO_CAM_RADIUS_FROM 8.0f
+#define MD_KO_CAM_RADIUS_TO 6.0f
+#define MD_KO_CAM_FOVY_DIP 4.0f
+#define MD_KO_CAM_HEIGHT 9.0f
+#define MD_KO_CAM_SWEEP 0.7f
+
+/* Wall splats nudge the camera on their own, without a combat shake event. */
+#define MD_SPLAT_SHAKE_AMP 0.2f
+
 #define MD_REACH_LIGHT 1.8f
 #define MD_REACH_HEAVY 2.3f
 
@@ -34,6 +46,8 @@
 #define MD_VFX_LIFE_TRAIL 0.28f
 #define MD_VFX_LIFE_FINISHER 0.65f
 #define MD_VFX_LIFE_AOE 0.55f
+#define MD_VFX_LIFE_PARRY 0.35f
+#define MD_VFX_LIFE_WALL_SPLAT 0.50f
 
 static Vector3 s_cam_base_pos;
 static Vector3 s_cam_base_target;
@@ -42,6 +56,8 @@ static Vector3 s_action_target;
 static Vector3 s_action_pos;
 static float s_action_dash_zoom;
 static int s_action_ready;
+static int s_ko_prev_phase; /* MdPresentPhase last frame — KO beat entry edge */
+static float s_ko_cam_timer;
 
 static Color md_vfx_team_hot(bool ember)
 {
@@ -214,6 +230,68 @@ static void md_vfx_draw_clash(const MdVfxEvent *e, float life01, float flash_mul
         Color c = (i & 1) ? md_vfx_team_hot(true) : md_vfx_team_hot(false);
         DrawLine3D(pos, tip, Fade(c, 0.90f * fade));
         DrawSphere(tip, 0.08f * s * fade, Fade(c, 0.80f * fade));
+    }
+}
+
+/* White-gold radial burst — clean "you read them" read: 12 spokes plus an
+ * expanding ring whose edge carries the parrier's team tint. */
+static void md_vfx_draw_parry(const MdVfxEvent *e, float life01, float flash_mul)
+{
+    Color hot = md_vfx_team_hot(e->ember);
+    Color core = md_vfx_team_core(e->ember);
+    Color gold = (Color){255, 205, 110, 255};
+    float s = md_vfx_clampf(e->strength, 0.5f, 2.5f);
+    float fade = life01;
+    float grow = 1.0f - fade; /* expands as life drains */
+    float wa = flash_mul;
+    Vector3 pos = e->position;
+    pos.y += 1.0f;
+
+    DrawSphere(pos, 0.22f * s * fade, Fade(WHITE, 0.85f * fade * wa));
+    DrawSphere(pos, 0.45f * s * fade, Fade(gold, 0.35f * fade));
+
+    for (int i = 0; i < 12; i++) {
+        float a = (float)i * (2.0f * PI / 12.0f) + grow * 0.9f;
+        float len = (0.9f + grow * 1.9f) * s;
+        Vector3 tip = {pos.x + cosf(a) * len, pos.y + sinf(a * 2.0f) * 0.18f * s,
+                       pos.z + sinf(a) * len};
+        DrawLine3D(pos, tip, Fade(gold, 0.90f * fade));
+        DrawSphere(tip, 0.06f * s * fade, Fade(WHITE, 0.70f * fade * wa));
+    }
+
+    /* Team-tinted edge ring sweeping outward on the deck plane. */
+    DrawCircle3D((Vector3){pos.x, pos.y, pos.z}, (0.7f + grow * 2.1f) * s,
+                 (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(hot, 0.55f * fade));
+}
+
+/* Gray dust ring on the wall plane plus team-tinted sparks flung back off
+ * the contact point (Cage wall impact). */
+static void md_vfx_draw_wall_splat(const MdVfxEvent *e, float life01)
+{
+    Color hot = md_vfx_team_hot(e->ember);
+    Color core = md_vfx_team_core(e->ember);
+    Color dust = {150, 148, 142, 255};
+    float s = md_vfx_clampf(e->strength, 0.5f, 2.5f);
+    float fade = life01;
+    float grow = 1.0f - fade;
+    Vector3 pos = e->position;
+    Vector3 n = md_vfx_dir_or_forward(e->direction);
+    Vector3 side = {-n.z, 0.0f, n.x};
+
+    DrawCircle3D(pos, (0.5f + grow * 1.6f) * s, (Vector3){n.z, 0.0f, -n.x}, 90.0f,
+                 Fade(dust, 0.50f * fade));
+    DrawCircle3D(pos, (0.8f + grow * 2.2f) * s, (Vector3){n.z, 0.0f, -n.x}, 90.0f,
+                 Fade(dust, 0.28f * fade));
+
+    for (int i = 0; i < 8; i++) {
+        float a = (float)i * (2.0f * PI / 8.0f) + e->life * 7.0f;
+        float spread = ((i & 1) ? 0.55f : -0.45f) * s;
+        float reach = (0.45f + grow * 0.85f) * s;
+        Vector3 tip = {pos.x + n.x * reach * 0.45f + side.x * spread + cosf(a) * 0.22f * s,
+                       pos.y + 0.12f + fabsf(sinf(a * 1.3f)) * 0.30f * s * fade,
+                       pos.z + n.z * reach * 0.45f + side.z * spread + sinf(a) * 0.22f * s};
+        DrawLine3D(pos, tip, Fade(hot, 0.80f * fade));
+        DrawSphere(tip, 0.05f * s * fade, Fade(core, 0.70f * fade));
     }
 }
 
@@ -532,6 +610,10 @@ void md_vfx_draw(const MdFightState *fight, int player_mastery_tier)
     /* reduce_flash: damp white-core alphas; leave colored juice mostly intact. */
     float flash_mul = fight->reduce_flash ? 0.28f : 1.0f;
 
+    /* Energy reads additively: overlapping glows sum to hot cores instead of
+     * z-fighting alpha sheets; the tonemapper keeps the sum in range. */
+    BeginBlendMode(BLEND_ADDITIVE);
+
     for (int i = 0; i < n; i++) {
         const MdVfxEvent *e = &fight->vfx[i];
         if (e->life <= 0.0f) {
@@ -560,6 +642,12 @@ void md_vfx_draw(const MdFightState *fight, int player_mastery_tier)
         case MD_VFX_AOE_RING:
             md_vfx_draw_aoe_ring(e, md_vfx_life01(e, MD_VFX_LIFE_AOE), flash_mul);
             break;
+        case MD_VFX_PARRY:
+            md_vfx_draw_parry(e, md_vfx_life01(e, MD_VFX_LIFE_PARRY), flash_mul);
+            break;
+        case MD_VFX_WALL_SPLAT:
+            md_vfx_draw_wall_splat(e, md_vfx_life01(e, MD_VFX_LIFE_WALL_SPLAT));
+            break;
         default:
             break;
         }
@@ -567,6 +655,7 @@ void md_vfx_draw(const MdFightState *fight, int player_mastery_tier)
 
     md_vfx_draw_live_projectiles(fight);
     md_vfx_draw_attack_telegraphs(fight, player_mastery_tier);
+    EndBlendMode();
 }
 
 void md_vfx_draw_mastery_idle(const MdFighter *f, int mastery_tier)
@@ -587,12 +676,14 @@ void md_vfx_draw_mastery_idle(const MdFighter *f, int mastery_tier)
         base_y = 0.0f;
     }
 
+    BeginBlendMode(BLEND_ADDITIVE);
     DrawCircle3D((Vector3){cx, base_y + 0.06f, cz}, body_r * (1.15f + 0.12f * breath),
                  (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(ember, 0.18f + 0.12f * breath));
     DrawCircle3D((Vector3){cx, base_y + 0.07f, cz}, body_r * (0.55f + 0.08f * breath),
                  (Vector3){1.0f, 0.0f, 0.0f}, 90.0f, Fade(gold, 0.22f + 0.14f * breath));
     DrawSphere((Vector3){cx, base_y + body_r * 0.35f, cz}, body_r * 0.18f * breath,
                Fade(gold, 0.12f + 0.08f * breath));
+    EndBlendMode();
 }
 
 void md_vfx_apply_camera(MdGame *game)
@@ -628,6 +719,29 @@ void md_vfx_apply_camera(MdGame *game)
         game->fight.camera_shake = 0.0f;
     }
 
+    /* KO camera arming: edge-detect the transition out of live fighting into
+     * a round-ending present beat (static prev-phase, file style). */
+    MdPresentPhase phase = game->fight.present.phase;
+    bool ko_beat = (phase == MD_PRESENT_KO_SLOWMO || phase == MD_PRESENT_RINGOUT ||
+                    phase == MD_PRESENT_ROUND_BANNER);
+    if (ko_beat && s_ko_prev_phase == MD_PRESENT_FIGHTING && s_ko_cam_timer <= 0.0f) {
+        s_ko_cam_timer = game->fight.reduce_flash ? (MD_KO_CAM_DURATION * 0.5f)
+                                                  : MD_KO_CAM_DURATION;
+    }
+    s_ko_prev_phase = phase;
+
+    /* Wall splats add their own brief nudge — display-only, never fed back
+     * into the combat shake accumulator above. */
+    const MdFightState *fight = &game->fight;
+    int vfx_n = (fight->vfx_count < MD_MAX_VFX) ? fight->vfx_count : MD_MAX_VFX;
+    for (int i = 0; i < vfx_n; i++) {
+        const MdVfxEvent *e = &fight->vfx[i];
+        if (e->kind == MD_VFX_WALL_SPLAT && e->life > 0.0f) {
+            display += MD_SPLAT_SHAKE_AMP * md_vfx_life01(e, MD_VFX_LIFE_WALL_SPLAT) *
+                       game->settings.shake_scale;
+        }
+    }
+
     float amp = display * 0.45f;
     float t = (float)GetTime();
     float ox = (sinf(t * 63.0f) + 0.45f * sinf(t * 117.0f)) * amp;
@@ -652,7 +766,34 @@ void md_vfx_apply_camera(MdGame *game)
     bool action_scene = (game->scene == MD_SCENE_FIGHT || game->scene == MD_SCENE_PAUSE ||
                          game->scene == MD_SCENE_MATCH_OVER);
 
-    if (action_scene && !cinema && present->phase == MD_PRESENT_FIGHTING) {
+    if (s_ko_cam_timer > 0.0f) {
+        /* KO orbit: low sweep around the fighters' midpoint, radius easing in,
+         * fovy dips and returns. reduce_flash halves duration and intensity.
+         * No state is written, so the pose after the window is the untouched
+         * base pose — same contract as the shake path. */
+        float dur = game->fight.reduce_flash ? (MD_KO_CAM_DURATION * 0.5f)
+                                             : MD_KO_CAM_DURATION;
+        float inten = game->fight.reduce_flash ? 0.5f : 1.0f;
+        float p = 1.0f - md_vfx_clampf(s_ko_cam_timer / dur, 0.0f, 1.0f);
+        const MdFighter *ko_p = &game->fight.fighters[MD_FIGHTER_PLAYER];
+        const MdFighter *ko_r = &game->fight.fighters[MD_FIGHTER_RIVAL];
+        Vector3 mid = {(ko_p->position.x + ko_r->position.x) * 0.5f, 1.0f,
+                       (ko_p->position.z + ko_r->position.z) * 0.5f};
+        float a0 = atan2f(s_cam_base_pos.z - mid.z, s_cam_base_pos.x - mid.x);
+        float a = a0 + MD_KO_CAM_SWEEP * p;
+        float radius = MD_KO_CAM_RADIUS_FROM +
+                       (MD_KO_CAM_RADIUS_TO - MD_KO_CAM_RADIUS_FROM) * p * inten;
+
+        pos = (Vector3){mid.x + cosf(a) * radius, MD_KO_CAM_HEIGHT,
+                        mid.z + sinf(a) * radius};
+        target = mid;
+        fovy = MD_CAM_BASE_FOVY - MD_KO_CAM_FOVY_DIP * inten * sinf(PI * p);
+
+        s_ko_cam_timer -= dt;
+        if (s_ko_cam_timer < 0.0f) {
+            s_ko_cam_timer = 0.0f;
+        }
+    } else if (action_scene && !cinema && present->phase == MD_PRESENT_FIGHTING) {
         const MdFighter *player = &game->fight.fighters[MD_FIGHTER_PLAYER];
         const MdFighter *rival = &game->fight.fighters[MD_FIGHTER_RIVAL];
 
